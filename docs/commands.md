@@ -179,6 +179,12 @@ Where applicable, replace `windows64` with `linux64`, `mac64`, or `macArm`.
 jParser uses the Easy Publishing plugin to coordinate the root-owned library
 modules and the `:gradle-plugin` project.
 
+Snapshot tasks use the first seven characters of the checkout's commit followed
+by `-SNAPSHOT`. On pushes to `master` or `dev`, CI pins that version to the
+commit that triggered the workflow and records it in the run summary. Manual
+snapshot runs use the same convention. Release tasks use `jParserRelease`
+from `gradle/libs.versions.toml`.
+
 ```text
 ./gradlew prepareSnapshot
 ./gradlew publishSnapshot

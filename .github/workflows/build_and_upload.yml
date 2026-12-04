@@ -24,6 +24,7 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
@@ -93,6 +94,7 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
@@ -154,6 +156,7 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
@@ -223,6 +226,7 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
@@ -293,6 +297,7 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
@@ -535,6 +540,7 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
@@ -580,6 +586,7 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
@@ -660,19 +667,31 @@ jobs:
     steps:
       - name: Cancel Previous Runs
         uses: styfle/cancel-workflow-action@0.13.1
+        if: ${{ inputs.isRelease || !inputs.shouldUpload }}
         with:
           access_token: ${{ github.token }}
 
       - name: Checkout code
         uses: actions/checkout@v6
 
-      - name: Get version
+      - name: Get release version
+        if: ${{ inputs.isRelease }}
         id: version
         shell: bash
         run: |
           version="$(python3 -c 'import pathlib, tomllib; print(tomllib.loads(pathlib.Path("gradle/libs.versions.toml").read_text(encoding="utf-8"))["versions"]["jParserRelease"])')"
           test -n "$version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set snapshot version
+        if: ${{ inputs.shouldUpload && !inputs.isRelease }}
+        id: snapshot
+        shell: bash
+        run: |
+          version="${GITHUB_SHA:0:7}-SNAPSHOT"
+          echo "ORG_GRADLE_PROJECT_jParserSnapshot=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Snapshot version: \`$version\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Set up JDK 25
         uses: actions/setup-java@v5
@@ -740,11 +759,19 @@ jobs:
           git config user.email "bot@github.com"
 
       - name: Commit generated code
-        if: ${{ inputs.shouldUpload }}
+        if: ${{ inputs.shouldUpload && (inputs.isRelease || github.ref_type == 'branch') }}
+        env:
+          IS_RELEASE: ${{ inputs.isRelease }}
         run: |
           git add .
-          git commit -m "Commit generated code" || echo "No changes to commit"
-          git push origin HEAD
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Commit generated code"
+          if ! git push origin HEAD; then
+            if [[ "$IS_RELEASE" == "true" ]]; then exit 1; fi
+            remote_head=$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)
+            if [[ -z "$remote_head" || "$remote_head" == "$GITHUB_SHA" ]]; then exit 1; fi
+            echo "Branch advanced since checkout. Continuing snapshot publication for $GITHUB_SHA."
+          fi
 
       - name: Prepare Release deploy files
         if: ${{ inputs.shouldUpload && inputs.isRelease }}
@@ -774,7 +801,7 @@ jobs:
         uses: actions/upload-artifact@v7
         if: ${{ inputs.shouldUpload && !inputs.isRelease }}
         with:
-          name: snapshot-deploy-${{ steps.version.outputs.value }}-${{ github.run_number }}
+          name: snapshot-deploy-${{ steps.snapshot.outputs.version }}-${{ github.run_number }}
           path: ./build/snapshot-deploy/
 
       - name: Upload Snapshot to repository

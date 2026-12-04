@@ -137,6 +137,47 @@ include(path/to/external_cpp/cmake/post_target/jparser_runtime_teavm_c.cmake)
 
 `JPARSER_TEAVMC_APP_TARGET` identifies the target that receives generated glue and static link inputs. `JPARSER_TEAVMC_GENERATED_SOURCE_ROOT` identifies the TeaVM-generated C tree and defaults to `${CMAKE_CURRENT_SOURCE_DIR}/c/src`. Each rendered hook also accepts `JPARSER_<LIBRARY>_TEAVMC_ROOT` and `JPARSER_<LIBRARY>_TEAVMC_LIBRARY`; these allow relocated resources and explicit archives for custom extraction or platform layouts. The hook requests `cxx_std_17` without downgrading newer C++ targets and never selects a Windows CRT. Consumers configure the standard target or `CMAKE_MSVC_RUNTIME_LIBRARY` setting themselves. The hook only inspects that existing setting to select the corresponding packaged payload; if neither is set, it selects the MD payload that matches CMake's default MSVC runtime family without changing the target. gdx-teavm discovers and includes the same hook automatically; its `TEAVM_APP_TARGET` variable is supported as a compatibility fallback, so direct CMake consumers do not depend on gdx-teavm.
 
+## Using snapshots
+
+Choose a commit with a successful snapshot publication and use its
+`<first-seven-commit-characters>-SNAPSHOT` version for all jParser artifacts.
+The Gradle plugin uses the same version. Sonatype currently retains snapshots
+for 90 days. [Sonatype snapshot policy](https://central.sonatype.org/publish/publish-portal-snapshots/)
+
+Add Sonatype's snapshot repository to the corresponding repository blocks in
+`settings.gradle.kts`.
+
+```kotlin
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+        maven("https://central.sonatype.com/repository/maven-snapshots/")
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        mavenCentral()
+        maven("https://central.sonatype.com/repository/maven-snapshots/")
+    }
+}
+```
+
+For example, if the published commit starts with `dec22cd`, a consumer's
+`build.gradle.kts` can use the following coordinates.
+
+```kotlin
+plugins {
+    `java-library`
+    id("com.github.xpenatan.jParser") version "dec22cd-SNAPSHOT"
+}
+
+dependencies {
+    implementation("com.github.xpenatan.jParser:runtime-desktop-jni:dec22cd-SNAPSHOT")
+}
+```
+
 ## Artifact Examples
 
 Set `jParserVersion` to the published release or snapshot consumed by your build:

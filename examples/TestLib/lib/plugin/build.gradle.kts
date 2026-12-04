@@ -2,7 +2,7 @@ import com.github.xpenatan.jParser.builder.tool.JParserSymbolNameMode
 import com.github.xpenatan.jParser.gradle.JParserTargets
 
 plugins {
-    alias(libs.plugins.jParser)
+    id("com.github.xpenatan.jParser")
 }
 
 val defaultNativeTargets = listOf(

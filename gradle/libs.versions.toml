@@ -2,7 +2,6 @@
 jParserGroup = "com.github.xpenatan.jParser"
 jParserName = "jParser"
 jParserRelease = "1.3.0"
-jParserSnapshot = "-SNAPSHOT"
 
 javaMain = "1.8"
 javaWeb = "17"
@@ -46,6 +45,5 @@ teavmWeb = ["teavmClasslib", "teavmJso", "teavmJsoApis", "teavmJsoImpl", "teavmE
 
 [plugins]
 easyPublishing = { id = "com.github.xpenatan.easy-publishing", version.ref = "easyPublishing" }
-jParser = { id = "com.github.xpenatan.jParser", version.ref = "jParserSnapshot" }
 androidApplication = { id = "com.android.application", version.ref = "androidGradlePlugin" }
 androidLibrary = { id = "com.android.library", version.ref = "androidGradlePlugin" }

@@ -6,7 +6,7 @@
 <p align="center">
   <a href="https://github.com/xpenatan/jParser/actions/workflows/snapshot.yml"><img src="https://github.com/xpenatan/jParser/actions/workflows/snapshot.yml/badge.svg" alt="Build"></a>
   <a href="https://central.sonatype.com/artifact/com.github.xpenatan.jParser/gen-core"><img src="https://img.shields.io/maven-central/v/com.github.xpenatan.jParser/gen-core" alt="Maven Central Version"></a>
-  <a href="https://central.sonatype.com/service/rest/repository/browse/maven-snapshots/com/github/xpenatan/jParser/"><img src="https://img.shields.io/badge/snapshot---SNAPSHOT-red" alt="Snapshot"></a>
+  <a href="https://central.sonatype.com/service/rest/repository/browse/maven-snapshots/com/github/xpenatan/jParser/"><img src="https://img.shields.io/badge/snapshot-commit--SNAPSHOT-red" alt="Commit snapshots"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
 </p>
 
@@ -43,6 +43,8 @@ and fixtures together therefore requires no Maven publication.
 ```
 
 Use `./gradlew` on Linux or macOS. See the [getting-started guide](docs/getting-started.md) for the module layout and FFM example, or the [command reference](docs/commands.md) for every platform target.
+
+To pin a jParser snapshot, use the first seven characters of a successfully published commit followed by `-SNAPSHOT`. For example, a commit starting with `dec22cd` would publish both the libraries and the Gradle plugin as `dec22cd-SNAPSHOT`. See [Gradle repository setup](docs/runtime-maven-artifacts.md#using-snapshots).
 
 ## Requirements
 

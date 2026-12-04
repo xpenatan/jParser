@@ -1,7 +1,7 @@
 import com.github.xpenatan.jParser.gradle.JParserTargets
 
 plugins {
-    alias(libs.plugins.jParser)
+    id("com.github.xpenatan.jParser")
 }
 
 val isWindowsHost = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
