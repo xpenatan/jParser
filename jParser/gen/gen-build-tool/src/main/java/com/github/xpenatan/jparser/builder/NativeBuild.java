@@ -1,0 +1,240 @@
+package com.github.xpenatan.jparser.builder;
+
+import com.github.xpenatan.jparser.builder.cmake.CMakeImports;
+import com.github.xpenatan.jparser.builder.cmake.CMakeProject;
+import com.github.xpenatan.jparser.builder.cmake.CMakeSourceSelection;
+import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain;
+import com.github.xpenatan.jparser.builder.cmake.PrebuiltLibrary;
+import com.github.xpenatan.jparser.builder.io.BuildFiles;
+import com.github.xpenatan.jparser.builder.io.BuildProcess;
+import com.github.xpenatan.jparser.builder.sdk.NativeSdkArchives;
+import com.github.xpenatan.jparser.builder.sdk.NativeSdkPackage;
+import com.github.xpenatan.jparser.model.RecipeIO;
+import java.io.File;
+import java.io.IOException;
+import java.io.Serializable;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/** Native inputs and build steps for one library variant. */
+public final class NativeBuild implements Serializable {
+    private final NativeVariant variant;
+    private final String cmakeTarget;
+    private final String sourcePath;
+    private final List<String> additionalSources;
+    private final List<String> includes;
+    private final List<String> excludes;
+    private final List<NativeFlag> flags;
+    private final Map<String, String> prebuilt;
+    private final Map<String, String> features;
+
+    public NativeBuild(NativeVariant variant, String cmakeTarget, String sourcePath, Map<String, String> prebuilt, Map<String, String> features) {
+        this(variant, cmakeTarget, sourcePath, prebuilt, features, List.of(), List.of(), List.of(), List.of());
+    }
+
+    NativeBuild(NativeVariant variant, String cmakeTarget, String sourcePath, Map<String, String> prebuilt,
+                Map<String, String> features, List<String> additionalSources, List<String> includes, List<String> excludes, List<NativeFlag> flags) {
+        this.variant = variant;
+        this.cmakeTarget = cmakeTarget;
+        this.sourcePath = sourcePath;
+        this.additionalSources = List.copyOf(additionalSources);
+        this.flags = List.copyOf(flags);
+        this.includes = List.copyOf(includes);
+        this.excludes = List.copyOf(excludes);
+        this.prebuilt = Map.copyOf(prebuilt);
+        this.features = Collections.unmodifiableMap(new LinkedHashMap<>(features));
+    }
+
+    public NativeVariant getVariant() { return variant; }
+    public String getCmakeTarget() { return cmakeTarget; }
+    public String getSourcePath() { return sourcePath; }
+    public Map<String, String> getPrebuilt() { return prebuilt; }
+    public Map<String, String> getFeatures() { return features; }
+
+    public File sourceDirectory(File directory) {
+        var source = directory.toPath().resolve(sourcePath).toFile();
+        return prebuilt.isEmpty() && source.isDirectory() ? source : null;
+    }
+
+    public List<File> sourceDirectories(File directory) {
+        if (!prebuilt.isEmpty()) return List.of();
+        var roots = new ArrayList<File>();
+        roots.add(directory.toPath().resolve(sourcePath).normalize().toFile());
+        for (String path : additionalSources) roots.add(directory.toPath().resolve(path).normalize().toFile());
+        return roots.stream().distinct().toList();
+    }
+
+    public List<File> prebuiltFiles(File directory) {
+        return List.of("file", "include", "importLibrary").stream().filter(prebuilt::containsKey)
+                .map(key -> directory.toPath().resolve(prebuilt.get(key)).toFile()).toList();
+    }
+
+    private List<File> inputs(File directory, File generated, Collection<? extends File> dependencies) {
+        var inputs = new ArrayList<>(List.of(directory, generated));
+        inputs.addAll(sourceDirectories(directory));
+        inputs.addAll(prebuiltFiles(directory));
+        inputs.addAll(dependencies);
+        return inputs;
+    }
+
+    /** Generates an independently configurable CMake project. No native tools run at this stage. */
+    public File generateCMake(File directory, File generated, Collection<? extends File> dependencies, File destination) {
+        BuildFiles.protectInputs(destination, inputs(directory, generated, dependencies));
+        return BuildFiles.exclusive(projectLock(destination), () -> writeProject(directory, generated, dependencies, destination));
+    }
+
+    private static File projectLock(File project) {
+        return new File(project.getAbsoluteFile().getParentFile(), "." + project.getName() + ".cmake.lock");
+    }
+
+    private File writeProject(File directory, File generated, Collection<? extends File> dependencies, File destination) {
+        return BuildFiles.publish(destination, true, stage -> {
+            var model = RecipeIO.read(generated.toPath().resolve("recipe/binding.json"));
+            var settings = new LinkedHashMap<String, String>();
+            File project = sourceDirectory(directory);
+            if (!prebuilt.isEmpty()) {
+                PrebuiltLibrary.writeProject(prebuilt, model.library(), variant.getLinkage(), variant.getConfiguration(),
+                        directory, new File(stage, "imported"), cmakeTarget);
+                project = new File(destination, "imported");
+            }
+            if (project == null) throw new IllegalArgumentException("No source project or prebuilt " + model.library() + " SDK for " + variant);
+            settings.put("JP_NAME", model.library());
+            settings.put("JP_TARGET", cmakeTarget);
+            settings.put("JP_PROJECT", path(project));
+            settings.put("JP_GENERATED", path(generated));
+            settings.put("JP_LINKAGE", variant.getLinkage().toUpperCase(Locale.ROOT));
+            settings.put("JP_DEPENDENCIES", path(new File(destination, "dependencies.cmake")));
+            writeDependencies(stage, destination, dependencies);
+            String selection = "";
+            if (prebuilt.isEmpty() && !(additionalSources.isEmpty() && includes.isEmpty() && excludes.isEmpty())) {
+                CMakeSourceSelection.write(stage.toPath().resolve("source-selection.cmake"), sourceDirectories(directory), includes, excludes);
+                selection = path(new File(destination, "source-selection.cmake"));
+            }
+            settings.put("JP_SOURCE_SELECTION", selection);
+            boolean web = variant.isWeb();
+            if (web) {
+                settings.putAll(EmscriptenToolchain.settings(model));
+                settings.put("JP_WEB_JS", variant == NativeVariant.WEB_JS ? "ON" : "OFF");
+            }
+            CMakeProject.write(stage, settings, compilerOptions(), variant.getConfiguration(), variant.getDirectoryName(),
+                    web ? EmscriptenToolchain.generator(Builder.hostPlatform()) : null);
+        });
+    }
+
+    private String compilerOptions() {
+        var options = new StringBuilder();
+        var definitions = new LinkedHashMap<String, String>();
+        for (var flag : flags) {
+            String value = flag.value();
+            if (flag.kind() == NativeFlag.Kind.DEFINE) {
+                definitions.put(value.substring(0, value.indexOf('=')), value);
+                continue;
+            }
+            String command = switch (flag.kind()) {
+                case C -> "list(APPEND jp_c_flags ";
+                case CPP -> "list(APPEND jp_cxx_flags ";
+                case LINK -> "add_link_options(";
+                default -> throw new IllegalStateException("Unexpected flag " + flag.kind());
+            };
+            options.append(command).append(CMakeProject.literal(value.replace(";", "\\;"))).append(")\n");
+        }
+        for (String definition : definitions.values()) {
+            options.append("add_compile_definitions(").append(CMakeProject.literal(definition.replace(";", "\\;"))).append(")\n");
+        }
+        return options.toString();
+    }
+
+    private static String path(File file) {
+        return file.getAbsoluteFile().toPath().normalize().toString().replace(File.separatorChar, '/');
+    }
+
+    public File build(File directory, File generated, Collection<? extends File> dependencies, File destination, File work) {
+        return build(directory, generated, dependencies, destination, work, new File(work, "project"));
+    }
+
+    File build(File directory, File generated, Collection<? extends File> dependencies, File destination, File work, File project) {
+        var protectedInputs = inputs(directory, generated, dependencies);
+        BuildFiles.protectInputs(project, protectedInputs);
+        protectedInputs.add(project);
+        protectedInputs.add(work);
+        BuildFiles.protectInputs(destination, protectedInputs);
+        return BuildFiles.exclusive(projectLock(project), () -> {
+            writeProject(directory, generated, dependencies, project);
+            return compileWithLock(project, generated, destination, work);
+        });
+    }
+
+    public File compileProject(File project, File generated, File destination, File work) {
+        BuildFiles.protectInputs(destination, List.of(project, generated, work));
+        return BuildFiles.exclusive(projectLock(project), () -> compileWithLock(project, generated, destination, work));
+    }
+
+    private File compileWithLock(File project, File generated, File destination, File work) {
+        return BuildFiles.exclusive(new File(work, ".native-build.lock"), () -> compile(project, generated, destination, work));
+    }
+
+    private File compile(File project, File generated, File destination, File work) throws IOException {
+        var model = RecipeIO.read(generated.toPath().resolve("recipe/binding.json"));
+        String config = variant.getConfiguration();
+        String platform = Builder.hostPlatform();
+        var obj = new File(work, "objects");
+        var configure = new ArrayList<>(List.of("cmake", "-S", project.getAbsolutePath(), "-B", obj.getAbsolutePath()));
+        Map<String, String> environment;
+        if (variant.isWeb()) {
+            configure.addAll(List.of("-G", EmscriptenToolchain.generator(platform)));
+            environment = EmscriptenToolchain.environmentForBuild();
+        } else {
+            environment = Map.of();
+        }
+        BuildProcess.run(configure, environment);
+        BuildProcess.run(List.of("cmake", "--build", obj.getAbsolutePath(), "--config", config, "--parallel", "4"), environment);
+        return BuildFiles.publish(destination, stage -> {
+            BuildProcess.run(List.of("cmake", "--install", obj.getAbsolutePath(), "--config", config, "--prefix", CMakeImports.path(stage)), environment);
+            if (variant.getLinkage().equals("static")) {
+                var settings = flags.stream().filter(f -> f.kind() == NativeFlag.Kind.LINK).map(NativeFlag::value).toList();
+                Files.write(stage.toPath().resolve("link-options.txt"), settings);
+                var abiFlags = flags.stream().map(NativeFlag::value).filter(v -> v.equals("-pthread") || v.equals("-matomics")
+                        || v.startsWith("-sMEMORY64") || v.startsWith("-sSHARED_MEMORY") || v.startsWith("-sUSE_PTHREADS")
+                        || v.startsWith("-sPTHREADS")).distinct().sorted().toList();
+                Files.write(stage.toPath().resolve("abi-options.txt"), abiFlags);
+                if (!variant.isWeb()) {
+                    var bridge = stage.toPath().resolve("bridge");
+                    var definitions = new LinkedHashMap<String, String>();
+                    for (var flag : flags) {
+                        if (flag.kind() == NativeFlag.Kind.DEFINE) {
+                            definitions.put(flag.value().substring(0, flag.value().indexOf('=')), flag.value());
+                        }
+                    }
+                    Files.write(bridge.resolve("definitions.txt"), definitions.values());
+                    Files.write(bridge.resolve("cpp-options.txt"), flags.stream()
+                            .filter(flag -> flag.kind() == NativeFlag.Kind.CPP).map(NativeFlag::value).toList());
+                }
+            }
+            if (!variant.getLinkage().equals("web")) new NativeSdkPackage(model, variant.isWeb() ? "web" : platform, variant.getLinkage(), config, features).assemble(stage, obj);
+        });
+    }
+
+    private void writeDependencies(File stage, File destination, Collection<? extends File> archives) throws IOException {
+        var unpacked = new File(stage, "prerequisites");
+        var installed = new File(destination, "prerequisites");
+        String imports;
+        if (variant.isWeb() && variant != NativeVariant.WEB_JS) {
+            NativeSdkArchives.unpackHeaders(archives, unpacked);
+            imports = "set(JP_DEPENDENCY_INCLUDES " + CMakeProject.literal(path(new File(installed, "include"))) + ")\n";
+        } else {
+            var sdks = variant == NativeVariant.WEB_JS
+                    ? NativeSdkArchives.unpack(archives, unpacked, "static", Map.of(), "web")
+                    : NativeSdkArchives.unpack(archives, unpacked, variant.getLinkage());
+            String names = sdks.stream().map(sdk -> "jp_sdk_" + sdk.name()).collect(Collectors.joining(" "));
+            imports = CMakeImports.render(sdks, installed) + "set(JP_LIBRARIES " + names + ")\n";
+        }
+        Files.writeString(stage.toPath().resolve("dependencies.cmake"), imports);
+    }
+}

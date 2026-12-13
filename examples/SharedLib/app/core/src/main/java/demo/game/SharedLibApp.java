@@ -1,0 +1,63 @@
+package demo.game;
+
+import com.github.xpenatan.jparser.loader.JParserLibraryLoader;
+import demo.shared.corelib.CoreApi;
+import demo.shared.label.LabelApi;
+import demo.shared.reader.ReaderApi;
+import demo.shared.writer.WriterApi;
+
+public final class SharedLibApp {
+    public static boolean run() {
+        try {
+            JParserLibraryLoader.load("writer");
+            JParserLibraryLoader.load("reader");
+            JParserLibraryLoader.load("corelib");
+            JParserLibraryLoader.load("label");
+        } catch (Throwable error) {
+            return fail(error);
+        }
+        return verify();
+    }
+
+    public static void runAsync() {
+        var extensions = new ExtensionLoads();
+        JParserLibraryLoader.loadAsync("writer", extensions::ready, extensions::failed);
+        JParserLibraryLoader.loadAsync("reader", extensions::ready, extensions::failed);
+    }
+
+    private static final class ExtensionLoads {
+        private int remaining = 2;
+
+        synchronized void ready() {
+            if (remaining > 0 && --remaining == 0) {
+                JParserLibraryLoader.loadAsync("corelib", () ->
+                        JParserLibraryLoader.loadAsync("label", SharedLibApp::verify, SharedLibApp::fail),
+                        SharedLibApp::fail);
+            }
+        }
+
+        synchronized void failed(Throwable error) {
+            if (remaining > 0) {
+                remaining = 0;
+                fail(error);
+            }
+        }
+    }
+
+    private static boolean verify() {
+        try {
+            int value = Game.play(new CoreApi(), new WriterApi(), new ReaderApi(), new LabelApi());
+            if (value != 42) throw new IllegalStateException("Expected shared state 42, got " + value);
+            System.out.println("pass");
+            return true;
+        } catch (Throwable error) {
+            return fail(error);
+        }
+    }
+
+    private static boolean fail(Throwable error) {
+        System.err.println("fail");
+        error.printStackTrace();
+        return false;
+    }
+}

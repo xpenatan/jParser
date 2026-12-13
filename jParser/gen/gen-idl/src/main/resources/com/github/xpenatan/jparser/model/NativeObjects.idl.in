@@ -1,0 +1,6 @@
+interface NativeObjects {
+    void NativeObjects();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(@ELEMENT@ value);
+    [BindTo="at"] @ELEMENT@ at(unsigned long index);
+};

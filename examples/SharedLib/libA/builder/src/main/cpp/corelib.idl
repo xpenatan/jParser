@@ -1,0 +1,7 @@
+interface State {
+    void State(long initial);
+    void set(long value);
+    long get();
+    void activate();
+    static long long current();
+};

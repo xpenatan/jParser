@@ -1,0 +1,306 @@
+enum TestMode {
+    "TestMode::Disabled",
+    "TestMode::Reading",
+    "TestMode::Writing"
+};
+
+interface ArrayCallback {
+};
+
+[JSImplementation="ArrayCallback"]
+interface ArrayCallbackImpl {
+    void ArrayCallbackImpl();
+    NativeInts invoke(NativeInts values);
+};
+
+interface ModeCallback {
+};
+
+[JSImplementation="ModeCallback"]
+interface ModeCallbackImpl {
+    void ModeCallbackImpl();
+    TestMode invoke(TestMode mode);
+};
+
+interface ReferenceCallback {
+};
+
+[JSImplementation="ReferenceCallback"]
+interface ReferenceCallbackImpl {
+    void ReferenceCallbackImpl();
+    void invoke([Ref] ValueView value, ValueView? other);
+};
+
+interface PointerCallback {
+};
+
+[JSImplementation="PointerCallback"]
+interface PointerCallbackImpl {
+    void PointerCallbackImpl();
+    any invoke(any token, long offset);
+};
+
+interface SignalCallback {
+};
+
+[JSImplementation="SignalCallback"]
+interface SignalCallbackImpl {
+    void SignalCallbackImpl();
+    void invoke();
+};
+
+interface BooleanCallback {
+};
+
+[JSImplementation="BooleanCallback"]
+interface BooleanCallbackImpl {
+    void BooleanCallbackImpl();
+    boolean invoke(boolean value);
+};
+
+interface ByteCallback {
+};
+
+[JSImplementation="ByteCallback"]
+interface ByteCallbackImpl {
+    void ByteCallbackImpl();
+    byte invoke(octet bits);
+};
+
+interface ShortCallback {
+};
+
+[JSImplementation="ShortCallback"]
+interface ShortCallbackImpl {
+    void ShortCallbackImpl();
+    unsigned short invoke(short value);
+};
+
+interface IntCallback {
+};
+
+[JSImplementation="IntCallback"]
+interface IntCallbackImpl {
+    void IntCallbackImpl();
+    long invoke(long left, long right);
+};
+
+interface WideCallback {
+};
+
+[JSImplementation="WideCallback"]
+interface WideCallbackImpl {
+    void WideCallbackImpl();
+    NativeWide invoke(long long signedValue, unsigned long long bits);
+};
+
+interface FloatCallback {
+};
+
+[JSImplementation="FloatCallback"]
+interface FloatCallbackImpl {
+    void FloatCallbackImpl();
+    float invoke(float left, float right);
+};
+
+interface DoubleCallback {
+};
+
+[JSImplementation="DoubleCallback"]
+interface DoubleCallbackImpl {
+    void DoubleCallbackImpl();
+    double invoke(double value, unsigned long bits);
+};
+
+interface TextCallback {
+};
+
+[JSImplementation="TextCallback"]
+interface TextCallbackImpl {
+    void TextCallbackImpl();
+    NativeText invoke(NativeText value);
+};
+
+interface BytesCallback {
+};
+
+[JSImplementation="BytesCallback"]
+interface BytesCallbackImpl {
+    void BytesCallbackImpl();
+    NativeBytes invoke(NativeBytes input);
+};
+
+interface ObjectCallback {
+};
+
+[JSImplementation="ObjectCallback"]
+interface ObjectCallbackImpl {
+    void ObjectCallbackImpl();
+    long invoke(ValueView value);
+};
+
+interface ValueListener {
+};
+
+[JSImplementation="ValueListener"]
+interface ValueListenerImpl {
+    void ValueListenerImpl();
+    void invoke(long value);
+};
+
+[NoDelete]
+interface ValueView {
+    long read();
+};
+
+[NoDelete]
+interface SampleArray {
+    void resize(long count);
+    long size();
+    void put(long index, long value);
+    long at(long index);
+};
+
+interface MethodTest {
+    void MethodTest();
+    void MethodTest(long initial);
+    /* @jparser OwnedFactory */
+    static MethodTest fromText([Ref] NativeText text);
+    /* @jparser Status */ void add(long delta);
+    long value();
+    void copyFrom(MethodTest other);
+    ValueView view();
+    SampleArray samples();
+    long requirePositive();
+    [Const] DOMString describe([Const] DOMString text, long index);
+    /* @jparser JavaName="describe" */
+    [Const, BindTo="describe"] DOMString describeView(ValueView other, long index);
+    double mixValues(boolean subtract, byte small, unsigned short medium, long long wide, float value, double scale);
+    TestMode changeMode(TestMode mode);
+    any identityToken();
+    boolean isToken(any token);
+    ValueView? findView(boolean present);
+    long readOptional(ValueView? view);
+    void listen(ValueListener callback);
+    /* @jparser Status */ void notifyValue(long number);
+    /* @jparser Status */ void notifyFromWorker(long number);
+};
+
+interface EnumTest {
+    void EnumTest(TestMode initial);
+    attribute TestMode mode;
+    long currentNativeValue();
+    static long nativeValue(TestMode value);
+    static TestMode modeForValue(long value);
+};
+
+interface ScalarMethods {
+    static boolean invert(boolean value);
+    static byte signedByte(byte value);
+    static octet octetBits(octet value);
+    static short signedShort(short value);
+    static unsigned short shortBits(unsigned short value);
+    static unsigned long intBits(unsigned long value);
+    static long long signedLong(long long value);
+    static unsigned long long longBits(unsigned long long value);
+    static float single(float value);
+    static double twice(double value);
+    static long select(long value);
+    /* @jparser JavaName="select" */
+    [BindTo="select"] static double selectDouble(double value);
+    static double combine(byte small, short medium, long integer, long long wide, float fraction, double precision, boolean negate);
+};
+
+interface Transfers {
+    [Value] static NativeText surround([Ref] NativeText prefix, [Ref] NativeText text);
+    static void reverseBytes([Ref] NativeBytes bytes);
+    static void fill(/* @jparser MinBytes=3 */ [Ref] NativeBytes bytes);
+    [Value] static NativeBytes sampleBytes(long value);
+};
+
+interface CallbackTest {
+    void CallbackTest();
+
+    static long evaluate(long input, /* @jparser Scoped */ IntCallback evaluate, /* @jparser Scoped */ BooleanCallback accept);
+    void signalOnce(/* @jparser Scoped */ SignalCallback signal);
+
+    void setArrayCallback(ArrayCallback callback);
+    [Value] NativeInts callArray();
+
+    void setReferenceCallback(ReferenceCallback callback);
+    void callReference(ValueView value);
+
+    void setModeCallback(ModeCallback callback);
+    TestMode callMode(TestMode mode);
+
+    void setPointerCallback(PointerCallback callback);
+    any callPointer(any token);
+
+    void setSignalCallback(SignalCallback callback);
+    void callSignal();
+
+    void setBooleanCallback(BooleanCallback callback);
+    boolean callBoolean();
+
+    void setByteCallback(ByteCallback callback);
+    byte callByte();
+
+    void setShortCallback(ShortCallback callback);
+    unsigned short callShort();
+
+    void setIntCallback(IntCallback callback);
+    long callInt(long left, long right);
+
+    void setWideCallback(WideCallback callback);
+    unsigned long long callWide();
+
+    void setFloatCallback(FloatCallback callback);
+    float callFloat();
+
+    void setDoubleCallback(DoubleCallback callback);
+    double callDouble();
+
+    void setTextCallback(TextCallback callback);
+    [Value] NativeText callText();
+
+    void setBytesCallback(BytesCallback callback);
+    [Value] NativeBytes callBytes();
+
+    void setObjectCallback(ObjectCallback callback);
+    long callObject(ValueView value);
+};
+
+interface ArrayMethods {
+    [Value] static NativeBools reverseBoolean([Ref] NativeBools input);
+    [Value] static NativeOctets reverseOctets([Ref] NativeOctets input);
+    [Value] static NativeShorts reverseShorts([Ref] NativeShorts input);
+    [Value] static NativeInts reverseInts([Ref] NativeInts input);
+    [Value] static NativeLongs reverseLongs([Ref] NativeLongs input);
+    [Value] static NativeFloats reverseFloats([Ref] NativeFloats input);
+    [Value] static NativeDoubles reverseDoubles([Ref] NativeDoubles input);
+};
+
+interface SampleValue {
+    void SampleValue(long a, optional long b);
+    attribute long number;
+    readonly attribute long initial;
+    static attribute double scale;
+    long adjusted(optional long offset);
+    static long multiply(long value, optional long factor);
+    [Operator="-", Value] SampleValue minus([Const, Ref] SampleValue other);
+    [Operator="*", Value] SampleValue times([Const, Ref] SampleValue other);
+    [Operator="/", Value] SampleValue dividedBy([Const, Ref] SampleValue other);
+    [Operator="-=", Ref] SampleValue subtractInPlace([Const, Ref] SampleValue other);
+    [Operator="*=", Ref] SampleValue multiplyInPlace([Const, Ref] SampleValue other);
+    [Operator="/=", Ref] SampleValue divideInPlace([Const, Ref] SampleValue other);
+    [Operator="+", Value] SampleValue plus([Const, Ref] SampleValue other);
+    [Operator="+=", Ref] SampleValue addInPlace([Const, Ref] SampleValue other);
+};
+
+interface SampleValues {
+    void SampleValues();
+    [Operator="[]", Ref] SampleValue at(long index);
+    void store(long index, [Ref] SampleValue value);
+    static long sumObjects([Ref] NativeObjects values);
+    static long readBoth([Const, Ref] SampleValue left, [Const, Ref] SampleValue right);
+};

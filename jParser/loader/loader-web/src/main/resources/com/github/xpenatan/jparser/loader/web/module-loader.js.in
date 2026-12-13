@@ -1,0 +1,55 @@
+(function(global) {
+    const definitions = global.jpDefinitions || (global.jpDefinitions = Object.create(null));
+    const modules = global.jpModules || (global.jpModules = Object.create(null));
+    const readyModules = global.jpReadyModules || (global.jpReadyModules = Object.create(null));
+    const factories = global.jpFactories || (global.jpFactories = Object.create(null));
+    function validate(name, path) {
+        if (path.includes(name)) throw new Error("Native dependency cycle " + path.concat(name).join(" -> "));
+        const def = definitions[name];
+        if (!def) throw new Error("Missing jParser web library " + name);
+        for (const [dep, abi] of def.dependencies) {
+            validate(dep,path.concat(name));
+            const actual = definitions[dep];
+            if (abi !== String(actual.major) && abi !== actual.abi) throw new Error(name + " requires " + dep + " ABI " + abi);
+        }
+    }
+    function open(name) {
+        if (modules[name]) return modules[name];
+        const entry = definitions[name];
+        modules[name] = Promise.all(entry.dependencies.map(dep => open(dep[0])))
+            .then(async () => {
+                if (entry.adapt && entry.host) {
+                    throw new Error(name + " shares native memory with " + entry.host + ". Use the WebAssembly host and side modules.");
+                }
+                if (!entry.host) {
+                    if (!factories[entry.factory]) {
+                        factories[entry.factory] = Promise.resolve().then(() => global[entry.factory]())
+                            .catch(error => { delete factories[entry.factory]; throw error; });
+                    }
+                    return factories[entry.factory];
+                }
+                const runtime = await open(entry.host);
+                const symbols = {};
+                const file = name + ".wasm";
+                await runtime.loadDynamicLibrary(file,{global:false,nodelete:true,loadAsync:true},symbols);
+                await runtime.loadDynamicLibrary(file,{global:true,nodelete:true,loadAsync:true});
+                const side = Object.create(runtime);
+                for (const [key, value] of Object.entries(symbols)) side["_" + key] = value;
+                return side;
+            })
+            .then(instance => {
+                if (entry.adapt) instance = entry.adapt(instance);
+                if (instance.UTF8ToString(instance[entry.check]()) !== entry.abi) throw new Error(name + " web ABI mismatch");
+                readyModules[name] = instance;
+                return instance;
+            })
+            .catch(error => { delete modules[name]; throw error; });
+        return modules[name];
+    }
+    global.jpOpen = function(name) {
+        try { validate(name,[]); return open(name); } catch (error) { return Promise.reject(error); }
+    };
+    const name = %s;
+    if (definitions[name]) throw new Error("Conflicting jParser web providers for " + name);
+    definitions[name] = {factory: %s, dependencies: [%s], host: %s, major: %d, check: %s, abi: %s, adapt: %s};
+})(globalThis);

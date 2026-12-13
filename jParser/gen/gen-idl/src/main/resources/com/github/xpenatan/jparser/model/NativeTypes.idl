@@ -1,0 +1,68 @@
+interface NativeText {
+    void NativeText();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(octet value);
+    [BindTo="at"] octet at(unsigned long index);
+};
+
+interface NativeBytes {
+    void NativeBytes();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(octet value);
+    [BindTo="at"] octet at(unsigned long index);
+};
+
+interface NativeBools {
+    void NativeBools();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(boolean value);
+    [BindTo="at"] boolean at(unsigned long index);
+};
+
+interface NativeOctets {
+    void NativeOctets();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(octet value);
+    [BindTo="at"] octet at(unsigned long index);
+};
+
+interface NativeShorts {
+    void NativeShorts();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(short value);
+    [BindTo="at"] short at(unsigned long index);
+};
+
+interface NativeInts {
+    void NativeInts();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(long value);
+    [BindTo="at"] long at(unsigned long index);
+};
+
+interface NativeLongs {
+    void NativeLongs();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(long long value);
+    [BindTo="at"] long long at(unsigned long index);
+};
+
+interface NativeFloats {
+    void NativeFloats();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(float value);
+    [BindTo="at"] float at(unsigned long index);
+};
+
+interface NativeDoubles {
+    void NativeDoubles();
+    [BindTo="size"] unsigned long size();
+    [BindTo="push_back"] void append(double value);
+    [BindTo="at"] double at(unsigned long index);
+};
+
+interface NativeWide {
+    void NativeWide(unsigned long high, unsigned long low);
+    unsigned long high();
+    unsigned long low();
+};

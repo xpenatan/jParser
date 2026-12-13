@@ -1,0 +1,218 @@
+package com.github.xpenatan.jparser.idl;
+
+import com.github.xpenatan.jparser.idl.model.IdlAttribute;
+import com.github.xpenatan.jparser.idl.model.IdlClass;
+import com.github.xpenatan.jparser.idl.model.IdlConstructor;
+import com.github.xpenatan.jparser.idl.model.IdlDeclaration;
+import com.github.xpenatan.jparser.idl.model.IdlEnum;
+import com.github.xpenatan.jparser.idl.model.IdlEnumValue;
+import com.github.xpenatan.jparser.idl.model.IdlExtendedAttribute;
+import com.github.xpenatan.jparser.idl.model.IdlFile;
+import com.github.xpenatan.jparser.idl.model.IdlMember;
+import com.github.xpenatan.jparser.idl.model.IdlMethod;
+import com.github.xpenatan.jparser.idl.model.IdlParameter;
+import com.github.xpenatan.jparser.idl.model.IdlSourceRange;
+import com.github.xpenatan.jparser.idl.model.IdlType;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.regex.Pattern;
+
+/** Reads the WebIDL dialect used by the Emscripten Binder and jParser's binding hints. */
+public final class IdlParser {
+    private static final Pattern TOKEN = Pattern.compile(
+            "\\s+|//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"[^\"\\r\\n]*\"|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|.");
+    private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final String HINT = "/* @jparser ";
+
+    private record Token(String text, int start, int end, int line, boolean hint) {}
+
+    private final String source;
+    private final String text;
+    private final List<Token> tokens = new ArrayList<>();
+    private int index;
+
+    private IdlParser(String source, String text) {
+        this.source = source;
+        this.text = text;
+        int lastLine = tokenize(0, text.length(), 1);
+        tokens.add(new Token("<end>", text.length(), text.length(), lastLine, false));
+    }
+
+    public static IdlFile parse(Path path) throws IOException {
+        return parse(path.toString(), Files.readString(path));
+    }
+
+    public static IdlFile parse(String source, String text) {
+        return new IdlParser(source, text).file();
+    }
+
+    private int tokenize(int start, int end, int line) {
+        var matcher = TOKEN.matcher(text).region(start, end);
+        while (matcher.find()) {
+            String value = matcher.group();
+            int nextLine = line + (int) value.chars().filter(c -> c == '\n').count();
+            if (value.startsWith(HINT)) {
+                tokens.add(new Token("[", matcher.start(), matcher.start() + HINT.length(), line, true));
+                tokenize(matcher.start() + HINT.length(), matcher.end() - 2, line);
+                tokens.add(new Token("]", matcher.end() - 2, matcher.end(), nextLine, true));
+            } else if (!value.isBlank() && !value.startsWith("//") && !value.startsWith("/*")) {
+                tokens.add(new Token(value, matcher.start(), matcher.end(), line, false));
+            }
+            line = nextLine;
+        }
+        return line;
+    }
+
+    private IdlFile file() {
+        var declarations = new ArrayList<IdlDeclaration>();
+        while (!peek("<end>")) {
+            Token start = current();
+            var attributes = extendedAttributes();
+            if (take("enum")) {
+                declarations.add(enumeration(start, attributes));
+            } else {
+                if (peek("callback")) throw error("Emscripten WebIDL Binder needs a JSImplementation interface for a callback");
+                expect("interface");
+                String name = identifier();
+                expect("{");
+                var members = new ArrayList<IdlMember>();
+                while (!take("}")) members.add(member(name));
+                expect(";");
+                declarations.add(new IdlClass(name, range(start), attributes, members));
+            }
+        }
+        return new IdlFile(source, text, declarations);
+    }
+
+    private IdlEnum enumeration(Token start, List<IdlExtendedAttribute> attributes) {
+        String name = identifier();
+        var values = new ArrayList<IdlEnumValue>();
+        var names = new HashSet<String>();
+        expect("{");
+        do {
+            Token token = current();
+            String spelling = string();
+            for (String part : spelling.split("::", -1)) {
+                if (!IDENTIFIER.matcher(part).matches()) throw error("Invalid enum member " + spelling);
+            }
+            var value = new IdlEnumValue(spelling, range(token));
+            if (!names.add(value.name())) throw error("Duplicate enum member " + value.name());
+            values.add(value);
+        } while (take(",") && !peek("}"));
+        expect("}");
+        expect(";");
+        return new IdlEnum(name, range(start), attributes, values);
+    }
+
+    private IdlMember member(String owner) {
+        Token start = current();
+        var attributes = extendedAttributes();
+        boolean isStatic = take("static");
+        boolean readOnly = take("readonly");
+        if (take("attribute")) {
+            var type = type();
+            String name = identifier();
+            expect(";");
+            return new IdlAttribute(name, range(start), attributes, isStatic, type, readOnly);
+        }
+        if (readOnly) throw error("readonly requires an attribute");
+        if (peek("constructor")) throw error("Use a named Binder constructor: void " + owner + "(...)");
+        var result = type();
+        String name = identifier();
+        var parameters = parameters();
+        expect(";");
+        if (result.name().equals("void") && !result.array() && !result.nullable() && name.equals(owner)) {
+            if (isStatic) throw error("Invalid owned constructor on " + owner);
+            return new IdlConstructor(name, range(start), attributes, parameters);
+        }
+        return new IdlMethod(name, range(start), attributes, isStatic, result, parameters);
+    }
+
+    private List<IdlParameter> parameters() {
+        expect("(");
+        var result = new ArrayList<IdlParameter>();
+        if (!peek(")")) {
+            boolean optionalSeen = false;
+            do {
+                Token start = current();
+                var attributes = extendedAttributes();
+                boolean optional = take("optional");
+                if (!optional && optionalSeen) throw error("Required parameter follows an optional parameter");
+                optionalSeen |= optional;
+                var type = type();
+                String name = identifier();
+                result.add(new IdlParameter(name, range(start), attributes, type, optional));
+            } while (take(","));
+        }
+        expect(")");
+        return result;
+    }
+
+    private IdlType type() {
+        String name = take("unsigned") ? "unsigned " + identifier() : identifier();
+        if ((name.equals("long") || name.equals("unsigned long")) && take("long")) name += " long";
+        boolean array = take("[");
+        if (array) expect("]");
+        return new IdlType(name, array, take("?"));
+    }
+
+    private List<IdlExtendedAttribute> extendedAttributes() {
+        var attributes = new ArrayList<IdlExtendedAttribute>();
+        while (peek("[")) {
+            boolean hint = current().hint();
+            expect("[");
+            do {
+                String name = identifier();
+                String value = null;
+                if (take("=")) {
+                    if (current().text().startsWith("\"")) value = string();
+                    else {
+                        if (!current().text().matches("[0-9]+")) throw error("Expected a quoted value or a nonnegative integer");
+                        value = current().text();
+                        index++;
+                    }
+                }
+                attributes.add(new IdlExtendedAttribute(name, value, hint));
+            } while (take(","));
+            expect("]");
+        }
+        return attributes;
+    }
+
+    private String string() {
+        String value = current().text();
+        if (value.length() < 2 || !value.startsWith("\"") || !value.endsWith("\"")) throw error("Expected a quoted string");
+        index++;
+        return value.substring(1, value.length() - 1);
+    }
+
+    private String identifier() {
+        String value = current().text();
+        if (!IDENTIFIER.matcher(value).matches()) throw error("Expected a name, found " + value);
+        index++;
+        return value;
+    }
+
+    private IdlSourceRange range(Token start) {
+        Token last = tokens.get(index - 1);
+        return new IdlSourceRange(start.start(), last.end(), start.line(), last.line());
+    }
+
+    private Token current() { return tokens.get(index); }
+    private boolean peek(String value) { return current().text().equals(value); }
+    private boolean take(String value) {
+        if (!peek(value)) return false;
+        index++;
+        return true;
+    }
+    private void expect(String value) {
+        if (!take(value)) throw error("Expected '" + value + "', found " + current().text());
+    }
+    private IllegalArgumentException error(String message) {
+        return new IllegalArgumentException(source + ":" + current().line() + ": " + message);
+    }
+}

@@ -1,0 +1,35 @@
+package demo.game;
+
+import com.github.xpenatan.jparser.loader.JParserLibraryLoader;
+import demo.testlib.TestLib;
+
+public final class TestLibApp {
+    public static boolean run() {
+        try {
+            JParserLibraryLoader.load("testlib");
+        } catch (Throwable error) {
+            return fail(error);
+        }
+        return verify();
+    }
+
+    public static void runAsync() {
+        JParserLibraryLoader.loadAsync("testlib", TestLibApp::verify, TestLibApp::fail);
+    }
+
+    private static boolean verify() {
+        try {
+            Game.verify(new TestLib());
+            System.out.println("pass");
+            return true;
+        } catch (Throwable error) {
+            return fail(error);
+        }
+    }
+
+    private static boolean fail(Throwable error) {
+        System.err.println("fail");
+        error.printStackTrace();
+        return false;
+    }
+}

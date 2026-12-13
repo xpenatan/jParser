@@ -1,0 +1,149 @@
+package demo.game;
+
+import com.github.xpenatan.jparser.builder.Builder;
+import com.github.xpenatan.jparser.builder.JavaCompilation;
+import com.github.xpenatan.jparser.builder.LibraryArtifacts;
+import com.github.xpenatan.jparser.builder.LibraryBindings;
+import com.github.xpenatan.jparser.builder.NativeVariant;
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
+import demo.testlib.build.BuildLib;
+import java.io.File;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.jar.JarFile;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/** Exercise the install, Java compilation and JAR layouts directly from the SDK. */
+public final class StandaloneAdapters {
+    public static void main(String[] args) throws Exception {
+        File output = new File("build/standalone");
+        Builder library = BuildLib.configure(output);
+        File shared = library.buildNative(NativeVariant.SHARED);
+        LibraryArtifacts artifacts = library.artifacts();
+        File desktopRuntime = artifacts.desktopRuntime(shared).write(new File(output, "testlib-runtime.jar"));
+        var game = Builder.game(List.of(new File(output, "core.jar")));
+        var staticJars = List.of(new File(output, "testlib-cpp-0.1.0-" + Builder.hostPlatform() + "-static.jar"));
+        File project = game.generateCombinedCMake("standalone_native", LibraryBackend.JNI, staticJars, staticJars,
+                new File(output, "cmake/combined"));
+        File combined = game.buildCombinedNatives(project, new File(output, "combined-work"), new File(output, "combined.jar"));
+
+        List<File> sources = new ArrayList<>();
+        for (LibraryBackend backend : LibraryBackend.values()) {
+            boolean browser = backend == LibraryBackend.WEB;
+            sources.add(artifacts.sources(backend).write(new File(output, "testlib-" + backend.getDirectory() + "-sources.jar")));
+            List<File> classpath = new ArrayList<>();
+            Arrays.stream(args[browser ? 1 : 0].split(Pattern.quote(File.pathSeparator))).map(File::new).forEach(classpath::add);
+            if (backend == LibraryBackend.CPP) Arrays.stream(args[2].split(Pattern.quote(File.pathSeparator))).map(File::new).forEach(classpath::add);
+            File compiled = artifacts.compileAdapter(backend, new File(output, "classes/" + backend.getDirectory()), classpath);
+            File jar = artifacts.adapter(backend, List.of(compiled))
+                    .write(new File(output, "testlib-" + backend.getDirectory() + ".jar"));
+            if (backend == LibraryBackend.CPP) {
+                try (JarFile cpp = new JarFile(jar)) {
+                    if (cpp.getEntry("native/jp_demo_testlib_testlib.h") == null) throw new AssertionError("Missing jNative header");
+                }
+            } else if (browser) {
+                try (JarFile classesJar = new JarFile(jar)) {
+                    for (String mode : List.of("js", "wasm")) {
+                        if (classesJar.getEntry(LibraryArtifacts.WEB_ASSETS + "/loaders/" + mode + "/testlib.loader.js") == null) {
+                            throw new AssertionError("Missing " + mode + " registration in the web adapter");
+                        }
+                    }
+                }
+                for (var variant : List.of(NativeVariant.WEB, NativeVariant.WEB_JS)) {
+                    File installed = library.buildNative(variant);
+                    String classifier = backend.nativeClassifier(variant, Builder.hostPlatform());
+                    File runtime = artifacts.nativePackage(backend, variant, installed).write(new File(output, "testlib-web-0.1.0-" + classifier + ".jar"));
+                    try (JarFile archive = new JarFile(runtime)) {
+                        String prefix = "testlib.";
+                        var expected = variant == NativeVariant.WEB ? List.of(prefix + "js", prefix + "wasm") : List.of(prefix + "js");
+                        if (!archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName()).sorted().toList().equals(expected)) {
+                            throw new AssertionError("Incorrect native payload in " + runtime);
+                        }
+                    }
+                }
+            } else {
+                classpath.add(jar);
+                String classifier = backend.nativeClassifier(NativeVariant.SHARED, Builder.hostPlatform());
+                File platformJar = new File(output, "testlib-" + backend.getDirectory() + "-0.1.0-" + classifier + ".jar");
+                artifacts.nativePackage(backend, NativeVariant.SHARED, shared).write(platformJar);
+                // A second architecture may use the same filename at the root of its classifier.
+                String otherPlatform = Builder.hostPlatform().split("-", 2)[0] + "-other";
+                classpath.add(artifacts.nativePackage(backend, NativeVariant.SHARED, shared, otherPlatform)
+                        .write(new File(output, backend.getDirectory() + "-" + otherPlatform + ".jar")));
+                runDesktop(backend, output, classpath, platformJar, desktopRuntime, combined);
+                if (backend == LibraryBackend.JNI) checkMobileLoaders(output, shared, classpath);
+            }
+        }
+        checkClassLoaders(output, Arrays.stream(args[0].split(Pattern.quote(File.pathSeparator))).map(File::new).toList(), combined);
+        LibraryBindings.verify(new File(output, "generated/jparser"), sources);
+    }
+
+    private static void checkMobileLoaders(File output, File shared, List<File> classpath) throws Exception {
+        File probe = JavaCompilation.compile(List.of(new File("game-src/loader")), classpath,
+                new File(output, "games/mobile-loader-check"), LibraryBackend.JNI.getJavaRelease());
+        String paths = probe.getAbsolutePath() + File.pathSeparator
+                + classpath.stream().map(File::getAbsolutePath).collect(Collectors.joining(File.pathSeparator));
+        File nativeDir = new File(shared, "META-INF/jparser/native/" + Builder.hostPlatform());
+        File binary = new File(nativeDir, System.mapLibraryName("testlib"));
+        String java = ProcessHandle.current().info().command().orElseThrow();
+        for (String mode : List.of("android", "ios", "missing")) {
+            File searchPath = mode.equals("missing") ? probe : nativeDir;
+            int status = new ProcessBuilder(java, "--enable-native-access=ALL-UNNAMED",
+                    "-Djava.library.path=" + searchPath.getAbsolutePath(), "-cp", paths, "demo.game.MobileLoaderCheck",
+                    mode, binary.getAbsolutePath()).inheritIO().start().waitFor();
+            if (status != 0) throw new AssertionError("Mobile loader check failed for " + mode);
+        }
+    }
+
+    private static void runDesktop(LibraryBackend backend, File output, List<File> classpath,
+                                   File platformJar, File desktopRuntime, File combined) throws Exception {
+        File launch = new File("game-src/desktop/" + backend.getDirectory());
+        File classes = JavaCompilation.compile(List.of(new File("game-src/core"), launch), classpath,
+                new File(output, "games/" + backend.getDirectory()), backend.getJavaRelease());
+        classpath.add(classes);
+        String main = backend == LibraryBackend.JNI ? "demo.game.JniMain" : "demo.game.FfmMain";
+        String java = ProcessHandle.current().info().command().orElseThrow();
+        for (File runtime : List.of(platformJar, desktopRuntime, combined)) {
+            String paths = classpath.stream().map(File::getAbsolutePath).collect(Collectors.joining(File.pathSeparator));
+            var process = new ProcessBuilder(java, "--enable-native-access=ALL-UNNAMED", "-cp",
+                    paths + File.pathSeparator + runtime.getAbsolutePath(), main)
+                    .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            String result = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            if (process.waitFor() != 0 || !result.equals("pass")) {
+                throw new AssertionError(main + " with " + runtime + " reported: " + result);
+            }
+        }
+    }
+
+    private static void checkClassLoaders(File output, List<File> runtime, File combined) throws Exception {
+        URL[] dependencies = new URL[runtime.size()];
+        for (int i = 0; i < runtime.size(); i++) dependencies[i] = runtime.get(i).toURI().toURL();
+        URL[] app = {
+                new File(output, "testlib-jni.jar").toURI().toURL(),
+                new File(output, "games/jni").toURI().toURL(), combined.toURI().toURL()
+        };
+        try (var shared = new URLClassLoader(dependencies, ClassLoader.getPlatformClassLoader());
+             var first = new URLClassLoader(app, shared);
+             var second = new URLClassLoader(app, shared)) {
+            Thread thread = Thread.currentThread();
+            ClassLoader previous = thread.getContextClassLoader();
+            try {
+                for (var loader : List.of(first, second)) {
+                    thread.setContextClassLoader(loader);
+                    loader.loadClass("demo.game.JniMain").getMethod("main", String[].class)
+                            .invoke(null, (Object) new String[0]);
+                }
+            } finally {
+                thread.setContextClassLoader(previous);
+            }
+        }
+    }
+
+    private StandaloneAdapters() {
+    }
+}

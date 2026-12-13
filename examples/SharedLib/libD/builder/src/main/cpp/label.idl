@@ -1,0 +1,4 @@
+interface Label {
+    void Label(long initial);
+    long get();
+};

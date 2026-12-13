@@ -1,0 +1,28 @@
+package demo.game;
+
+import demo.game.scenarios.ArrayCalls;
+import demo.game.scenarios.CallbackCalls;
+import demo.game.scenarios.EnumCalls;
+import demo.game.scenarios.MemberCalls;
+import demo.game.scenarios.ObjectCalls;
+import demo.game.scenarios.ScalarCalls;
+import demo.game.scenarios.TransferCalls;
+import demo.game.scenarios.TypedCallbacks;
+import demo.testlib.TestLib;
+
+public final class Game {
+    public static void verify(TestLib api) {
+        ScalarCalls.verify(api);
+        TransferCalls.verify(api);
+        ArrayCalls.verify(api);
+        ObjectCalls.verify(api);
+        MemberCalls.verify(api);
+        EnumCalls.verify(api);
+        CallbackCalls.verify(api);
+        TypedCallbacks.verify(api);
+        HandleContracts.verifyClosedHandle(api);
+        HandleContracts.verifyOverflow(api);
+    }
+
+    private Game() {}
+}

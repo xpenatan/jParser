@@ -5,6 +5,10 @@ build/
 out/
 *.class
 
+# Generated public APIs and backend bindings in the example libraries.
+/examples/*/lib*/core/src/main/java/
+/examples/*/lib*/bindings/*/src/main/java/
+
 # Local development
 .idea/
 *.iml

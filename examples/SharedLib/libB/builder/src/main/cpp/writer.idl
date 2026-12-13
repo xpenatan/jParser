@@ -1,0 +1,8 @@
+[NoDelete]
+interface State {
+};
+
+interface Writer {
+    void Writer();
+    long long write(State state, long number);
+};

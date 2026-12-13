@@ -1,0 +1,232 @@
+package com.github.xpenatan.jparser.model;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Collectors;
+import javax.lang.model.SourceVersion;
+
+public record Recipe(int schema, String library, String javaPackage, String facade, int abiMajor,
+                     String header, List<Operation> operations, List<Dependency> dependencies, String abiFingerprint,
+                     String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes, boolean obfuscateBindings) {
+    public Recipe(int schema, String library, String javaPackage, String facade, int abiMajor, String header,
+                  List<Operation> operations, List<Dependency> dependencies, String abiFingerprint,
+                  String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes) {
+        this(schema, library, javaPackage, facade, abiMajor, header, operations, dependencies, abiFingerprint,
+                webHost, webMain, cIncludes, cppIncludes, false);
+    }
+
+    public static final int SCHEMA = 6;
+    static final java.util.regex.Pattern INCLUDE_OPERAND = java.util.regex.Pattern.compile("<[^>\\r\\n]+>|\"[^\"\\r\\n]+\"");
+
+    public Recipe(int schema, String library, String javaPackage, String facade, int abiMajor, String header,
+                  List<Operation> operations, List<Dependency> dependencies, String abiFingerprint, String webHost, boolean webMain) {
+        this(schema, library, javaPackage, facade, abiMajor, header, operations, dependencies, abiFingerprint, webHost,
+                webMain, List.of("<" + header + ">"), List.of("<" + header + ">"));
+    }
+
+    public boolean usesExceptionSlot(Operation op) {
+        if (schema >= 3 && op.block("C", "NATIVE") != null) return false;
+        return !op.nativeName().isEmpty() || op.compiledBody() != null || op.status();
+    }
+
+    public enum Kind { CREATE, INSTANCE, STATIC, DESTROY }
+    public record Ref(String library, String javaType, String cppType, List<String> enumValues, boolean nullable, String passing) implements java.io.Serializable {
+        public Ref(String library, String javaType, String cppType) { this(library, javaType, cppType, null, false, null); }
+        public Ref(String library, String javaType, String cppType, List<String> enumValues, boolean nullable) {
+            this(library, javaType, cppType, enumValues, nullable, null);
+        }
+        public boolean byValue() { return "Value".equals(passing); }
+        public boolean byReference() { return "Ref".equals(passing); }
+        public boolean isArray() { return javaType.endsWith("[]"); }
+        public boolean isObjectArray() { return isArray() && cppType.endsWith("*"); }
+        public String component() { return javaType.substring(0, javaType.length() - 2); }
+        public NativeType element() { return NativeType.fromJava(javaType.substring(0, javaType.length() - 2)); }
+        public boolean isEnum() { return enumValues != null; }
+        public String descriptor() { if (isObjectArray()) return "[L" + component().replace('.', '/') + ";"; if (isArray()) return "[" + element().descriptor; return "L"+javaType.replace('.','/')+";"; }
+    }
+    public record Callback(String javaName, NativeType result, Ref resultRef, List<Param> parameters) {
+        public String name() { return javaName.substring(javaName.lastIndexOf('.') + 1); }
+        public String javaResult() { return resultRef == null ? result.java : resultRef.javaType(); }
+        public String frame() { return "JParserCallback" + name(); }
+        public boolean legacyIntListener() {
+            return result == NativeType.VOID && parameters.size() == 1 && parameters.get(0).type() == NativeType.INT && parameters.get(0).reference() == null;
+        }
+    }
+
+    public List<Ref> enumTypes() {
+        return operations.stream().flatMap(op -> java.util.stream.Stream.concat(java.util.stream.Stream.of(op.reference()),
+                        op.parameters().stream().map(Param::reference)))
+                .filter(ref -> ref != null && ref.isEnum()).distinct().toList();
+    }
+
+    public List<Ref> arrayTypes() {
+        return operations.stream().flatMap(op -> java.util.stream.Stream.concat(java.util.stream.Stream.of(op.reference()),
+                        op.parameters().stream().map(Param::reference))).filter(ref -> ref != null && ref.isArray()).distinct().toList();
+    }
+
+    public List<Callback> callbacks() {
+        return operations.stream().flatMap(op -> op.parameters().stream()).map(Param::callback)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+    }
+
+    public record Param(String name, NativeType type, int minBytes, Ref reference, Callback callback, boolean scoped) {
+        public Param(String name, NativeType type, int minBytes, Ref reference, Callback callback) { this(name, type, minBytes, reference, callback, false); }
+        public Param(String name, NativeType type, int minBytes, Ref reference) { this(name, type, minBytes, reference, null); }
+        public Param(String name, NativeType type) { this(name,type,0,null); }
+        public Param(String name, NativeType type, int minBytes) { this(name,type,minBytes,null); }
+        public String javaType() { return callback != null ? callback.javaName() : reference == null ? type.java : reference.javaType(); }
+        public String descriptor() { return callback != null ? "L" + callback.javaName().replace('.', '/') + ";" : reference == null ? type.descriptor : reference.descriptor(); }
+    }
+    public record Block(String target, String command, String body, String source, int line, String sha256) {
+        public Block(String target,String command,String body,String source,int line) {
+            this(target,command,body,source,line,RecipeIO.digest(body));
+        }
+    }
+    public record Dependency(String library, String api, String abi, String linkage) implements java.io.Serializable {}
+
+    public enum MemberKind { READ_FIELD, WRITE_FIELD, OPERATOR, METHOD, FACTORY }
+    public record Member(MemberKind kind, String name) {}
+
+    public record Operation(String owner, String name, String nativeName, Kind kind,
+                            NativeType result, List<Param> parameters, String symbol,
+                            boolean status, String source, int line, List<Block> blocks, boolean external, boolean exposed, Ref reference, String hookSuffix, Member member, String bindingName) {
+        public Operation(String owner, String name, String nativeName, Kind kind, NativeType result, List<Param> parameters,
+                         String symbol, boolean status, String source, int line, List<Block> blocks, boolean external,
+                         boolean exposed, Ref reference, String hookSuffix, Member member) {
+            this(owner, name, nativeName, kind, result, parameters, symbol, status, source, line, blocks, external, exposed, reference, hookSuffix, member, null);
+        }
+
+        Operation obfuscated(String library, boolean keepSymbol) {
+            String token = RecipeIO.digest(library + "|" + symbol + "|" + key()).substring(0, 20);
+            return new Operation(owner, name, nativeName, kind, result, parameters, keepSymbol ? symbol : "jp_" + token,
+                    status, source, line, blocks, external, exposed, reference, hookSuffix, member, "n" + token);
+        }
+
+        public Operation(String owner, String name, String nativeName, Kind kind, NativeType result, List<Param> parameters,
+                         String symbol, boolean status, String source, int line, List<Block> blocks, boolean external,
+                         boolean exposed, Ref reference) {
+            this(owner, name, nativeName, kind, result, parameters, symbol, status, source, line, blocks, external, exposed, reference, null, null);
+        }
+        public NativeType wireResult() {
+            if (kind == Kind.CREATE) return NativeType.HANDLE;
+            return status ? NativeType.INT : result.wire();
+        }
+        public boolean registersListener() { return parameters.stream().anyMatch(p -> p.type() == NativeType.LISTENER && !p.scoped()); }
+        public boolean takesListener() { return parameters.stream().anyMatch(p -> p.type() == NativeType.LISTENER); }
+
+        public Block compiledBody() {
+            var c = block("C", "NATIVE");
+            return c != null ? c : block("CPP", "NATIVE");
+        }
+
+        public boolean exportsSymbol() {
+            return external || !nativeName.isEmpty() || compiledBody() != null;
+        }
+
+        public Block webBody() {
+            var js = block("JS", "NATIVE");
+            return js != null ? js : block("TEAVM", "NATIVE");
+        }
+
+        public boolean definesFfmExport() {
+            var ffm = block("FFM","NATIVE");
+            if (ffm == null || !ffm.body().stripLeading().startsWith("extern \"C\"")) return false;
+            String signature = ffm.body().split("\\{",2)[0];
+            if (!java.util.regex.Pattern.compile("\\b"+java.util.regex.Pattern.quote(symbol)+"\\s*\\(").matcher(signature).find()) {
+                throw new IllegalArgumentException(ffm.source()+":"+ffm.line()+": expected FFM export "+symbol+" for "+key());
+            }
+            return true;
+        }
+
+        public String ffmSymbol() {
+            return block("FFM","NATIVE") == null || definesFfmExport() ? symbol : "jp_ffm_"+symbol;
+        }
+
+        public List<Param> wireParameters() {
+            var all = new java.util.ArrayList<Param>();
+            if (kind == Kind.INSTANCE || kind == Kind.DESTROY) all.add(new Param("self", NativeType.HANDLE));
+            for (var p : parameters) all.add(new Param(p.name(),p.type().wire()));
+            return List.copyOf(all);
+        }
+
+        public String descriptor() {
+            return methodDescriptor(parameters, result, reference);
+        }
+        public String javaResult() { return reference == null ? result.java : reference.javaType(); }
+
+        public String key() { return owner + "." + name + descriptor(); }
+
+        public String hook() {
+            if (bindingName != null) return bindingName;
+            return "n" + title(owner) + title(name) + (hookSuffix == null ? "" : hookSuffix);
+        }
+
+        public String cParams() {
+            var args = wireParameters().stream().map(p -> p.type().c + " " + p.name()).toList();
+            return args.isEmpty() ? "void" : String.join(", ", args);
+        }
+
+        public String args() {
+            return wireParameters().stream().map(Param::name).collect(Collectors.joining(", "));
+        }
+
+        public Block block(String target, String command) {
+            return blocks.stream().filter(b -> b.target().equals(target) && b.command().equals(command))
+                    .findFirst().orElse(null);
+        }
+    }
+
+    static String methodDescriptor(List<Param> parameters, NativeType result, Ref reference) {
+        String arguments = parameters.stream().map(Param::descriptor).collect(Collectors.joining());
+        return "(" + arguments + ")" + (reference == null ? result.descriptor : reference.descriptor());
+    }
+
+    public static String title(String value) {
+        return value.substring(0, 1).toUpperCase(Locale.ROOT) + value.substring(1);
+    }
+
+    public static String identifier(String value, String context) {
+        if (value == null || !SourceVersion.isIdentifier(value) || SourceVersion.isKeyword(value)
+                || !value.matches("[A-Za-z_][A-Za-z0-9_]*")) {
+            throw new IllegalArgumentException("Invalid identifier '" + value + "' in " + context);
+        }
+        return value;
+    }
+
+    public String prefix() { return schema >= 5 && facade.equalsIgnoreCase(library) ? facade : title(library); }
+    public String lifetimeName() { return prefix() + "Lifetime"; }
+    public String bindingPackage() {
+        return obfuscateBindings ? "n.p" + RecipeIO.digest(javaPackage + "|" + library).substring(0, 16) : javaPackage + ".natives";
+    }
+    public String bindingClass() {
+        return obfuscateBindings ? "N" + RecipeIO.digest(library + "|" + javaPackage).substring(0, 16) : prefix() + "Natives";
+    }
+    public String bindingType() { return bindingPackage() + "." + bindingClass(); }
+    public String abiHeader() { return library + "/abi.h"; }
+    public boolean usesBytes() {
+        return operations.stream().anyMatch(o -> o.result().usesBytes() || o.parameters().stream().anyMatch(p -> p.type().usesBytes()));
+    }
+    public String bytesPrefix() { return "jp_" + library + "_v" + abiMajor + "_bytes_"; }
+    public boolean usesListeners() { return operations.stream().anyMatch(Operation::takesListener); }
+    public String listenerPrefix() { return "jp_" + library + "_v" + abiMajor + "_listener_"; }
+    public String fingerprintSymbol() { return "jp_" + library + "_v" + abiMajor + "_fingerprint"; }
+    public Operation exceptionStatus() {
+        return new Operation("JParser"+prefix(),"takeError","",Kind.STATIC,NativeType.INT,List.of(),
+            "jp_"+library+"_v"+abiMajor+"_take_error",false,"<C facade>",1,List.of(),true,false,null);
+    }
+    public List<Operation> targetOperations() {
+        var all = new java.util.ArrayList<>(operations);
+        all.add(exceptionStatus());
+        return List.copyOf(all);
+    }
+    public String apiFingerprint() {
+        String members = operations.stream().filter(Operation::exposed).map(o -> o.kind()+":"+o.key()+":"+o.status())
+                .sorted().collect(Collectors.joining("\n"));
+        for (var callback : callbacks()) {
+            members += "\n" + callback.javaName() + methodDescriptor(callback.parameters(), callback.result(), callback.resultRef());
+        }
+        return RecipeIO.digest(javaPackage+"."+facade+"\n"+members);
+    }
+    public List<String> owners() { return operations.stream().map(Operation::owner).distinct().toList(); }
+    public List<Operation> forOwner(String owner) { return operations.stream().filter(o -> o.owner().equals(owner)).toList(); }
+}

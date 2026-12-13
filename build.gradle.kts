@@ -1,21 +1,42 @@
 plugins {
     base
+    alias(libs.plugins.easyPublishing)
 }
 
-group = "com.github.xpenatan.jParser"
+val publishedModules = listOf(
+    ":gradle-plugin", ":jParser:api:api-core", ":jParser:runtime:core",
+    ":jParser:loader:loader-core", ":jParser:loader:loader-web",
+    ":jParser:gen:gen-idl", ":jParser:gen:gen-core", ":jParser:gen:gen-build",
+    ":jParser:gen:gen-build-tool", ":jParser:gen:gen-jni", ":jParser:gen:gen-ffm",
+    ":jParser:gen:gen-web", ":jParser:gen:gen-jnative"
+)
 
-val checkoutSnapshot = providers.exec {
+val snapshot = providers.gradleProperty("jParserSnapshot").orElse(providers.exec {
     workingDir(rootDir)
     commandLine("git", "rev-parse", "HEAD")
-}.standardOutput.asText.map { "${it.trim().take(7)}-SNAPSHOT" }
+}.standardOutput.asText.map { "${it.trim().take(7)}-SNAPSHOT" })
+group = libs.versions.jParserGroup.get()
+version = snapshot.get()
 
-version = providers.gradleProperty("jParserSnapshot").orElse(checkoutSnapshot).get()
+easyPublishing {
+    modules(publishedModules)
+    groupId.set(libs.versions.jParserGroup)
+    releaseVersion.set(libs.versions.jParserRelease)
+    snapshotVersion.set(snapshot)
 
-tasks.register("snapshotVersion") {
-    group = "help"
-    description = "Prints the snapshot version for this checkout."
-    val snapshot = project.version.toString()
-    doLast {
-        logger.quiet(snapshot)
-    }
+    snapshotRepositoryUrl.set("https://central.sonatype.com/repository/maven-snapshots/")
+    releaseRepositoryUrl.set("https://central.sonatype.com")
+    username.set(providers.environmentVariable("CENTRAL_PORTAL_USERNAME").orElse(providers.environmentVariable("CENTRAL_USERNAME")))
+    password.set(providers.environmentVariable("CENTRAL_PORTAL_PASSWORD").orElse(providers.environmentVariable("CENTRAL_PASSWORD")))
+    signingKey.set(providers.environmentVariable("SIGNING_KEY"))
+    signingPassword.set(providers.environmentVariable("SIGNING_PASSWORD"))
+
+    pomName.set("jParser")
+    pomDescription.set("Java bindings for native C and C++ libraries")
+    projectUrl.set("https://github.com/xpenatan/jParser")
+    developerId.set("Xpe")
+    developerName.set("Natan")
+    scmUrl.set(projectUrl)
+    scmConnection.set("scm:git:https://github.com/xpenatan/jParser.git")
+    scmDeveloperConnection.set("scm:git:ssh://git@github.com/xpenatan/jParser.git")
 }
