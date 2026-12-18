@@ -18,7 +18,7 @@ import org.gradle.kotlin.dsl.register
 
 internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = with(builds) {
     val isolatedGame = gameWorkspace("prepareIsolatedGame", publishedGame,
-        platforms = listOf("desktop/jni", "desktop/ffm", "web/js", "web/wasm", "desktop/cpp"))
+        platforms = listOf("desktop/jni", "desktop/ffm", "web/js", "web/wasm", "web/cpp", "desktop/cpp"))
     externalTask(project, "preparePublishedGameStaticSdk", publishedGame, ":platform:desktop:cpp:prepareJNativeStaticSdk",
         isolatedGame, ":examples:TestLib:lib:builder:stageNativeStatic")
     val publishedJni = externalTask(project, "verifyPublishedTestLibJni", publishedGame, ":platform:desktop:jni:run",
@@ -27,13 +27,19 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         isolatedGame, ":examples:TestLib:lib:builder:stageFfm")
     fun publishedBrowser(target: String): TaskProvider<JavaExec> {
         val title = "TestLibWeb" + target.replaceFirstChar(Char::uppercaseChar)
-        val stage = if (target == "js") "stageWebJs" else "stageWeb"
+        val stage = when (target) {
+            "js" -> "stageWebJs"
+            "wasm" -> "stageWeb"
+            "cpp" -> "stageNativeWebStatic"
+            else -> error("Unknown web launcher $target")
+        }
         val build = externalTask(project, "assemblePublished$title", publishedGame, ":platform:web:$target:assembleWeb",
             isolatedGame, ":examples:TestLib:lib:builder:$stage")
         return browserCheck(project, "verifyPublished$title", build, target, publishedGame.resolve("platform/web/$target/build/dist/run"))
     }
     val publishedJs = publishedBrowser("js")
     val publishedWasm = publishedBrowser("wasm")
+    val publishedCppWeb = publishedBrowser("cpp")
 
     val publishedCombined = listOf("jni", "ffm").map { backend ->
         val adapter = backend.replaceFirstChar(Char::uppercaseChar)
@@ -56,7 +62,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     tasks.register("verifyPublishedNativePackaging") {
         group = "verification"
-        dependsOn(publishedSharedBrowsers, publishedCombined, publishedJni, publishedFfm, publishedJs, publishedWasm, "verifyDesktopJniProjectDependency")
+        dependsOn(publishedSharedBrowsers, publishedCombined, publishedJni, publishedFfm, publishedJs, publishedWasm, publishedCppWeb, "verifyDesktopJniProjectDependency")
         dependsOn(":examples:TestLib:lib:builder:stageNativeWebStatic", ":examples:TestLib:lib:builder:stageCpp")
         doLast {
             val platform = com.github.xpenatan.jparser.builder.Builder.hostPlatform()
@@ -607,7 +613,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     tasks.register("verifyConsumerPackaging") {
         group = "verification"
-        dependsOn(publishedJni, publishedFfm, publishedJs, publishedWasm, "verifyTargetSelection")
+        dependsOn(publishedJni, publishedFfm, publishedJs, publishedWasm, publishedCppWeb, "verifyTargetSelection")
         dependsOn("verifyIsolatedJNativeStatic", "verifyIsolatedJNativeShared", verifyCleanBindings, verifyCustomLayout, "verifyNativeC",
             ":examples:TestLib:app:platform:desktop:ffm:verifyDistributionFailures", "verifyNativeOnlyEdit", "verifyPrebuiltInputs")
     }

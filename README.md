@@ -107,7 +107,7 @@ Use Android SDK 36 with platform tools and an NDK installation. Set `ANDROID_HOM
 ./gradlew :verifyAndroidExamples -PandroidAbi=x86_64
 ```
 
-The build produces JNI debug APKs and statically linked C++ executables. Verification installs the APKs, checks the current launch in logcat and runs the C++ programs through adb. The other selectable ABIs are `x86` and `armeabi-v7a`.
+The build checks the ELF architecture inside every JNI debug APK and statically linked C++ executable. Each ABI gets an Android product flavor such as `arm64_v8a`. Find its APK in `app/platform/android/jni/build/outputs/apk/<flavor>/debug` and its executable in `app/platform/android/cpp/build/android-<abi>/dist`. Verification installs the APKs, checks the current launch in logcat and runs the C++ programs through adb. The other selectable ABIs are `x86` and `armeabi-v7a`.
 
 ### iOS
 
@@ -129,7 +129,8 @@ A successful app prints `pass` after its checks finish. A failure reports `fail`
 | `:verifyExamples` | Desktop and browser launchers, Binder, classifiers and expected failure paths |
 | `:verifyWebIdl` | Emscripten WebIDL Binder generation and compilation, then direct Node assertions |
 | `:gradle-plugin:verifyTargetSelection` | Switch a consumer between individual adapters and web formats and check cleanup |
-| `:gradle-plugin:verifyStandaloneBuilder` | Compare Java and Gradle plans, sources and native archives, then run standalone apps |
+| `:gradle-plugin:verifyStandaloneBuilder` | Run standalone apps and compare Java and Gradle plans, sources and native archives |
+| `:gradle-plugin:verifyPublishedTestLibWebCpp` | Link an independent jNative browser application against the staged C++ web SDK and run it in Chromium |
 | `:gradle-plugin:verifyPrebuiltInputs` | Build and consume TestLib with a prebuilt engine |
 | `:verifyJParser2` | Full desktop and browser regression suite, including published consumers and combined native libraries |
 

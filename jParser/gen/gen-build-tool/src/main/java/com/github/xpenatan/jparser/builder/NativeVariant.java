@@ -27,6 +27,15 @@ public enum NativeVariant {
         this.classifier = classifier;
     }
 
+    /** Native module format loaded by the TeaVM application. */
+    public static NativeVariant webRuntime(String format) {
+        return switch (format) {
+            case "js" -> WEB_JS;
+            case "wasm" -> WEB;
+            default -> throw new IllegalArgumentException("Expected js or wasm, got " + format);
+        };
+    }
+
     public String getTaskSuffix() {
         return taskSuffix;
     }

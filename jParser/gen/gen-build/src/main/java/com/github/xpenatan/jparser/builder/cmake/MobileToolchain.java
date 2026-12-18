@@ -7,10 +7,20 @@ import java.util.Map;
 
 /** Mobile CMake settings, resolved only when the corresponding project is requested. */
 public final class MobileToolchain {
+    public static final List<String> ANDROID = List.of("android-arm64-v8a", "android-x86_64", "android-armeabi-v7a", "android-x86");
+    public static final List<String> IOS = List.of("ios-arm64", "ios-simulator-arm64", "ios-simulator-x86_64");
+
     private MobileToolchain() {}
 
     public static boolean mobile(String platform) {
         return platform.startsWith("android-") || platform.startsWith("ios-");
+    }
+
+    public static void validateTarget(String platform) {
+        if (platform.startsWith("android-") && !ANDROID.contains(platform))
+            throw new IllegalArgumentException("Unsupported Android target " + platform + ". Choose from " + ANDROID);
+        if (platform.startsWith("ios-") && !IOS.contains(platform))
+            throw new IllegalArgumentException("Unsupported iOS target " + platform + ". Choose from " + IOS);
     }
 
     public static String generator(String platform) {
@@ -18,6 +28,7 @@ public final class MobileToolchain {
     }
 
     public static void configure(String platform, Map<String, String> settings) {
+        validateTarget(platform);
         if (platform.startsWith("android-")) {
             String abi = platform.substring("android-".length());
             settings.put("CMAKE_TOOLCHAIN_FILE", CMakeImports.path(ndkToolchain()));

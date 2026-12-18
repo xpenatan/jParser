@@ -1,8 +1,11 @@
 package com.github.xpenatan.jparser.builder;
 
+import com.github.xpenatan.jparser.builder.game.GameBuilder;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +30,25 @@ class LibraryPlanTest {
                 };
                 """);
         return Builder.library(directory.toFile(), "counter", "example", "Counter.hpp");
+    }
+
+    @Test
+    void isolatesAppleProjectsAndPinsTheRequestedArchitectureBeforeProjectInitialization() throws Exception {
+        var sdk = library().cpp(c -> c.ios());
+        var plan = sdk.plan();
+        File generated = plan.generateBindings();
+        for (var request : plan.requests()) {
+            var project = request.project();
+            request.build().generateCMake(sdk.getDirectory(), generated, List.of(), project);
+            String cmake = Files.readString(project.toPath().resolve("CMakeLists.txt"));
+            String arch = request.platform().endsWith("x86_64") ? "x86_64" : "arm64";
+            String sysroot = request.platform().startsWith("ios-simulator-") ? "iphonesimulator" : "iphoneos";
+            String preamble = cmake.substring(0, cmake.indexOf("project("));
+            assertTrue(preamble.contains("set(CMAKE_OSX_ARCHITECTURES [=[" + arch + "]=] CACHE STRING"));
+            assertTrue(preamble.contains("set(CMAKE_OSX_SYSROOT [=[" + sysroot + "]=] CACHE STRING"));
+            String presets = Files.readString(project.toPath().resolve("CMakePresets.json"));
+            assertTrue(presets.contains(request.platform() + "-static_objects"), presets);
+        }
     }
 
     @Test
@@ -61,6 +83,26 @@ class LibraryPlanTest {
         assertThrows(IllegalArgumentException.class, () -> plan.require(JNI, "ios", SHARED));
         assertThrows(IllegalArgumentException.class, () -> plan.require(CPP, "android", SHARED));
         assertThrows(UnsupportedOperationException.class, () -> plan.targets().clear());
+    }
+
+    @Test
+    void resolvesConsumerTargetsBeforeResolvingArchives() {
+        assertEquals(List.of(STATIC, SHARED, STATIC_DEBUG, SHARED_DEBUG),
+                GameBuilder.cppVariants(Builder.hostPlatform(), Map.of("external", "shared")));
+        assertEquals(List.of(STATIC), GameBuilder.cppVariants("android-x86_64", Map.of()));
+        assertEquals(List.of(STATIC), GameBuilder.cppVariants("ios-simulator-arm64", Map.of()));
+        assertEquals(List.of(WEB_STATIC), GameBuilder.cppVariants("web", Map.of("math", "static")));
+        for (String platform : List.of("ios-arm64", "ios-simulator-x86_64", "web")) {
+            var error = assertThrows(IllegalArgumentException.class, () ->
+                    GameBuilder.cppVariants(platform, Map.of("math", "shared")));
+            assertTrue(error.getMessage().contains(platform));
+        }
+        assertThrows(IllegalArgumentException.class, () -> GameBuilder.cppVariants("web", Map.of("math", "unknown")));
+        for (String invalid : List.of("android-x64", "ios-x86_64", "js", "wasm"))
+            assertThrows(IllegalArgumentException.class, () -> GameBuilder.cppVariants(invalid, Map.of()));
+        assertEquals(WEB_JS, NativeVariant.webRuntime("js"));
+        assertEquals(WEB, NativeVariant.webRuntime("wasm"));
+        assertThrows(IllegalArgumentException.class, () -> NativeVariant.webRuntime("web"));
     }
 
     @Test

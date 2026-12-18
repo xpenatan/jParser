@@ -93,8 +93,8 @@ public final class LibraryTargets {
                     result.add(new LibraryPlan.Target(LibraryBackend.CPP, os, os.equals("web") ? WEB_STATIC : variant));
                 }
             });
-            teavm.targets.keySet().forEach(format -> result.add(new LibraryPlan.Target(LibraryBackend.WEB, format,
-                    format.equals("js") ? WEB_JS : WEB)));
+            teavm.targets.keySet().forEach(format -> result.add(new LibraryPlan.Target(LibraryBackend.TEAVM, format,
+                    NativeVariant.webRuntime(format))));
             return List.copyOf(result);
         }
 

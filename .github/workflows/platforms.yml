@@ -68,7 +68,18 @@ jobs:
           for example in TestLib ManualLib SharedLib; do
             for target in ios-simulator-arm64 ios-simulator-x86_64 ios-arm64; do
               artifact=$(cat "examples/$example/app/platform/ios/cpp/build/$target/artifact.txt")
-              xcrun lipo -verify_arch "${target##*-}" "$artifact"
+              xcrun lipo "$artifact" -verify_arch "${target##*-}"
               file "$artifact"
+              xcrun vtool -show-build "$artifact"
             done
+          done
+      - name: Verify TestLib's published iOS static SDKs
+        run: |
+          bash ./gradlew --max-workers=2 --stacktrace :examples:TestLib:lib:builder:stageCpp -PjParserPublishTargets=ios-simulator-arm64,ios-simulator-x86_64,ios-arm64
+          for target in ios-simulator-arm64 ios-simulator-x86_64 ios-arm64; do
+            jar="build/testlib-repo/example/testlib/testlib-cpp/0.1.0/testlib-cpp-0.1.0-$target-static.jar"
+            unzip -p "$jar" sdk.properties | grep -Fx "platform=$target"
+            unzip -p "$jar" lib/libtestlib.a > "$RUNNER_TEMP/$target.a"
+            xcrun lipo "$RUNNER_TEMP/$target.a" -verify_arch "${target##*-}"
+            echo "TestLib $target static SDK pass"
           done

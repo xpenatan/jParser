@@ -22,10 +22,13 @@ public final class CMakeProject {
     public static void write(File directory, Map<String, String> settings, String options,
                              String configuration, String variant, String generator) throws IOException {
         var preamble = new StringBuilder();
-        settings.forEach((name, value) -> preamble.append("set(").append(name).append(' ')
-                .append(literal(value))
-                .append(name.equals("CMAKE_MAKE_PROGRAM") ? " CACHE FILEPATH \"Native build tool\"" : "")
-                .append(")\n"));
+        settings.forEach((name, value) -> {
+            preamble.append("set(").append(name).append(' ').append(literal(value));
+            // Darwin initializes cache entries during project() and can discard ordinary variables.
+            if (name.startsWith("CMAKE_OSX_")) preamble.append(" CACHE STRING \"Apple target\" FORCE");
+            if (name.equals("CMAKE_MAKE_PROGRAM")) preamble.append(" CACHE FILEPATH \"Native build tool\"");
+            preamble.append(")\n");
+        });
         preamble.append("set(CMAKE_BUILD_TYPE ").append(configuration).append(")\n");
         preamble.append("set(CMAKE_CONFIGURATION_TYPES ").append(configuration).append(")\n");
         if (settings.containsKey("JP_WEB_JS")) {

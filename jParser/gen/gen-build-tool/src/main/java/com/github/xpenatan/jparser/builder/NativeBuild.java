@@ -170,7 +170,7 @@ public final class NativeBuild implements Serializable {
             MobileToolchain.configure(platform, settings);
             String generator = web ? EmscriptenToolchain.generator(Builder.hostPlatform())
                     : MobileToolchain.mobile(platform) ? MobileToolchain.generator(platform) : null;
-            CMakeProject.write(stage, settings, compilerOptions(), variant.getConfiguration(), variant.getDirectoryName(), generator);
+            CMakeProject.write(stage, settings, compilerOptions(), variant.getConfiguration(), destination.getName(), generator);
         });
     }
 

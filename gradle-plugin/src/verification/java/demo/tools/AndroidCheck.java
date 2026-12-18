@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
-import java.util.zip.ZipFile;
 
 /** Install a debug APK, launch its activity and accept only the result of this invocation. */
 final class AndroidCheck {
@@ -18,19 +17,7 @@ final class AndroidCheck {
         String abi = args[1];
         String id = "com.github.xpenatan.jparser.examples." + example.toLowerCase(Locale.ROOT);
         String run = UUID.randomUUID().toString();
-        Path apk;
-        try (var files = Files.list(Path.of(args[2]))) {
-            var apks = files.filter(file -> file.toString().endsWith(".apk")).toList();
-            if (apks.size() != 1) throw new AssertionError("Expected a single debug APK, found " + apks);
-            apk = apks.get(0);
-        }
-        try (var zip = new ZipFile(apk.toFile())) {
-            var libraries = zip.stream().map(entry -> entry.getName()).filter(name -> name.endsWith(".so")).toList();
-            if (libraries.isEmpty() || libraries.stream().anyMatch(name -> !name.startsWith("lib/" + abi + "/"))) {
-                throw new AssertionError("Expected native libraries for " + abi + " in " + apk + ", found " + libraries);
-            }
-            System.out.println(example + " APK contains " + libraries);
-        }
+        Path apk = AndroidBinaryCheck.apk(Path.of(args[2]), abi);
         adb("install", "-r", "-t", apk.toString());
         String start = adb("shell", "am", "start", "-W", "-S", "-n", id + "/demo.android.MainActivity", "--es", "run", run);
         if (!start.contains("Status: ok")) throw new AssertionError(start);

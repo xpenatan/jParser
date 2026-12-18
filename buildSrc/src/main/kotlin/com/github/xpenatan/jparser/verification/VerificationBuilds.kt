@@ -153,7 +153,7 @@ class VerificationBuilds(private val plugin: Project) {
             }
             val modules = mutableListOf(":core")
             modules.addAll(platforms.map { ":platform:" + it.replace('/', ':') })
-            if ("desktop/cpp" in platforms) {
+            if (platforms.any { it.endsWith("/cpp") }) {
                 val tool = plugin.project(":examples:tools:jnative")
                 modules.add(tool.path)
                 from(tool.projectDir) {

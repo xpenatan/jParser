@@ -1,6 +1,7 @@
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.LibraryReference
+import com.github.xpenatan.jparser.builder.game.GameBuilder
 import com.github.xpenatan.jparser.builder.NativeVariant
 import com.github.xpenatan.jparser.gradle.*
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
@@ -122,9 +123,8 @@ afterEvaluate {
         require(backend == null && !game.useCombinedRuntime.get()) { "Web applications load per-library Emscripten runtimes." }
         val runtime = configurations.getByName("runtimeClasspath")
         val target = game.nativeTarget.get()
-        require(target == "js" || target == "wasm") { "Select js or wasm with jParser.nativeTarget" }
         runtime.attributes.attribute(bindingTarget, bindingsOnly)
-        val sharedJs = if (target == "js") {
+        val sharedJs = if (NativeVariant.webRuntime(target) == NativeVariant.WEB_JS) {
             libraryInputs("jparserSharedJsSdks", NativeVariant.WEB_JS_STATIC.sourcePart,
                 includeReference = { it.sharedWebMemory() }) { it.sdkCoordinate(NativeVariant.WEB_JS_STATIC) }
         } else files()
@@ -174,9 +174,7 @@ afterEvaluate {
     if (recipeArtifacts.dependencies.isEmpty()) generate.configure {
         recipes.from(if (explicitStaticInputs) staticSdks else cppArchives)
     }
-    val variants = if (platform == Builder.hostPlatform()) NativeVariant.values().filter { !it.isWeb }
-        else listOf(NativeVariant.staticFor(platform))
-    for (variant in variants) {
+    for (variant in GameBuilder.cppVariants(platform, game.libraryLinkage.get())) {
         val label = variant.taskSuffix
         fun selected(library: String) = variant.select(library, game.libraryLinkage.get())
         val sdk = if (variant == NativeVariant.STATIC || variant == NativeVariant.WEB_STATIC) releaseSdks else libraryInputs("jparser${label}Sdks", variant.sourcePart, { selected(it).sourcePart }) {

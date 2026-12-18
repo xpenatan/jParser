@@ -1,5 +1,6 @@
 package com.github.xpenatan.jparser.builder;
 
+import com.github.xpenatan.jparser.builder.cmake.MobileToolchain;
 import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import com.github.xpenatan.jparser.model.LibraryDefinition;
@@ -107,7 +108,7 @@ public final class LibraryPlan {
                           File project, File install, File work, List<String> dependencies, List<String> prerequisites) {
         public String platform() { return build.getPlatform(); }
         public NativeVariant variant() { return build.getVariant(); }
-        public boolean mobile() { return platform().startsWith("android-") || platform().startsWith("ios-"); }
+        public boolean mobile() { return MobileToolchain.mobile(platform()); }
         public String classifier(LibraryBackend backend) { return backend.nativeClassifier(variant(), platform()); }
     }
 
@@ -234,8 +235,8 @@ public final class LibraryPlan {
     private static List<String> platforms(Target target, String host) {
         if (target.variant().isWeb()) return List.of("web");
         return switch (target.platform()) {
-            case "android" -> List.of("android-arm64-v8a", "android-x86_64", "android-armeabi-v7a", "android-x86");
-            case "ios" -> List.of("ios-arm64", "ios-simulator-arm64", "ios-simulator-x86_64");
+            case "android" -> MobileToolchain.ANDROID;
+            case "ios" -> MobileToolchain.IOS;
             default -> host.startsWith(target.platform() + "-") ? List.of(host) : List.of();
         };
     }

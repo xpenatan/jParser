@@ -1,6 +1,7 @@
 package com.github.xpenatan.jparser.builder.game;
 
 import com.github.xpenatan.jparser.builder.LibraryArtifacts;
+import com.github.xpenatan.jparser.builder.NativeVariant;
 import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain;
 import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import com.github.xpenatan.jparser.builder.io.BuildProcess;
@@ -29,8 +30,8 @@ final class WebAssets {
 
     static File prepare(String format, Collection<? extends File> bindings, Collection<? extends File> runtimes,
                         Collection<? extends File> sharedJsSdks, File destination) {
-        if (!List.of("js", "wasm").contains(format)) throw new IllegalArgumentException("Expected js or wasm, got " + format);
-        if (!format.equals("js") && !sharedJsSdks.isEmpty()) throw new IllegalArgumentException("Wasm uses side modules");
+        if (NativeVariant.webRuntime(format) == NativeVariant.WEB && !sharedJsSdks.isEmpty())
+            throw new IllegalArgumentException("Wasm uses side modules");
         for (var inputs : List.of(bindings, runtimes, sharedJsSdks)) BuildFiles.protectInputs(destination, inputs);
         return BuildFiles.publish(destination, stage -> {
             Path root = stage.toPath();

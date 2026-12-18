@@ -674,7 +674,7 @@ The `web/cpp` launcher passes `nativeTarget.set("web")` to the consumer, then gi
 
 ### Android and iOS
 
-The Android JNI launchers use the Android application plugin and select the `android-<abi>` classifier. [AndroidCheck](../gradle-plugin/src/verification/java/demo/tools/AndroidCheck.java) checks the APK contents before installation, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/tools/jnative/src/main/java/demo/tools/RunNativeApp.java).
+The Android JNI launchers select the `android-<abi>` classifier and keep Android build outputs separate for each ABI. The [binary check](../gradle-plugin/src/verification/java/demo/tools/AndroidBinaryCheck.java) verifies the ELF class and machine type in the C++ executable and every shared library inside the APK. [AndroidCheck](../gradle-plugin/src/verification/java/demo/tools/AndroidCheck.java) installs the APK, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/tools/jnative/src/main/java/demo/tools/RunNativeApp.java).
 
 iOS uses the C++ static SDK. The simulator launches each executable with `xcrun simctl spawn`. The device target links an unsigned program with the iPhone SDK. See [the mobile commands](../README.md#android) and [CI workflow](../.github/workflows/platforms.yml).
 
@@ -691,7 +691,7 @@ iOS uses the C++ static SDK. The simulator launches each executable with `xcrun 
 | `prepareJNativeSharedSdk` | `build/jparser/shared/` | Use the same generator and CMake inputs, and distribute the contents of `runtime/` beside the executable. |
 | `prepareJNativeWebStaticSdk` | `build/jparser/web_static/` | Supply the Emscripten archive and required final-link flags to the app’s jNative build. |
 
-The SDK tasks depend on binding generation. They also support `StaticDebug` and `SharedDebug`. For mixed links, include the prepared `runtime/` directory's contents even when the default is static.
+`GameBuilder.cppVariants(platform, linkage)` resolves the applicable SDKs before dependency resolution. `NativeVariant.webRuntime(format)` maps TeaVM’s library formats to the JS or Wasm libraries. The SDK tasks depend on binding generation. They also support `StaticDebug` and `SharedDebug`. For mixed links, include the prepared `runtime/` directory's contents even when the default is static.
 
 **Migrating an app.** Move the entry point from `jParser.mainClass` to `NativeBuilder.mainClass(...)`, select the jNative version in the app's dependencies and put CMake options and output paths on its `NativeBuilder`. The app now defines any `buildJNative*` and `runJNative*` tasks it needs. A Java caller that used the former `JNativeBuild` helper can pass the two directories returned by `GameBuilder` to its own builder as shown [above](#builder-sdk).
 

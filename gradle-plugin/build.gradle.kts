@@ -90,8 +90,8 @@ fun platformExamples(name: String, descriptionText: String, vararg tasksToRun: S
     }
 }
 
-platformExamples("verifyAndroidExamples", "Run all example apps on the selected adb device.", "android:cpp:runJNativeStatic", "android:jni:checkGame")
-platformExamples("buildAndroidExamples", "Assemble JNI APKs and link the C++ apps for the selected Android ABI.", "android:cpp:buildJNativeStatic", "android:jni:assembleDebug")
+platformExamples("buildAndroidExamples", "Assemble and verify JNI APKs and C++ executables for the selected ABI.", "android:cpp:checkBinaries")
+platformExamples("verifyAndroidExamples", "Run all example apps on the selected adb device.", "android:cpp:checkBinaries", "android:cpp:runJNativeStatic", "android:jni:checkGame")
 platformExamples("buildIosExamples", "Link all examples for the selected iOS architecture.", "ios:cpp:buildJNativeStatic")
 platformExamples("verifyIosExamples", "Run all examples on the selected iOS simulator.", "ios:cpp:runJNativeStatic")
 platformExamples("verifyBrowserExamples", "Run all browser apps in Chromium.", "web:cpp:checkGame", "web:js:checkGame", "web:wasm:checkGame")
@@ -246,13 +246,22 @@ tasks.register("verifyGradleLayout") {
 
 for (sample in exampleGames) {
     val launcher = sample.project("app:platform:android:jni")
+    val cpp = sample.project("app:platform:android:cpp")
+    val abi = providers.gradleProperty("androidAbi").getOrElse("x86_64")
+    val apkDirectory = launcher.layout.buildDirectory.dir("outputs/apk/${abi.replace('-', '_')}/debug")
+    cpp.tasks.register<JavaExec>("checkBinaries") {
+        group = "verification"
+        dependsOn("buildJNativeStatic", launcher.path + ":assembleDebug")
+        classpath = verification.runtimeClasspath
+        mainClass.set("demo.tools.AndroidBinaryCheck")
+        args(sample.name, abi, cpp.layout.buildDirectory.file("android-$abi/artifact.txt").get().asFile, apkDirectory.get().asFile)
+    }
     launcher.tasks.register<JavaExec>("checkGame") {
         group = "verification"
         dependsOn("assembleDebug")
         classpath = verification.runtimeClasspath
         mainClass.set("demo.tools.AndroidCheck")
-        args(sample.name, providers.gradleProperty("androidAbi").getOrElse("x86_64"),
-            launcher.layout.buildDirectory.dir("outputs/apk/debug").get().asFile)
+        args(sample.name, abi, apkDirectory.get().asFile)
     }
 }
 

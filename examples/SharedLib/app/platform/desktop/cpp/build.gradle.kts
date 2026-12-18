@@ -15,7 +15,8 @@ dependencies {
 
 jParser {
     sourceSet.set("main")
-    if (!providers.gradleProperty("allStatic").isPresent) libraryLinkage.put("label", "shared")
+    libraryLinkage.set(providers.gradleProperty("allStatic").map { emptyMap<String, String>() }
+        .orElse(mapOf("label" to "shared")))
 }
 
 fun nativeApplication(linkage: String) {

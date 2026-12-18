@@ -1,8 +1,10 @@
 package com.github.xpenatan.jparser.builder.game;
 
+import com.github.xpenatan.jparser.api.NativePlatform;
 import com.github.xpenatan.jparser.builder.LibraryArtifacts;
 import com.github.xpenatan.jparser.builder.LibraryReference;
 import com.github.xpenatan.jparser.builder.NativeVariant;
+import com.github.xpenatan.jparser.builder.cmake.MobileToolchain;
 import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import com.github.xpenatan.jparser.builder.tool.ApiClasses;
 import com.github.xpenatan.jparser.builder.tool.LibraryInputs;
@@ -173,8 +175,29 @@ public final class GameBuilder {
 
     public File prepareSdk(NativeVariant variant, Collection<? extends File> archives, File bindings, File destination,
                            Map<String, String> linkage, Map<String, String> features) {
-        return prepareSdk(variant.isWeb() ? "web" : com.github.xpenatan.jparser.api.NativePlatform.current(),
+        return prepareSdk(variant.isWeb() ? "web" : NativePlatform.current(),
                 variant, archives, bindings, destination, linkage, features);
+    }
+
+    /** SDK variants the app can prepare for its target, before resolving any native archives. */
+    public static List<NativeVariant> cppVariants(String platform, Map<String, String> linkage) {
+        var selected = NativeVariant.staticFor(platform);
+        validateLinkage(platform, selected, linkage);
+        if (!platform.equals(NativePlatform.current())) return List.of(selected);
+        return List.of(NativeVariant.STATIC, NativeVariant.SHARED, NativeVariant.STATIC_DEBUG, NativeVariant.SHARED_DEBUG);
+    }
+
+    private static void validateLinkage(String platform, NativeVariant variant, Map<String, String> linkage) {
+        MobileToolchain.validateTarget(platform);
+        if (platform.equals("js") || platform.equals("wasm"))
+            throw new IllegalArgumentException("Use web for C++ and " + platform + " for TeaVM");
+        for (var entry : linkage.entrySet()) {
+            if (!entry.getValue().equals("static") && !entry.getValue().equals("shared"))
+                throw new IllegalArgumentException("Unknown native linkage for " + entry.getKey() + ": " + entry.getValue());
+        }
+        if ((platform.equals("web") || platform.startsWith("ios-")) &&
+                (!variant.getLinkage().equals("static") || linkage.containsValue("shared")))
+            throw new IllegalArgumentException("Only static C++ SDKs can be linked on " + platform);
     }
 
     /** Validates the exact platform/ABI requested by the application before preparing the final link. */
@@ -182,9 +205,7 @@ public final class GameBuilder {
                            File destination, Map<String, String> linkage, Map<String, String> features) {
         if (platform.equals("web") != variant.isWeb() || (variant.isWeb() && variant != NativeVariant.WEB_STATIC))
             throw new IllegalArgumentException("Expected a C++ SDK for " + platform + ", got " + variant);
-        if ((platform.equals("web") || platform.startsWith("ios-")) &&
-                (!variant.getLinkage().equals("static") || linkage.containsValue("shared")))
-            throw new IllegalArgumentException("Only static C++ SDKs can be linked on " + platform);
+        validateLinkage(platform, variant, linkage);
         var inputs = new ArrayList<>(apiClasspath);
         inputs.addAll(archives);
         inputs.add(bindings);
