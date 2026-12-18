@@ -4,6 +4,7 @@ import demo.game.scenarios.ArrayCalls;
 import demo.game.scenarios.CallbackCalls;
 import demo.game.scenarios.EnumCalls;
 import demo.game.scenarios.MemberCalls;
+import demo.game.scenarios.NamedCallbacks;
 import demo.game.scenarios.OperatorCalls;
 import demo.game.scenarios.InheritanceCalls;
 import demo.game.scenarios.ObjectCalls;
@@ -24,6 +25,7 @@ public final class Game {
         EnumCalls.verify(api);
         CallbackCalls.verify(api);
         TypedCallbacks.verify(api);
+        NamedCallbacks.verify(api);
         HandleContracts.verifyClosedHandle(api);
         HandleContracts.verifyOverflow(api);
     }

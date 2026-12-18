@@ -6,7 +6,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 /** Checks bytecode signatures without initializing game classes. */
 public final class ApiClasses {
@@ -27,9 +26,7 @@ public final class ApiClasses {
         String prefix = model.javaPackage().replace('.', '/') + "/";
         long owners = model.operations().stream().filter(op -> op.kind() == Recipe.Kind.CREATE).map(Recipe.Operation::owner).distinct().count();
         for (var callback : model.callbacks()) {
-            String signature = callback.parameters().stream().map(Recipe.Param::descriptor)
-                    .collect(Collectors.joining("", "(", ")" + (callback.resultRef() == null ? callback.result().descriptor : callback.resultRef().descriptor())));
-            check(callback.name(), "invoke", signature);
+            for (var method : callback.methods()) check(callback.name(), method.name(), method.descriptor());
         }
         for (var op : model.operations()) {
             if (!op.exposed()) continue;

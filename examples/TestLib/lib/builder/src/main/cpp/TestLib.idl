@@ -412,3 +412,90 @@ interface TestGrandchild {
 };
 
 TestGrandchild implements TestDerived;
+
+[Prefix="Events::"]
+interface CallbackClass {
+    long addInt(long a, long b);
+};
+
+[JSImplementation="CallbackClass"]
+interface CallbackClassImpl {
+    void CallbackClassImpl();
+    [Const] void onVoidCallback([Ref] TestBase value, TestBase? other);
+    [Const] long onIntCallback(long a, long b);
+    [Const] float onFloatCallback(float a, float b);
+    [Const] boolean onBoolCallback(boolean value);
+    [Const] void onStringCallback([Const] DOMString text);
+    [Const] void onStdStringCallback([Ref] NativeText text);
+    unsigned long onUnsignedIntCallback(unsigned long bits);
+    [Const] unsigned short onUnsignedShortCallback(unsigned short bits);
+    [Const] void onEnumParamCallback(TestEnumLib mode);
+    [Const] TestEnumLib onEnumReturnCallback(TestEnumLib mode);
+    [Const] void onAnyCallback_1(any pointer);
+    [Const] void onAnyCallback_2(any pointer, long offset);
+};
+
+CallbackClassImpl implements CallbackClass;
+
+interface DefaultCallbackClass {
+    void DefaultCallbackClass();
+};
+
+DefaultCallbackClass implements CallbackClass;
+
+[JSImplementation="DefaultCallbackClass"]
+interface DefaultCallbackClassImpl {
+    void DefaultCallbackClassImpl();
+    [Const] long onIntCallback(long a, long b);
+};
+
+DefaultCallbackClassImpl implements DefaultCallbackClass;
+
+interface CallbackClassManual {
+    long addInt(long a, long b);
+};
+
+[JSImplementation="CallbackClassManual"]
+interface CallbackClassManualImpl {
+    void CallbackClassManualImpl();
+    [Const] void onVoidCallback([Ref] TestBase value, TestBase? other);
+    [Const] long onIntCallback(long a, long b);
+    [Const] float onFloatCallback(float a, float b);
+    [Const] boolean onBoolCallback(boolean value);
+    [Const] void onStringCallback([Const] DOMString text);
+};
+
+CallbackClassManualImpl implements CallbackClassManual;
+
+interface CallbackExceptionManual {
+};
+
+[JSImplementation="CallbackExceptionManual"]
+interface CallbackExceptionManualImpl {
+    void CallbackExceptionManualImpl();
+    long callJava(long input);
+};
+
+interface CallbackProvider {
+};
+
+[JSImplementation="CallbackProvider"]
+interface CallbackProviderImpl {
+    void CallbackProviderImpl();
+    /* @jparser Borrowed */
+    TestBase provide([Ref] TestBase requested);
+};
+
+interface CallbackDriver {
+    void CallbackDriver();
+    static long dispatch(/* @jparser Scoped */ CallbackClass target, [Ref] TestBase value);
+    static long dispatchAll(/* @jparser Scoped */ CallbackClass target, [Ref] TestBase value);
+    static long dispatchManual(/* @jparser Scoped */ CallbackClassManual target, [Ref] TestBase value);
+    static long dispatchException(/* @jparser Scoped */ CallbackExceptionManual target, long input);
+    static long dispatchDefault();
+    static long dispatchPartial(/* @jparser Scoped */ DefaultCallbackClass target);
+    static long dispatchProvider(/* @jparser Scoped */ CallbackProvider target, [Ref] TestBase expected);
+    void setPrimary(CallbackClass target);
+    long dispatchRetained([Ref] TestBase value);
+    static long activeRegistrations();
+};

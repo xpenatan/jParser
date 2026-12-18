@@ -234,4 +234,84 @@ class IdlModelTest {
                 };
                 """)).getMessage().contains("Overlapping Binder enum export"));
     }
+
+    @Test
+    void preservesNamedVirtualMethodsAndDispatchOrderInThePublishedRecipe() throws Exception {
+        String source = """
+                [Prefix="Events::"]
+                interface Listener {
+                    long sum(long a, long b);
+                };
+
+                [JSImplementation="Listener"]
+                interface ListenerImpl {
+                    void ListenerImpl();
+                    [Const] unsigned long compute(unsigned long bits);
+                    void receive([Ref] Item item, Item? other);
+                };
+
+                ListenerImpl implements Listener;
+
+                interface Item {
+                    void Item();
+                    void listen(Listener listener);
+                };
+                """;
+        var model = recipe(source);
+        var path = root.resolve("recipe/binding.json");
+        RecipeIO.write(path, model);
+        var saved = RecipeIO.read(path);
+        assertEquals(model, saved);
+        assertEquals(1, saved.callbacks().size());
+        var cb = saved.callbacks().get(0);
+        assertEquals("Listener", cb.base());
+        assertEquals("demo.types.ListenerImpl", cb.javaName());
+        assertEquals(List.of("compute", "receive"), cb.methods().stream().map(Recipe.CallbackMethod::name).toList());
+        assertTrue(cb.methods().get(0).constant());
+        assertFalse(cb.methods().get(1).constant());
+        assertEquals("unsigned long", cb.methods().get(0).idlResult());
+        assertEquals("Ref", cb.methods().get(1).idlParameters().get(0).passing());
+        assertTrue(cb.methods().get(1).parameters().get(1).reference().nullable());
+        assertNotEquals(saved.apiFingerprint(), recipe(source.replace("compute", "evaluate")).apiFingerprint());
+        new CommonGenerator().generate(saved, root);
+        var cpp = Files.readString(root.resolve("abi/src/types.cpp"));
+        assertTrue(cpp.contains("final : public Listener"));
+        assertTrue(cpp.contains("uint32_t compute(uint32_t v0) const override"));
+        assertTrue(cpp.contains("void receive(Item& v0, Item* v1) override"));
+        assertTrue(cpp.contains("dispatch(0)") && cpp.contains("dispatch(1)"));
+        for (String invalid : List.of(source.replace("void receive", "void compute"),
+                source.replace("void receive", "static void receive"), source.replace("Item? other", "optional Item? other"),
+                source.replace("ListenerImpl implements Listener", "ListenerImpl implements Item"))) {
+            assertThrows(IllegalArgumentException.class, () -> recipe(invalid));
+        }
+    }
+
+    @Test
+    void rejectsProviderResultsThatMayEscapeWithoutAnOwner() throws Exception {
+        String source = """
+                interface Provider {
+                };
+
+                [JSImplementation="Provider"]
+                interface ProviderImpl {
+                    void ProviderImpl();
+                    /* @jparser Borrowed */
+                    Item provide();
+                };
+
+                interface Item {
+                    void Item();
+                    void read(/* @jparser Scoped */ Provider provider);
+                };
+                """;
+        assertEquals("Item", recipe(source).callbacks().get(0).methods().get(0).resultRef().cppType());
+        for (String invalid : List.of(source.replace("/* @jparser Borrowed */", ""),
+                source.replace("Item provide", "[Value] Item provide"),
+                source.replace("Item provide", "[Ref] Item provide"),
+                source.replace("Item provide", "Item? provide"),
+                source.replace("/* @jparser Scoped */", ""))) {
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> recipe(invalid))
+                    .getMessage().startsWith("types.idl:"));
+        }
+    }
 }

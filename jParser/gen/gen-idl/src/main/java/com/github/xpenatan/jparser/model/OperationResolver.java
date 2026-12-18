@@ -123,7 +123,7 @@ final class OperationResolver {
         }
         for (var p : declaration.params()) {
             if (p.callback() == null) continue;
-            for (var arg : p.callback().parameters()) {
+            for (var arg : p.callback().methods().stream().flatMap(m -> m.parameters().stream()).toList()) {
                 if (arg.type() == NativeType.REFERENCE && !arg.reference().library().equals(library))
                     throw new IllegalArgumentException("Borrowed callback argument needs an owner in " + arg.reference().library());
             }

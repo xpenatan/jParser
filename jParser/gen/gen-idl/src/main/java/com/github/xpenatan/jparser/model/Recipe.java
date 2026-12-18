@@ -65,12 +65,36 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         public boolean isEnum() { return enumValues != null; }
         public String descriptor() { if (isObjectArray()) return "[L" + component().replace('.', '/') + ";"; if (isArray()) return "[" + element().descriptor; return "L"+javaType.replace('.','/')+";"; }
     }
-    public record Callback(String javaName, NativeType result, Ref resultRef, List<Param> parameters) {
-        public String name() { return javaName.substring(javaName.lastIndexOf('.') + 1); }
+    /** One WebIDL virtual. The IDL spellings distinguish unsigned arguments and native strings from DOMString. */
+    public record CallbackType(String name, boolean constant, String passing) {}
+
+    public record CallbackMethod(String name, boolean constant, NativeType result, Ref resultRef, List<Param> parameters,
+                                 String idlResult, List<CallbackType> idlParameters) {
+        public CallbackMethod {
+            parameters = List.copyOf(parameters);
+            idlParameters = List.copyOf(idlParameters);
+            identifier(name, "Callback method");
+            if (parameters.size() != idlParameters.size()) throw new IllegalArgumentException("Incomplete callback signature for " + name);
+        }
         public String javaResult() { return resultRef == null ? result.java : resultRef.javaType(); }
+        public String descriptor() { return methodDescriptor(parameters, result, resultRef); }
+    }
+
+    public record Callback(String javaName, String base, String implementation, List<CallbackMethod> methods) {
+        public Callback {
+            methods = List.copyOf(methods);
+            if (methods.isEmpty()) throw new IllegalArgumentException("Empty callback " + javaName);
+            identifier(base, "JSImplementation base");
+            identifier(implementation, "JSImplementation");
+        }
+        public String name() { return javaName.substring(javaName.lastIndexOf('.') + 1); }
         public String frame() { return "JParserCallback" + name(); }
+        public String frame(CallbackMethod method) { return virtual() ? frame() + "_" + method.name() : frame(); }
+        public boolean virtual() { return !name().equals(base); }
         public boolean legacyIntListener() {
-            return result == NativeType.VOID && parameters.size() == 1 && parameters.get(0).type() == NativeType.INT && parameters.get(0).reference() == null;
+            var method = methods.get(0);
+            return !virtual() && method.result() == NativeType.VOID && method.parameters().size() == 1
+                    && method.parameters().get(0).type() == NativeType.INT && method.parameters().get(0).reference() == null;
         }
     }
 
@@ -247,7 +271,9 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         for (var type : enumerations) members += "\nenum:" + type.javaType() + type.enumNames();
         for (var op : operations) if (op.member() != null && op.member().kind() == MemberKind.UPCAST) members += "\n" + op.owner() + " extends " + op.member().name();
         for (var callback : callbacks()) {
-            members += "\n" + callback.javaName() + methodDescriptor(callback.parameters(), callback.result(), callback.resultRef());
+            for (var method : callback.methods()) {
+                members += "\n" + callback.javaName() + (schema < 7 ? "" : "." + method.name()) + method.descriptor();
+            }
         }
         return RecipeIO.digest(javaPackage+"."+facade+"\n"+members);
     }

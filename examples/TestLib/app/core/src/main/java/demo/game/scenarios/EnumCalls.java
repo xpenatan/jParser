@@ -47,7 +47,7 @@ public final class EnumCalls {
         check(api.namespaceValue(namespace) == 78 && state.echoNamespace(namespace) == namespace, "namespace enum");
         try {
             TestEnumLib.fromWire(3);
-            throw new AssertionError("accepted invalid enum ordinal");
+            throw new RuntimeException("accepted invalid enum ordinal");
         } catch (IllegalArgumentException expected) {
             check(TestEnumLib.fromWire(2) == TestEnumLib.TEST_SECOND, "valid wire ordinal after failure");
         }

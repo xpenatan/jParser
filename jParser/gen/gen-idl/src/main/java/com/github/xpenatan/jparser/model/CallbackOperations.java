@@ -17,31 +17,34 @@ final class CallbackOperations {
         var callbacks = declared.stream().flatMap(op -> op.parameters().stream()).map(Param::callback)
                 .filter(Objects::nonNull).distinct().toList();
         for (var callback : callbacks) {
-            if (declared.stream().anyMatch(op -> op.owner().equals(callback.frame()))) {
-                throw new IllegalArgumentException("Conflicting callback frame name " + callback.frame());
-            }
-            for (int i = 0; i < callback.parameters().size(); i++) {
-                Param arg = callback.parameters().get(i);
-                var reference = arg.reference();
-                if (arg.type() == NativeType.REFERENCE && reference.passing() != null) {
-                    reference = new Ref(reference.library(), reference.javaType(), reference.cppType());
+            for (var method : callback.methods()) {
+                String frame = callback.frame(method);
+                if (declared.stream().anyMatch(op -> op.owner().equals(frame))) {
+                    throw new IllegalArgumentException("Conflicting callback frame name " + frame);
                 }
-                operations.add(accessor(library, callback, "arg" + i, arg.type(), reference, List.of(), symbols));
-            }
-            if (callback.result() != NativeType.VOID) {
-                operations.add(accessor(library, callback, "setResult", NativeType.VOID, null,
-                        List.of(new Param("value", callback.result(), 0, callback.resultRef())), symbols));
+                for (int i = 0; i < method.parameters().size(); i++) {
+                    Param arg = method.parameters().get(i);
+                    var reference = arg.reference();
+                    if (arg.type() == NativeType.REFERENCE && reference.passing() != null) {
+                        reference = new Ref(reference.library(), reference.javaType(), reference.cppType());
+                    }
+                    operations.add(accessor(library, frame, "arg" + i, arg.type(), reference, List.of(), symbols));
+                }
+                if (method.result() != NativeType.VOID) {
+                    operations.add(accessor(library, frame, "setResult", NativeType.VOID, null,
+                            List.of(new Param("value", method.result(), 0, method.resultRef())), symbols));
+                }
             }
         }
         return List.copyOf(operations);
     }
 
-    private static Operation accessor(LibraryDefinition lib, Callback callback, String name, NativeType result,
+    private static Operation accessor(LibraryDefinition lib, String frame, String name, NativeType result,
                                       Ref reference, List<Param> parameters, java.util.Set<String> symbols) {
-        String symbol = "jp_" + lib.library().toLowerCase(Locale.ROOT) + "_v" + lib.abiMajor() + "_" + callback.frame() + "_" + name;
+        String symbol = "jp_" + lib.library().toLowerCase(Locale.ROOT) + "_v" + lib.abiMajor() + "_" + frame + "_" + name;
         if (!symbols.add(symbol)) throw new IllegalArgumentException("Duplicate callback export " + symbol);
-        return new Operation(callback.frame(), name, name, Kind.STATIC, result, parameters, symbol, false,
-                "<callback " + callback.name() + ">", 0, List.of(), false, false, reference);
+        return new Operation(frame, name, name, Kind.STATIC, result, parameters, symbol, false,
+                "<callback " + frame + ">", 0, List.of(), false, false, reference);
     }
 
     private CallbackOperations() {}

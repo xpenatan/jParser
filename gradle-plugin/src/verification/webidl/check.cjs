@@ -1,6 +1,70 @@
 const assert = require("node:assert/strict");
 const createModule = require(process.argv[2]);
 
+function checkNamedCallbacks(m, child) {
+    const driver = new m.CallbackDriver();
+    const cb = new m.CallbackClassImpl();
+    const manual = new m.CallbackClassManualImpl();
+    const partial = new m.DefaultCallbackClassImpl();
+    const provider = new m.CallbackProviderImpl();
+    const failure = new m.CallbackExceptionManualImpl();
+    const address = m.getPointer(child);
+    const calls = [];
+    const common = {
+        onVoidCallback(value, other) {
+            calls.push("ref");
+            assert.equal(value, address);
+            assert.equal(other, 0);
+        },
+        onBoolCallback(value) { calls.push("bool"); assert.equal(value, 0); return true; },
+        onIntCallback(a, b) { calls.push("int"); assert.deepEqual([a, b], [10, 20]); return a + b; },
+        onFloatCallback(a, b) { calls.push("float"); return a - b; },
+        onStringCallback(text) { calls.push("C"); assert.equal(m.UTF8ToString(text), "Café"); }
+    };
+    try {
+        assert.throws(() => driver.dispatch(cb, child), /must implement all functions/);
+        Object.assign(cb, common);
+        Object.assign(manual, common);
+        cb.onStdStringCallback = pointer => {
+            calls.push("native");
+            const text = m.wrapPointer(pointer, m.NativeText);
+            assert.deepEqual(Array.from({length: text.size()}, (_, i) => text.at(i)), [...Buffer.from("x\0β")]);
+        };
+        cb.onUnsignedIntCallback = value => { calls.push("uint"); assert.equal(value >>> 0, 0xfedcba98); return value + 3; };
+        cb.onUnsignedShortCallback = value => { calls.push("ushort"); assert.equal(value, 0x8123); return value + 5; };
+        cb.onEnumParamCallback = value => { calls.push("enum"); assert.equal(value, m.TEST_SECOND); };
+        cb.onEnumReturnCallback = value => { calls.push("return"); assert.equal(value, m.TEST_FIRST); return m.TEST_DEFAULT; };
+        cb.onAnyCallback_1 = pointer => { calls.push("ptr"); assert.equal(pointer, address); };
+        cb.onAnyCallback_2 = (pointer, offset) => { calls.push("ptr+int"); assert.deepEqual([pointer, offset], [address, 17]); };
+        const five = ["ref", "bool", "int", "float", "C"];
+        assert.equal(m.castObject(cb, m.CallbackClass).addInt(6, 7), 13);
+        assert.equal(driver.dispatchAll(cb, child), 30);
+        assert.deepEqual(calls.splice(0), [...five, "native", "uint", "ushort", "enum", "return", "ptr", "ptr+int"]);
+        assert.equal(driver.dispatchManual(manual, child), 30);
+        assert.deepEqual(calls.splice(0), five);
+        assert.equal(driver.dispatchDefault(), 48);
+        partial.onIntCallback = (a, b) => a * b;
+        assert.equal(driver.dispatchPartial(partial), 218);
+        provider.provide = requested => { assert.equal(requested, address); return address; };
+        assert.equal(driver.dispatchProvider(provider, child), 20);
+        failure.callJava = input => {
+            if (input < 0) throw new Error("controlled failure");
+            return input + 1;
+        };
+        assert.throws(() => driver.dispatchException(failure, -1), /controlled failure/);
+        assert.equal(driver.dispatchException(failure, 7), 8);
+        driver.setPrimary(cb);
+        assert.equal(driver.activeRegistrations(), 1);
+        assert.equal(driver.dispatchRetained(child), 30);
+        assert.deepEqual(calls.splice(0), five.slice(0, 3));
+    } finally {
+        driver.setPrimary(0);
+        assert.equal(driver.activeRegistrations(), 0);
+        for (const object of [driver, cb, manual, partial, provider, failure]) m.destroy(object);
+    }
+    console.log("Emscripten Binder 12 virtuals, 5 manual callbacks, defaults, provider and recovery pass");
+}
+
 async function check() {
     const module = await createModule();
     assert.deepEqual([module.TEST_DEFAULT, module.TEST_FIRST, module.TEST_SECOND, module.e_val,
@@ -98,6 +162,7 @@ async function check() {
         assert.equal(helper.readScore(view), 20);
         assert.equal(view.offset(1), 11);
         assert.equal(child.offset(1, 2), 13);
+        checkNamedCallbacks(module, child);
     } finally {
         module.destroy(child);
     }

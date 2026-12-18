@@ -128,21 +128,40 @@ final class IdlBindings {
         if (!types.isDeclared(base)) throw types.error(owner, "Undeclared callback base " + base);
         var methods = owner.methods();
         var constructors = owner.constructors();
-        if (methods.size() != 1 || !methods.get(0).name().equals("invoke") || methods.get(0).isStatic()
-                || !owner.attributes().isEmpty() || constructors.size() > 1
+        if (methods.isEmpty() || !owner.attributes().isEmpty() || constructors.size() > 1
                 || !constructors.isEmpty() && !constructors.get(0).parameters().isEmpty())
-            throw types.error(owner, "JSImplementation requires a single invoke method and an optional empty constructor");
-        var method = methods.get(0);
-        validateAttributes(method, Set.of("Const", "Ref", "Value"), Set.of());
-        var result = types.resolve(method.returnType(), method);
-        if (result.kind() == NativeType.REFERENCE || result.kind() == NativeType.LISTENER)
-            throw types.error(method, "Callback return requires a value with independent ownership");
-        if (method.parameters().stream().anyMatch(IdlParameter::optional)) throw types.error(method, "Callback parameters must be required");
-        var params = parameters(method);
-        if (isObjectArray(result) || params.stream().anyMatch(p -> p.reference() != null && p.reference().isObjectArray()))
-            throw types.error(method, "A callback object array needs an explicit native array owner");
-        if (params.stream().anyMatch(p -> p.type() == NativeType.LISTENER)) throw types.error(method, "Nested callback parameters are unsupported");
-        var callback = new Recipe.Callback(javaPackage + "." + base, result.kind(), result.ref(), params);
+            throw types.error(owner, "JSImplementation requires virtual methods and an optional empty constructor");
+        var baseClass = file.classes().stream().filter(c -> c.name().equals(base)).findFirst()
+                .orElseThrow(() -> types.error(owner, "Expected a callback interface for " + base));
+        if (baseClass.has("JSImplementation") || types.isTransfer(baseClass))
+            throw types.error(owner, "Invalid callback base " + base);
+        String parent = file.baseOf(owner.name());
+        if (parent != null && !parent.equals(base)) throw types.error(owner, "JSImplementation must implement " + base);
+        boolean functional = methods.size() == 1 && methods.get(0).name().equals("invoke") && baseClass.members().isEmpty();
+        var signatures = new ArrayList<Recipe.CallbackMethod>();
+        var names = new HashSet<String>();
+        for (var method : methods) {
+            validateAttributes(method, Set.of("Const", "Ref", "Value", "Borrowed"), Set.of());
+            if (method.isStatic() || !names.add(method.name()))
+                throw types.error(method, "JSImplementation requires distinct virtual method names");
+            var result = types.resolve(method.returnType(), method);
+            if (result.kind() == NativeType.LISTENER
+                    || result.kind() == NativeType.REFERENCE && (functional || !method.has("Borrowed")
+                    || result.ref().passing() != null || result.ref().nullable()))
+                throw types.error(method, "Callback return requires a value with independent ownership or a Borrowed object pointer");
+            if (method.has("Borrowed") && result.kind() != NativeType.REFERENCE)
+                throw types.error(method, "Borrowed requires an object pointer result");
+            if (method.parameters().stream().anyMatch(IdlParameter::optional)) throw types.error(method, "Callback parameters must be required");
+            var params = parameters(method);
+            if (isObjectArray(result) || params.stream().anyMatch(p -> p.reference() != null && p.reference().isObjectArray()))
+                throw types.error(method, "A callback object array needs an explicit native array owner");
+            if (params.stream().anyMatch(p -> p.type() == NativeType.LISTENER)) throw types.error(method, "Nested callback parameters are unsupported");
+            var declared = method.parameters().stream().map(p -> new Recipe.CallbackType(p.type().name(), p.has("Const"),
+                    p.has("Ref") ? "Ref" : p.has("Value") ? "Value" : "")).toList();
+            signatures.add(new Recipe.CallbackMethod(method.name(), method.has("Const"), result.kind(), result.ref(),
+                    params, method.returnType().name(), declared));
+        }
+        var callback = new Recipe.Callback(javaPackage + "." + (functional ? base : owner.name()), base, owner.name(), signatures);
         if (callbacks.putIfAbsent(base, callback) != null) throw types.error(owner, "Duplicate callback " + base);
     }
 
@@ -166,6 +185,8 @@ final class IdlBindings {
             }
             if (p.has("Scoped") && type.kind() != NativeType.LISTENER) throw types.error(p, "Scoped requires a callback parameter");
             var callback = callbacks.get(p.type().name());
+            if (callback != null && !p.has("Scoped") && callback.methods().stream().anyMatch(m -> m.result() == NativeType.REFERENCE))
+                throw types.error(p, "A callback returning a borrowed pointer must be Scoped");
             params.add(new Param(p.name(), type.kind(), minBytes, type.ref(),
                     callback != null && callback.legacyIntListener() ? null : callback, p.has("Scoped")));
         }
@@ -248,7 +269,7 @@ final class IdlBindings {
 
     private void validateAttributes(IdlNode node, Set<String> flags, Set<String> values) {
         for (var attribute : node.extendedAttributes()) {
-            if (Set.of("Skip", "SubPackage", "JavaName", "JavaType", "Scoped", "MinBytes", "OwnedFactory", "Status").contains(attribute.name()) && !attribute.hint())
+            if (Set.of("Skip", "SubPackage", "JavaName", "JavaType", "Scoped", "Borrowed", "MinBytes", "OwnedFactory", "Status").contains(attribute.name()) && !attribute.hint())
                 throw types.error(node, "Use a jParser comment for " + attribute.name());
             if (!(attribute.value() == null ? flags : values).contains(attribute.name()))
                 throw types.error(node, "Unsupported attribute " + attribute.name() + " on " + node.name());

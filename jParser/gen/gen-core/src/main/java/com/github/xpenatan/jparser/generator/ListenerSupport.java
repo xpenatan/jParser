@@ -28,6 +28,7 @@ public final class ListenerSupport {
                     uint64_t context;
                     std::mutex mutex;
                     std::condition_variable idle;
+                    std::shared_ptr<void> implementation;
                     unsigned running = 0;
                     bool enabled = true;
                 };
@@ -78,6 +79,8 @@ public final class ListenerSupport {
                     std::unique_lock<std::mutex> lock(state->mutex);
                     state->enabled = false;
                     state->idle.wait(lock, [&] { return state->running == 0; });
+                    // Virtual adapters hold the dispatch closure. Drop it after the last upcall.
+                    state->implementation.reset();
                     uint64_t context = state->context;
                     delete reinterpret_cast<jp_shared*>(static_cast<uintptr_t>(handle));
                     return context;

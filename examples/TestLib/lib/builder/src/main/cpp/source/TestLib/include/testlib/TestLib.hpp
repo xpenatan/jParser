@@ -8,3 +8,4 @@
 #include "Transfers.hpp"
 #include "InheritanceTest.hpp"
 #include "OperatorTest.hpp"
+#include "NamedCallbacks.hpp"

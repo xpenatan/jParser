@@ -27,11 +27,11 @@ public final class InheritanceCalls {
                 check(!child.jParserAlive() && !view.jParserAlive(), "borrowed view survived disposal");
                 try {
                     child.add(1);
-                    throw new AssertionError("method on disposed child");
+                    throw new RuntimeException("method on disposed child");
                 } catch (IllegalStateException expected) {}
                 try {
                     api.getPointer(view);
-                    throw new AssertionError("pointer from expired view");
+                    throw new RuntimeException("pointer from expired view");
                 } catch (IllegalStateException expected) {}
             }
             check(api.baseDestroyed() == bases + 1 && api.derivedDestroyed() == children + 1, "destructor counts");

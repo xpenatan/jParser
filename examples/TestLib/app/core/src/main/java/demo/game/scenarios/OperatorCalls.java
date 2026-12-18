@@ -90,11 +90,11 @@ public final class OperatorCalls {
     private static void invalidIndex(Operand value, int index) {
         try {
             value.getSlots(index);
-            throw new AssertionError("accepted invalid read");
+            throw new RuntimeException("accepted invalid read");
         } catch (IllegalStateException expected) {}
         try {
             value.setSlots(index, 5);
-            throw new AssertionError("accepted invalid write");
+            throw new RuntimeException("accepted invalid write");
         } catch (IllegalStateException expected) {}
     }
 

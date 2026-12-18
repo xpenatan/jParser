@@ -53,6 +53,13 @@ public final class RecipeIO {
                 if (op.reference() != null && op.reference().nullable()) signatures.add("nullable-result:" + op.symbol());
                 for (int i = 0; i < op.parameters().size(); i++) {
                     var param = op.parameters().get(i);
+                    if (schema >= 7 && param.callback() != null) {
+                        var cb = param.callback();
+                        for (int j = 0; j < cb.methods().size(); j++) {
+                            var method = cb.methods().get(j);
+                            signatures.add("callback:" + cb.javaName() + ":" + j + ":" + method.name() + method.descriptor());
+                        }
+                    }
                     if (param.scoped()) signatures.add("scoped-callback:" + op.symbol() + ":" + i);
                     if (param.reference() != null && param.reference().passing() != null) signatures.add("param:" + op.symbol() + ":" + i + ":" + param.reference().passing());
                     if (param.reference() != null && param.reference().nullable()) signatures.add("nullable-param:" + op.symbol() + ":" + i);
@@ -80,6 +87,7 @@ public final class RecipeIO {
         if (schema < 1 || schema > Recipe.SCHEMA) {
             throw new IllegalArgumentException("Unsupported jParser recipe schema in " + source);
         }
+        if (schema < 7) upgradeCallbacks(json);
         Recipe value = JSON.fromJson(json, Recipe.class);
         if (schema >= 4) {
             validateIncludes(value.cIncludes(), source);
@@ -103,6 +111,32 @@ public final class RecipeIO {
             throw new IllegalArgumentException("Native ABI fingerprint mismatch for " + value.library() + " in " + source);
         }
         return value;
+    }
+
+    private static void upgradeCallbacks(JsonObject json) {
+        // Before named callbacks, the signature for invoke was stored directly on the callback.
+        for (var op : json.getAsJsonArray("operations")) {
+            for (var arg : op.getAsJsonObject().getAsJsonArray("parameters")) {
+                var callback = arg.getAsJsonObject().getAsJsonObject("callback");
+                if (callback == null || callback.has("methods")) continue;
+                var method = new JsonObject();
+                method.addProperty("name", "invoke");
+                method.addProperty("idlResult", "");
+                method.add("result", callback.remove("result"));
+                if (callback.has("resultRef")) method.add("resultRef", callback.remove("resultRef"));
+                var parameters = callback.remove("parameters").getAsJsonArray();
+                method.add("parameters", parameters);
+                var empty = new Recipe.CallbackType("", false, "");
+                method.add("idlParameters", JSON.toJsonTree(java.util.Collections.nCopies(parameters.size(), empty)));
+                String name = callback.get("javaName").getAsString();
+                String base = name.substring(name.lastIndexOf('.') + 1);
+                callback.addProperty("base", base);
+                callback.addProperty("implementation", base + "Impl");
+                var methods = new com.google.gson.JsonArray();
+                methods.add(method);
+                callback.add("methods", methods);
+            }
+        }
     }
 
     private static void validateIncludes(java.util.List<String> includes, String source) {
