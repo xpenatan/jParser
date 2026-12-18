@@ -2,6 +2,13 @@ pluginManagement {
     repositories {
         mavenCentral()
         gradlePluginPortal()
+        google {
+            content {
+                includeGroupByRegex("com[.]android([.].*)?")
+                includeGroupByRegex("androidx[.].*")
+                includeGroupByRegex("com[.]google[.]testing[.].*")
+            }
+        }
     }
 }
 
@@ -14,6 +21,7 @@ dependencyResolutionManagement {
             content { includeGroup("com.github.xpenatan.jParser") }
         }
         mavenCentral()
+        google { content { includeGroupByRegex("com[.]android([.].*)?|androidx[.].*") } }
         maven("https://central.sonatype.com/repository/maven-snapshots/")
     }
 }
@@ -49,6 +57,7 @@ include(":examples:TestLib:app:platform:desktop:ffm")
 include(":examples:TestLib:app:platform:desktop:cpp")
 include(":examples:TestLib:app:platform:desktop:jni")
 include(":examples:TestLib:app:platform:android:cpp")
+include(":examples:TestLib:app:platform:android:jni")
 include(":examples:TestLib:app:platform:ios:cpp")
 include(":examples:TestLib:app:platform:web:cpp")
 include(":examples:TestLib:app:platform:web:js")
@@ -67,6 +76,7 @@ include(":examples:ManualLib:app:platform:desktop:ffm")
 include(":examples:ManualLib:app:platform:desktop:cpp")
 include(":examples:ManualLib:app:platform:desktop:jni")
 include(":examples:ManualLib:app:platform:android:cpp")
+include(":examples:ManualLib:app:platform:android:jni")
 include(":examples:ManualLib:app:platform:ios:cpp")
 include(":examples:ManualLib:app:platform:web:cpp")
 include(":examples:ManualLib:app:platform:web:js")
@@ -109,6 +119,7 @@ include(":examples:SharedLib:app:platform:desktop:ffm")
 include(":examples:SharedLib:app:platform:desktop:cpp")
 include(":examples:SharedLib:app:platform:desktop:jni")
 include(":examples:SharedLib:app:platform:android:cpp")
+include(":examples:SharedLib:app:platform:android:jni")
 include(":examples:SharedLib:app:platform:ios:cpp")
 include(":examples:SharedLib:app:platform:web:cpp")
 include(":examples:SharedLib:app:platform:web:js")

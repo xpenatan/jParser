@@ -37,6 +37,11 @@ public final class GameBuilder {
         return LibraryInputs.discover(apiClasspath).values().stream().map(LibraryReference::fromMarker).toList();
     }
 
+    /** Stage Emscripten files and the matching web loaders for a browser application. */
+    public File prepareWeb(String format, Collection<? extends File> runtimes, Collection<? extends File> sharedJsSdks, File destination) {
+        return WebAssets.prepare(format, apiClasspath, runtimes, sharedJsSdks, destination);
+    }
+
     public File generateBindings(Collection<? extends File> recipes, File destination) {
         var inputs = new ArrayList<>(apiClasspath);
         inputs.addAll(recipes);

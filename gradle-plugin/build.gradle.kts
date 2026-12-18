@@ -89,7 +89,8 @@ fun platformExamples(name: String, descriptionText: String, vararg tasksToRun: S
     }
 }
 
-platformExamples("verifyAndroidExamples", "Run all example apps on the selected adb device.", "android:cpp:runJNativeStatic")
+platformExamples("verifyAndroidExamples", "Run all example apps on the selected adb device.", "android:cpp:runJNativeStatic", "android:jni:checkGame")
+platformExamples("buildAndroidExamples", "Assemble JNI APKs and link the C++ apps for the selected Android ABI.", "android:cpp:buildJNativeStatic", "android:jni:assembleDebug")
 platformExamples("buildIosExamples", "Link all examples for the selected iOS architecture.", "ios:cpp:buildJNativeStatic")
 platformExamples("verifyIosExamples", "Run all examples on the selected iOS simulator.", "ios:cpp:runJNativeStatic")
 platformExamples("verifyBrowserExamples", "Run all browser apps in Chromium.", "web:cpp:checkGame", "web:js:checkGame", "web:wasm:checkGame")
@@ -192,7 +193,7 @@ tasks.register("verifyGradleLayout") {
     }
     val libraryPlatforms = project(":examples").subprojects.filter { it.name == "builder" }.map { it.parent!!.file("platform") }
     val launcherPaths = exampleGames.flatMap { example ->
-        listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
+        listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "android:jni", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
     }
     val required = (libraryPaths + launcherPaths).associateWith { rootProject.project(it).buildFile }
     val repeatedNames = project(":examples").subprojects.filter { module ->
@@ -239,6 +240,18 @@ tasks.register("verifyGradleLayout") {
         val expected = setOf("settings.gradle.kts", "gradlew", "gradlew.bat",
             "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties")
         check(paths == expected) { "Unexpected Gradle layout. Extra files ${paths - expected}, missing files ${expected - paths}" }
+    }
+}
+
+for (sample in exampleGames) {
+    val launcher = sample.project("app:platform:android:jni")
+    launcher.tasks.register<JavaExec>("checkGame") {
+        group = "verification"
+        dependsOn("assembleDebug")
+        classpath = verification.runtimeClasspath
+        mainClass.set("demo.tools.AndroidCheck")
+        args(sample.name, providers.gradleProperty("androidAbi").getOrElse("x86_64"),
+            launcher.layout.buildDirectory.dir("outputs/apk/debug").get().asFile)
     }
 }
 
@@ -361,7 +374,7 @@ configure(exampleModules) {
     }
 }
 
-for (name in listOf("verifyExamples", "verifyWebIdl", "verifyJParser2", "verifyDesktopExamples", "verifyAndroidExamples", "buildIosExamples", "verifyIosExamples", "verifyBrowserExamples")) {
+for (name in listOf("verifyExamples", "verifyWebIdl", "verifyJParser2", "verifyDesktopExamples", "buildAndroidExamples", "verifyAndroidExamples", "buildIosExamples", "verifyIosExamples", "verifyBrowserExamples")) {
     val check = tasks.named(name)
     rootProject.tasks.register(name) {
         group = "verification"

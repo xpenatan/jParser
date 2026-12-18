@@ -110,7 +110,7 @@ public final class LibraryBindings {
         Path resources = stage.toPath().resolve("api/resources");
         var marker = resources.resolve(LibraryArtifacts.MARKERS + "/" + recipe.library() + ".properties");
         Files.createDirectories(marker.getParent());
-        var reference = publication.reference(recipe.library());
+        var reference = publication.reference(recipe.library()).withWebMemory(recipe.webMain(), recipe.webHost());
         String facade = recipe.javaPackage() + "." + recipe.facade();
         String dependencies = recipe.dependencies().stream().map(Recipe.Dependency::library).collect(Collectors.joining(","));
         Files.writeString(marker, """
@@ -122,9 +122,10 @@ public final class LibraryBindings {
                 recipe=%s
                 abi=%s
                 dependencies=%s
+                sharedWebMemory=%s
                 apiFingerprint=%s
                 """.formatted(reference.library(), facade, reference.group(), reference.version(), publication.apiArtifact(), reference.recipeArtifact(),
-                recipe.abiFingerprint(), dependencies, recipe.apiFingerprint()));
+                recipe.abiFingerprint(), dependencies, reference.sharedWebMemory(), recipe.apiFingerprint()));
         Path keepRules = resources.resolve("META-INF/proguard/jparser-" + recipe.library() + ".pro");
         Files.createDirectories(keepRules.getParent());
         Files.writeString(keepRules, "-keep,allowoptimization class " + facade + " { public <init>(); }\n");

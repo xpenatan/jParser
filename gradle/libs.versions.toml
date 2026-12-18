@@ -22,4 +22,6 @@ junit-launcher = { module = "org.junit.platform:junit-platform-launcher", versio
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }
 
 [plugins]
+teavm = { id = "org.teavm", version.ref = "teavm" }
+android-application = { id = "com.android.application", version = "9.1.1" }
 easyPublishing = { id = "com.github.xpenatan.easy-publishing", version.ref = "easyPublishing" }

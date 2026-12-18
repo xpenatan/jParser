@@ -26,11 +26,12 @@ final class BrowserCheck {
                 }));
         server.start();
         try {
-            run("http://127.0.0.1:" + server.getAddress().getPort() + (args[0].equals("cpp") ? "/isolated/" : "/") + "index.html", args[0].equals("js"));
+            run("http://127.0.0.1:" + server.getAddress().getPort() + (args[0].equals("cpp") ? "/isolated/" : "/") + "index.html", args[0]);
         } finally { server.stop(0); }
     }
 
-    private static void run(String pageUrl, boolean javascript) {
+    private static void run(String pageUrl, String target) {
+        boolean javascript = target.equals("js");
         var launch = new BrowserType.LaunchOptions().setHeadless(true);
         String binary = System.getenv("JPARSER_BROWSER");
         if (binary != null) {
@@ -48,14 +49,25 @@ final class BrowserCheck {
                 if (javascript && !Boolean.TRUE.equals(game.evaluate("typeof WebAssembly === 'undefined'"))) {
                     throw new AssertionError("The JavaScript check requires WebAssembly to be disabled");
                 }
-                if (!javascript && fetchedWasm.isEmpty()) throw new AssertionError("No native Wasm binary loaded");
+                if (!javascript && fetchedWasm.stream().noneMatch(url -> !url.endsWith("/application.wasm"))) {
+                    throw new AssertionError("No Emscripten Wasm binary loaded");
+                }
+                if (target.equals("wasm") && fetchedWasm.stream().noneMatch(url -> url.endsWith("/application.wasm"))) {
+                    throw new AssertionError("TeaVM Wasm GC app was not loaded");
+                }
+            }
+            if (!target.equals("cpp")) {
+                try (Page smoke = browser.newPage()) {
+                    if (javascript) disableWebAssembly(smoke);
+                    check(smoke, pageUrl + "?smoke", true);
+                }
             }
             try (Page broken = browser.newPage()) {
                 if (javascript) disableWebAssembly(broken);
                 // Keep the handwritten entry point and withhold its native payload.
                 broken.route(javascript ? "**/*.js" : "**/*.wasm", route -> {
                     String url = route.request().url();
-                    if (url.endsWith("/main.js")) route.resume();
+                    if (url.matches(".*/(main|jparser|application)\\.(js|wasm)")) route.resume();
                     else route.abort();
                 });
                 check(broken, pageUrl, false);
@@ -83,6 +95,7 @@ final class BrowserCheck {
                        : !messages.contains("fail") || messages.contains("pass")) {
             throw new AssertionError("Unexpected console result. Messages: " + messages + ", errors: " + errors);
         }
-        System.out.println(expectPass ? "Browser reported pass" : "Browser reported fail for missing native library");
+        System.out.println((url.endsWith("?smoke") ? "Direct JavaScript" : "Browser app") +
+                (expectPass ? " reported pass" : " reported fail for missing native library"));
     }
 }

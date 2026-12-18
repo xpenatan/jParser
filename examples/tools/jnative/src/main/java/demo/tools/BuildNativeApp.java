@@ -61,7 +61,9 @@ public final class BuildNativeApp {
                     .cmakeDefine("CMAKE_OSX_DEPLOYMENT_TARGET", "15.0")
                     .cmakeDefine("CMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED", "NO");
         } else if (target.equals("web")) {
-            app.releaseDirectory(work.resolve("dist")).platform(NativePlatform.WEB).stackTraces(StackTraceMode.NONE);
+            app.releaseDirectory(work.resolve("dist")).platform(NativePlatform.WEB).stackTraces(StackTraceMode.NONE)
+                    .cmakeDefine("CMAKE_CXX_FLAGS", "-sWASM_LEGACY_EXCEPTIONS=0")
+                    .cmakeDefine("CMAKE_CXX_FLAGS_RELEASE", "-O1 -DNDEBUG");
         } else {
             desktopOptions(app, os);
         }

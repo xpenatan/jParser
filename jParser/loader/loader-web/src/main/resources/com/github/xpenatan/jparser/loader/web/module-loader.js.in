@@ -18,9 +18,9 @@
         const entry = definitions[name];
         modules[name] = Promise.all(entry.dependencies.map(dep => open(dep[0])))
             .then(async () => {
-                if (entry.adapt && entry.host) {
-                    throw new Error(name + " shares native memory with " + entry.host + ". Use the WebAssembly host and side modules.");
-                }
+                // wasm2js cannot dynamically link side modules. The SDK gives the host and its
+                // extensions one linked JS module, with a per-library adapter over the same memory.
+                if (entry.adapt && entry.host) return open(entry.host);
                 if (!entry.host) {
                     if (!factories[entry.factory]) {
                         factories[entry.factory] = Promise.resolve().then(() => global[entry.factory]())

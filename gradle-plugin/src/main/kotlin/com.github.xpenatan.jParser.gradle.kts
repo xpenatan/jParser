@@ -27,7 +27,7 @@ afterEvaluate {
     val backends = selection.sources().keys
     val additionalTargets = providers.gradleProperty("jParserPublishTargets").orNull.orEmpty().split(',').map { it.trim() }
     val id = library.library()
-    val reference = sdk.publication.reference(id)
+    val reference = sdk.publication.reference(id).withWebMemory(library.webMain(), library.webHost())
     val publicationGroup = sdk.publication.group
     val apiArtifact = sdk.publication.apiArtifact
     val version = sdk.publication.version
@@ -353,9 +353,10 @@ afterEvaluate {
     }
     if (LibraryBackend.JNI in backends) stage("Jni", listOf("api", "jni", "runtimeDesktop", "nativeShared"))
     if (LibraryBackend.FFM in backends) stage("Ffm", listOf("api", "ffm", "runtimeDesktop", "nativeShared"))
-    if ("wasm" in selection.webFormats()) stage("Web", listOf("api", "headers", "web"))
-    if ("js" in selection.webFormats()) stage("WebJs", listOf("api", "web"))
-    stage("TeaVm", listOf("api", "web"))
+    val webPublications = listOf("api", "web") + if (reference.sharedWebMemory()) listOf("nativeWebJsStatic") else emptyList()
+    if ("wasm" in selection.webFormats()) stage("Web", webPublications + "headers")
+    if ("js" in selection.webFormats()) stage("WebJs", webPublications)
+    stage("TeaVm", webPublications)
     stage("Cpp", listOf("api", "recipe", "cpp"))
     val release = listOf("api", "recipe", "headers", "nativeStatic", "nativeShared")
     stage("NativeReleaseSdk", release)

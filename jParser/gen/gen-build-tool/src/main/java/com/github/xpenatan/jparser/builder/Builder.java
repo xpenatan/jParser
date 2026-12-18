@@ -391,8 +391,8 @@ public final class Builder {
         if (variant == NativeVariant.WEB_STATIC) {
             // These must match jNative's Emscripten runtime and its final link.
             options.cFlags("-pthread");
-            options.cppFlags("-pthread", "-fwasm-exceptions");
-            options.linkerFlags("-pthread", "-fwasm-exceptions");
+            options.cppFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0");
+            options.linkerFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0");
         }
         if (targets != null) targets.options(selection, options);
         return new NativeBuild(variant, target, relative(source), binaryFor(platform, variant), features,

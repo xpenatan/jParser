@@ -1,4 +1,9 @@
-plugins { id("com.github.xpenatan.jParser.consumer") }
+plugins {
+    id("com.github.xpenatan.jParser.consumer")
+    alias(libs.plugins.teavm)
+}
+
+val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
 
 jParser {
     nativeTarget.set("js")
@@ -6,5 +11,18 @@ jParser {
 }
 
 dependencies {
-    runtimeOnly("example.manual:manual-web:0.1.0")
+    implementation(project(gameCore.path))
+    implementation("example.manual:manual-web:0.1.0")
+}
+
+teavm {
+    js {
+        mainClass.set("demo.game.WebMain")
+        targetFileName.set("application.js")
+        entryPointName.set("launchApp")
+    }
+}
+
+tasks.withType<Sync>().matching { it.name == "assembleWeb" }.configureEach {
+    from(tasks.named("generateJavaScript"))
 }

@@ -233,7 +233,7 @@ public final class NativeBuild implements Serializable {
                 var settings = flags.stream().filter(f -> f.kind() == NativeFlag.Kind.LINK).map(NativeFlag::value).toList();
                 Files.write(stage.toPath().resolve("link-options.txt"), settings);
                 var abiFlags = flags.stream().map(NativeFlag::value).filter(v -> v.equals("-pthread") || v.equals("-matomics") || v.equals("-fwasm-exceptions")
-                        || v.startsWith("-sMEMORY64") || v.startsWith("-sSHARED_MEMORY") || v.startsWith("-sUSE_PTHREADS")
+                        || v.startsWith("-sWASM_LEGACY_EXCEPTIONS") || v.startsWith("-sMEMORY64") || v.startsWith("-sSHARED_MEMORY") || v.startsWith("-sUSE_PTHREADS")
                         || v.startsWith("-sPTHREADS")).distinct().sorted().toList();
                 Files.write(stage.toPath().resolve("abi-options.txt"), abiFlags);
                 if (!variant.isWeb()) {
