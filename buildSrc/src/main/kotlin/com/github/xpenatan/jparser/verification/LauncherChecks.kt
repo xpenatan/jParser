@@ -123,6 +123,11 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     tasks.named("verifyExamples") {
         doLast {
             for (sample in project(":examples").childProjects.values) {
+                val core = sample.project("app:core").extensions.getByType<SourceSetContainer>().getByName("main")
+                val builder = "demo/game/Build${sample.name}App.class"
+                check(core.output.classesDirs.none { it.resolve(builder).exists() }) {
+                    "The game must exclude its host build program: $builder"
+                }
                 val sources = sample.file("app/core/src/main/resources")
                 for (target in listOf("js", "wasm")) {
                     val web = sample.project("app:platform:web:$target")

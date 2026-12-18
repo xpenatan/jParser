@@ -3,14 +3,16 @@ import java.time.Duration
 
 plugins { id("com.github.xpenatan.jParser.consumer") }
 
-val gameCore = evaluationDependsOn(path.substringBeforeLast(":platform:") + ":core")
-val nativeBuilder = gameCore.extensions.getByType<SourceSetContainer>()["nativeBuilder"]
+val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
+val buildProgram = gameCore.file("src/main/java/demo/game/BuildSharedLibApp.java")
+val nativeCompiler = configurations.create("nativeCompiler") { isCanBeConsumed = false }
 
 dependencies {
     implementation(project(gameCore.path))
     implementation("example.shared:writer-cpp:0.1.0")
     implementation("example.shared:reader-cpp:0.1.0")
     implementation("example.shared:label-cpp:0.1.0")
+    nativeCompiler(libs.jnative.core)
 }
 
 jParser {
@@ -26,8 +28,9 @@ val buildJNativeStatic = tasks.register<JavaExec>("buildJNativeStatic") {
     val prepare = tasks.named<PrepareGameSdk>("prepareJNativeStaticSdk")
     val bindings = prepare.flatMap { it.bindings }
     val sdk = prepare.flatMap { it.destination }
-    classpath = nativeBuilder.runtimeClasspath
-    mainClass.set("demo.game.BuildSharedLibApp")
+    classpath = nativeCompiler
+    mainClass.set(buildProgram.absolutePath)
+    inputs.file(buildProgram)
     inputs.files(app)
     inputs.dir(bindings)
     inputs.dir(sdk)

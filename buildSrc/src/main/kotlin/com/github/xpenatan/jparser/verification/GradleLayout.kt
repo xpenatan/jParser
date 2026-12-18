@@ -36,6 +36,14 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
         val exampleTests = files(project(":examples").allprojects.map { module ->
             module.fileTree("src") { include("test/**", "testFixtures/**") }
         })
+        val misplacedAppJava = files(exampleGames.flatMap { example ->
+            example.project("app").subprojects.map { module ->
+                module.fileTree("src") {
+                    include("**/*.java")
+                    exclude("main/java/**")
+                }
+            }
+        })
         val kotlinApplicationSources = files(rootProject.subprojects.filter {
             it.path.startsWith(":jParser:") || it.path.startsWith(":examples:") || it.path == ":checks"
         }.map { module ->
@@ -43,7 +51,7 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
                 include("**/*.kt", "**/*.kts")
             }
         })
-        inputs.files(scripts, required.values, exampleTests, kotlinApplicationSources)
+        inputs.files(scripts, required.values, exampleTests, misplacedAppJava, kotlinApplicationSources)
         inputs.property("repeatedExampleNames", repeatedNames)
         doLast {
             val pluginRoots = pluginSources.listFiles().orEmpty().map { it.name }
@@ -53,6 +61,9 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
             val misplacedSources = parentSourceDirectories.filter { it.isDirectory }
             check(misplacedSources.isEmpty()) { "Only leaf modules may contain a src directory. Found ${misplacedSources.joinToString()}" }
             check(libraryPlatforms.none { it.exists() }) { "Library platform directories belong to the old layout: ${libraryPlatforms.filter { it.exists() }}" }
+            check(misplacedAppJava.isEmpty) {
+                "Keep all app Java sources in src/main/java. Found ${misplacedAppJava.files}"
+            }
             check(kotlinApplicationSources.isEmpty) {
                 "Generators, the SDK, checks and examples use Java. Found Kotlin sources: ${kotlinApplicationSources.files}"
             }

@@ -211,7 +211,10 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val customLayoutInputs = libraryWorkspace("prepareCustomLibraryLayout", customLibrary, "manual", customRepository)
     customLayoutInputs.configure {
         val manualApp = project(":examples:ManualLib:app")
-        from(manualApp.file("core/src/main/java")) { into("game/src/main/java") }
+        from(manualApp.file("core/src/main/java")) {
+            exclude("demo/game/BuildManualLibApp.java")
+            into("game/src/main/java")
+        }
         from(manualApp.file("platform/desktop/jni/src/main/java")) { into("game/src/main/java") }
         includeEmptyDirs = false
         eachFile {

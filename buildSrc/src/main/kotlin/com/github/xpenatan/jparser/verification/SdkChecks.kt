@@ -23,7 +23,10 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
     val standaloneInputs = tasks.register<Sync>("prepareStandaloneBuilder") {
         val sample = project(":examples:TestLib")
         from(sample.file("lib/builder/src/main/cpp")) { into("src/main/cpp") }
-        from(sample.file("app/core/src/main/java")) { into("game-src/core") }
+        from(sample.file("app/core/src/main/java")) {
+            exclude("demo/game/BuildTestLibApp.java")
+            into("game-src/core")
+        }
         for (backend in listOf("jni", "ffm", "cpp")) {
             from(sample.file("app/platform/desktop/$backend/src/main/java")) { into("game-src/desktop/$backend") }
         }

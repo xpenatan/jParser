@@ -217,7 +217,7 @@ Files.readAllLines(bindings.toPath().resolve("exports.txt")).forEach(app::export
 Path executable = app.build().artifact().path();
 ```
 
-The [app build](../examples/TestLib/app/core/src/main/jnative/demo/game/BuildTestLibApp.java) also supplies its toolchain flags and shared runtime directory. The [standalone Java check](../checks/src/main/sdk/demo/game/StandaloneGame.java) uses the same build with the [Builder SDK](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) outside Gradle.
+The [app build](../examples/TestLib/app/core/src/main/java/demo/game/BuildTestLibApp.java) also supplies its toolchain flags and shared runtime directory. The [standalone Java check](../checks/src/main/sdk/demo/game/StandaloneGame.java) uses the same build with the [Builder SDK](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) outside Gradle.
 
 ### Gradle integration
 
@@ -313,8 +313,8 @@ examples/TestLib/app/
     java/demo/game/
       Game.java        binding checks, also called by jNative
       TestLibApp.java  loads the library and reports the console result
-    jnative/demo/game/BuildTestLibApp.java    host-side jNative build
-    resources/{index.html,main.js}            shared TeaVM browser entry point
+      BuildTestLibApp.java  host-side jNative build
+    resources/{index.html,main.js}     shared TeaVM browser entry point
   platform/
     desktop/
       ffm/         build.gradle.kts and FfmMain.java
@@ -346,7 +346,7 @@ examples/TestLib/app/
 
 The checkout resolves the game core’s Maven dependency to the local library project. A standalone game can resolve the same coordinate from Maven. [Game dependencies](../examples/TestLib/app/core/build.gradle.kts) · [JNI launcher](../examples/TestLib/app/platform/desktop/jni/src/main/java/demo/game/JniMain.java) · [FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
 
-Each example owns its Java build program in `app/core/src/main/jnative`. [TestLib](../examples/TestLib/app/core/src/main/jnative/demo/game/BuildTestLibApp.java), [ManualLib](../examples/ManualLib/app/core/src/main/jnative/demo/game/BuildManualLibApp.java) and [SharedLib](../examples/SharedLib/app/core/src/main/jnative/demo/game/BuildSharedLibApp.java) each call `NativeBuilder.create()` directly. The [core module](../examples/TestLib/app/core/build.gradle.kts) keeps `jnative-core` on a separate `nativeBuilder` classpath so the compiler stays out of the game. The [desktop C++ launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) attaches the generated imports to `main` and defines `runJNativeStatic` and `runJNativeShared`. A standalone app needs only its own core and selected platform modules, the version catalog and the published dependencies.
+Each example owns its Java build program in `app/core/src/main/java`. [TestLib](../examples/TestLib/app/core/src/main/java/demo/game/BuildTestLibApp.java), [ManualLib](../examples/ManualLib/app/core/src/main/java/demo/game/BuildManualLibApp.java) and [SharedLib](../examples/SharedLib/app/core/src/main/java/demo/game/BuildSharedLibApp.java) each call `NativeBuilder.create()` directly. The [core module](../examples/TestLib/app/core/build.gradle.kts) excludes the build program from `compileJava` and declares jNative as a compile-only dependency for the editor. Each C++ launcher runs the Java source file on the host with its own compiler classpath. The [desktop launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) attaches the generated imports to `main` and defines `runJNativeStatic` and `runJNativeShared`. A standalone app needs only its own core and selected platform modules, the version catalog and the published dependencies.
 
 ### Example libraries
 

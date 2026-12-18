@@ -16,8 +16,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Compiles TestLib with jNative on the host. Only the game classpath is translated. */
-public final class BuildTestLibApp {
+/** The C++ launchers run this file on the build host. */
+public final class BuildManualLibApp {
     public static void main(String[] args) throws IOException {
         var classpath = Arrays.stream(args[4].split(Pattern.quote(File.pathSeparator))).map(Path::of)
                 .filter(Files::exists).toList();
@@ -30,7 +30,7 @@ public final class BuildTestLibApp {
     static Path build(String name, Path work, List<Path> classpath, Path bindings, Path sdk) throws IOException {
         String target = Files.readString(sdk.resolve("platform.txt")).trim();
         var app = NativeBuilder.create()
-                .mainClass("demo.game.TestLibApp")
+                .mainClass("demo.game.ManualLibApp")
                 .classpath(classpath)
                 .targetFileName(name)
                 .buildRoot(work)
@@ -82,5 +82,5 @@ public final class BuildTestLibApp {
         return file.toAbsolutePath().toString().replace('\\', '/');
     }
 
-    private BuildTestLibApp() {}
+    private BuildManualLibApp() {}
 }

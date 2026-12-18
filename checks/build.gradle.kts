@@ -2,8 +2,7 @@ plugins { java }
 
 // Compile the plain Java consumer against the staged SDK, isolated from Gradle and Playwright.
 val sdk = sourceSets.create("sdk") {
-    java.setSrcDirs(listOf("src/main/sdk", rootProject.file("examples/TestLib/lib/builder/src/main/java"),
-        rootProject.file("examples/TestLib/app/core/src/main/jnative")))
+    java.setSrcDirs(listOf("src/main/sdk", rootProject.file("examples/TestLib/lib/builder/src/main/java")))
 }
 val nativeRuntime = configurations.create("nativeRuntime") { isCanBeConsumed = false }
 val jvmRuntime = configurations.create("jvmRuntime") { isCanBeConsumed = false }
@@ -24,4 +23,7 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(25)
     options.encoding = "UTF-8"
 }
-tasks.named(sdk.compileJavaTaskName) { dependsOn(":prepareSnapshot") }
+tasks.named<JavaCompile>(sdk.compileJavaTaskName) {
+    dependsOn(":prepareSnapshot")
+    source(rootProject.file("examples/TestLib/app/core/src/main/java/demo/game/BuildTestLibApp.java"))
+}

@@ -16,8 +16,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Compiles ManualLib with jNative on the host. Only the game classpath is translated. */
-public final class BuildManualLibApp {
+/** The C++ launchers run this file on the build host. */
+public final class BuildSharedLibApp {
     public static void main(String[] args) throws IOException {
         var classpath = Arrays.stream(args[4].split(Pattern.quote(File.pathSeparator))).map(Path::of)
                 .filter(Files::exists).toList();
@@ -30,7 +30,7 @@ public final class BuildManualLibApp {
     static Path build(String name, Path work, List<Path> classpath, Path bindings, Path sdk) throws IOException {
         String target = Files.readString(sdk.resolve("platform.txt")).trim();
         var app = NativeBuilder.create()
-                .mainClass("demo.game.ManualLibApp")
+                .mainClass("demo.game.SharedLibApp")
                 .classpath(classpath)
                 .targetFileName(name)
                 .buildRoot(work)
@@ -70,6 +70,9 @@ public final class BuildManualLibApp {
                 app.cmakeDefine("CMAKE_BUILD_WITH_INSTALL_RPATH", "ON")
                         .cmakeDefine("CMAKE_INSTALL_RPATH", os.startsWith("mac") ? "@loader_path" : "$ORIGIN");
             }
+            // Verify the final link contains just one copy of the shared dependency.
+            app.cmakeDefine("CMAKE_EXE_LINKER_FLAGS", os.startsWith("windows") ? "/MAP"
+                    : os.startsWith("mac") ? "-Wl,-map,shared-game.map" : "-Wl,-Map=shared-game.map");
         }
         try (var headers = Files.list(bindings.resolve("native"))) {
             headers.sorted().forEach(app::nativeFile);
@@ -82,5 +85,5 @@ public final class BuildManualLibApp {
         return file.toAbsolutePath().toString().replace('\\', '/');
     }
 
-    private BuildManualLibApp() {}
+    private BuildSharedLibApp() {}
 }
