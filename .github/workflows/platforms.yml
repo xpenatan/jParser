@@ -2,7 +2,7 @@ name: Platform examples
 
 on:
   push:
-    branches: [library-targets-webidl, master]
+    branches: [master]
   pull_request:
     branches: [master]
   workflow_dispatch:
