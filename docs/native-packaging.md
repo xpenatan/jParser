@@ -98,7 +98,7 @@ dependencies {
 
 Here `writer` and `reader` both require `corelib`. The game links four libraries, with one copy of corelib. To load `label` dynamically, set `jParser.libraryLinkage.put("label", "shared")`. Only the label shared library accompanies that executable. A plain Java build can pass its static classifier JARs to both `game.generateBindings(...)` and `game.prepareSdk(NativeVariant.STATIC, ...)`. [SharedLib launcher](../examples/SharedLib/app/platform/desktop/cpp/build.gradle.kts)
 
-The app's [jNative build](../examples/tools/jnative/src/main/java/demo/tools/BuildNativeApp.java) sets the main class and uses the [binding and SDK outputs](architecture.md#jnative) to link the executable. Its [distribution tasks](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) sync the executable and the selected SDK's `runtime/` files. On Linux the app sets its runtime search path to `$ORIGIN` so it finds the shared libraries beside the executable after relocation.
+The app's [jNative build](../examples/TestLib/app/core/src/main/jnative/demo/game/BuildTestLibApp.java) sets the main class and uses the [binding and SDK outputs](architecture.md#jnative) to link the executable. Its [distribution tasks](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) sync the executable and the selected SDK's `runtime/` files. On Linux the app sets its runtime search path to `$ORIGIN` so it finds the shared libraries beside the executable after relocation.
 
 Switching from a mixed link to all static removes old shared libraries from the distribution. The executable can still depend on the operating system and compiler runtime.
 

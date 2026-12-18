@@ -153,16 +153,7 @@ class VerificationBuilds(private val plugin: Project) {
                 platforms.forEach { include("platform/$it/**") }
                 exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**")
             }
-            val modules = mutableListOf(":core")
-            modules.addAll(platforms.map { ":platform:" + it.replace('/', ':') })
-            if (platforms.any { it.endsWith("/cpp") }) {
-                val tool = plugin.project(":examples:tools:jnative")
-                modules.add(tool.path)
-                from(tool.projectDir) {
-                    include("build.gradle.kts", "src/main/**")
-                    into("examples/tools/jnative")
-                }
-            }
+            val modules = listOf(":core") + platforms.map { ":platform:" + it.replace('/', ':') }
             from(catalog) { into("gradle") }
             val settings = externalSettings("$sample-game", modules, packages, source, sample)
             val sourceBinding = if (source == null) "" else """
@@ -179,8 +170,7 @@ class VerificationBuilds(private val plugin: Project) {
             inputs.property("buildScript", rootScript)
             into(directory)
             preserve {
-                include("**/build/**", "**/.gradle/**", "**/.kotlin/**")
-                exclude("**/src/main/java/**")
+                include("core/build/**", "platform/**/build/**", "launchers/**/build/**", ".gradle/**", ".kotlin/**")
             }
             doLast {
                 directory.resolve("settings.gradle.kts").writeText(settings)

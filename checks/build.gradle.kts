@@ -2,7 +2,8 @@ plugins { java }
 
 // Compile the plain Java consumer against the staged SDK, isolated from Gradle and Playwright.
 val sdk = sourceSets.create("sdk") {
-    java.setSrcDirs(listOf("src/main/sdk", rootProject.file("examples/TestLib/lib/builder/src/main/java")))
+    java.setSrcDirs(listOf("src/main/sdk", rootProject.file("examples/TestLib/lib/builder/src/main/java"),
+        rootProject.file("examples/TestLib/app/core/src/main/jnative")))
 }
 val nativeRuntime = configurations.create("nativeRuntime") { isCanBeConsumed = false }
 val jvmRuntime = configurations.create("jvmRuntime") { isCanBeConsumed = false }
@@ -11,7 +12,7 @@ val webRuntime = configurations.create("webRuntime") { isCanBeConsumed = false }
 dependencies {
     implementation(libs.playwright)
     add(sdk.implementationConfigurationName, "com.github.xpenatan.jParser:gen-build-tool:${rootProject.version}")
-    add(sdk.implementationConfigurationName, project(":examples:tools:jnative"))
+    add(sdk.implementationConfigurationName, libs.jnative.core)
     nativeRuntime(libs.jnative.interop)
     jvmRuntime("com.github.xpenatan.jParser:jvm:${rootProject.version}")
     webRuntime(libs.teavm.jso)

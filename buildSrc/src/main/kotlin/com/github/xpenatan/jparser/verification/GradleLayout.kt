@@ -27,7 +27,8 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
         val launcherPaths = exampleGames.flatMap { example ->
             listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "android:jni", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
         }
-        val required = (libraryPaths + launcherPaths).associateWith { rootProject.project(it).buildFile }
+        val corePaths = exampleGames.map { "${it.path}:app:core" }
+        val required = (libraryPaths + corePaths + launcherPaths).associateWith { rootProject.project(it).buildFile }
         val repeatedNames = project(":examples").subprojects.filter { module ->
             val ancestors = module.path.split(':').dropLast(1)
             module.name.split('-', '_').any { word -> ancestors.any { it.equals(word, ignoreCase = true) } }

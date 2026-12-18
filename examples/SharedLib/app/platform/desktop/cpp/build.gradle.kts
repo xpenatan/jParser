@@ -2,15 +2,14 @@ import com.github.xpenatan.jparser.gradle.PrepareGameSdk
 
 plugins { id("com.github.xpenatan.jParser.consumer") }
 
-val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
-val nativeBuilder = sourceSets.create("nativeBuilder")
+val gameCore = evaluationDependsOn(path.substringBeforeLast(":platform:") + ":core")
+val nativeBuilder = gameCore.extensions.getByType<SourceSetContainer>()["nativeBuilder"]
 
 dependencies {
     implementation(project(gameCore.path))
     implementation("example.shared:writer-cpp:0.1.0")
     implementation("example.shared:reader-cpp:0.1.0")
     implementation("example.shared:label-cpp:0.1.0")
-    add(nativeBuilder.implementationConfigurationName, project(":examples:tools:jnative"))
 }
 
 jParser {
@@ -32,12 +31,12 @@ fun nativeApplication(linkage: String) {
         val bindings = prepare.flatMap { it.bindings }
         val sdk = prepare.flatMap { it.destination }
         classpath = nativeBuilder.runtimeClasspath
-        mainClass.set("demo.tools.BuildNativeApp")
+        mainClass.set("demo.game.BuildSharedLibApp")
         inputs.files(app)
         inputs.dir(bindings)
         inputs.dir(sdk)
         outputs.file(work.map { it.file("native/release/$executable") })
-        args("demo.game.CppMain", target)
+        args(target)
         argumentProviders.add(CommandLineArgumentProvider {
             listOf(work.get().asFile.path, bindings.get().asFile.path, sdk.get().asFile.path, app.asPath)
         })

@@ -5,7 +5,7 @@ import org.gradle.api.tasks.JavaExec
 import org.gradle.kotlin.dsl.register
 
 internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
-    val exampleGames = project(":examples").childProjects.values.filter { "app" in it.childProjects }
+    val exampleGames = project(":examples").childProjects.values.toList()
     registerGradleLayoutCheck(exampleGames)
 
     tasks.register<JavaExec>("installChromium") {

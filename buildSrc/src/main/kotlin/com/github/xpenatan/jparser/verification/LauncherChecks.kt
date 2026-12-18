@@ -67,7 +67,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         commandLine("ctest", "--test-dir", cBuild, "-C", "Release", "--output-on-failure")
     }
 
-    for (sample in project(":examples").childProjects.values.filter { "app" in it.childProjects }) {
+    for (sample in project(":examples").childProjects.values) {
         val platform = sample.project("app:platform")
         fun consoleCheck(launcher: Project, taskName: String, run: String) {
             launcher.tasks.register<JavaExec>(taskName) {
@@ -94,20 +94,26 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
             consoleCheck(launcher, "checkGame", "run")
             consoleCheck(launcher, "checkCombinedGame", "runCombined")
         }
-        val cpp = platform.project("desktop:cpp")
-        for (mode in listOf("Static", "Shared")) {
-            cpp.tasks.withType(Exec::class.java).matching { it.name == "runJNative$mode" }.configureEach {
+        fun nativeConsoleCheck(launcher: Project, mode: String, label: String) {
+            launcher.tasks.withType(Exec::class.java).matching { it.name == "runJNative$mode" }.configureEach {
                 val console = ByteArrayOutputStream()
                 standardOutput = console
                 doLast {
                     val result = console.toString(Charsets.UTF_8).trim()
-                    logger.lifecycle("${sample.name} desktop:cpp $mode $result")
+                    logger.lifecycle("$label $result")
                     check(result.lines().count { it.trim() == "pass" } == 1 && result.lines().none { it.trim() == "fail" }) {
-                        "${sample.name} C++ $mode did not report a single successful run"
+                        "$label did not report a single successful run"
                     }
                 }
             }
         }
+        for (mode in listOf("Static", "Shared")) {
+            nativeConsoleCheck(platform.project("desktop:cpp"), mode, "${sample.name} desktop:cpp $mode")
+        }
+        val abi = providers.gradleProperty("androidAbi").getOrElse("x86_64")
+        val ios = providers.gradleProperty("iosTarget").getOrElse("ios-simulator-arm64")
+        nativeConsoleCheck(platform.project("android:cpp"), "Static", "${sample.name.lowercase()} android-$abi cpp")
+        nativeConsoleCheck(platform.project("ios:cpp"), "Static", "${sample.name.lowercase()} $ios cpp")
         for (target in listOf("js", "wasm", "cpp")) {
             val web = platform.project("web:$target")
             browserCheck(web, "checkGame", "assembleWeb", target, web.layout.buildDirectory.dir("dist/run").get().asFile)
@@ -116,7 +122,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
 
     tasks.named("verifyExamples") {
         doLast {
-            for (sample in project(":examples").childProjects.values.filter { "app" in it.childProjects }) {
+            for (sample in project(":examples").childProjects.values) {
                 val sources = sample.file("app/core/src/main/resources")
                 for (target in listOf("js", "wasm")) {
                     val web = sample.project("app:platform:web:$target")

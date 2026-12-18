@@ -66,7 +66,6 @@ jParser/
   checks/
     src/main/                    Android, browser, C ABI, WebIDL and staged Java SDK checks
   examples/
-    tools/jnative/               Java build program shared by the C++ launchers
     TestLib/                     WebIDL types, calls and lifetime scenarios
     SharedLib/                   native extensions sharing one core library
     ManualLib/                   handwritten binding headings without WebIDL
@@ -215,10 +214,10 @@ try (var headers = Files.list(bindings.toPath().resolve("native"))) {
     headers.sorted().forEach(app::nativeFile);
 }
 Files.readAllLines(bindings.toPath().resolve("exports.txt")).forEach(app::exportClass);
-Path executable = app.build().executable();
+Path executable = app.build().artifact().path();
 ```
 
-The [app build](../examples/tools/jnative/src/main/java/demo/tools/BuildNativeApp.java) also supplies its toolchain flags and shared runtime directory. The [standalone Java check](../checks/src/main/sdk/demo/game/StandaloneGame.java) uses the same build with the [Builder SDK](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) outside Gradle.
+The [app build](../examples/TestLib/app/core/src/main/jnative/demo/game/BuildTestLibApp.java) also supplies its toolchain flags and shared runtime directory. The [standalone Java check](../checks/src/main/sdk/demo/game/StandaloneGame.java) uses the same build with the [Builder SDK](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) outside Gradle.
 
 ### Gradle integration
 
@@ -314,7 +313,8 @@ examples/TestLib/app/
     java/demo/game/
       Game.java        binding checks, also called by jNative
       TestLibApp.java  loads the library and reports the console result
-    resources/{index.html,main.js}     shared browser entry point
+    jnative/demo/game/BuildTestLibApp.java    host-side jNative build
+    resources/{index.html,main.js}            shared TeaVM browser entry point
   platform/
     desktop/
       ffm/         build.gradle.kts and FfmMain.java
@@ -346,7 +346,7 @@ examples/TestLib/app/
 
 The checkout resolves the game core’s Maven dependency to the local library project. A standalone game can resolve the same coordinate from Maven. [Game dependencies](../examples/TestLib/app/core/build.gradle.kts) · [JNI launcher](../examples/TestLib/app/platform/desktop/jni/src/main/java/demo/game/JniMain.java) · [FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
 
-Each example has separate JNI, FFM and C++ launcher modules. They depend on the same app core. The [C++ launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) applies the jParser consumer plugin to attach the generated imports to `main`. Its `nativeBuilder` source set keeps the [shared build tool](../examples/tools/jnative/build.gradle.kts) on the host. Only the application classpath is translated. The app chooses its entry point and defines `runJNativeStatic` and `runJNativeShared`. A standalone app can supply its own build program or include the examples' tool as `:examples:tools:jnative`.
+Each example owns its Java build program in `app/core/src/main/jnative`. [TestLib](../examples/TestLib/app/core/src/main/jnative/demo/game/BuildTestLibApp.java), [ManualLib](../examples/ManualLib/app/core/src/main/jnative/demo/game/BuildManualLibApp.java) and [SharedLib](../examples/SharedLib/app/core/src/main/jnative/demo/game/BuildSharedLibApp.java) each call `NativeBuilder.create()` directly. The [core module](../examples/TestLib/app/core/build.gradle.kts) keeps `jnative-core` on a separate `nativeBuilder` classpath so the compiler stays out of the game. The [desktop C++ launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) attaches the generated imports to `main` and defines `runJNativeStatic` and `runJNativeShared`. A standalone app needs only its own core and selected platform modules, the version catalog and the published dependencies.
 
 ### Example libraries
 
@@ -676,7 +676,7 @@ The `web/cpp` launcher passes `nativeTarget.set("web")` to the consumer, then gi
 
 ### Android and iOS
 
-The Android JNI launchers select the `android-<abi>` classifier and keep Android build outputs separate for each ABI. The [binary check](../checks/src/main/java/demo/tools/AndroidBinaryCheck.java) verifies the ELF class and machine type in the C++ executable and every shared library inside the APK. [AndroidCheck](../checks/src/main/java/demo/tools/AndroidCheck.java) installs the APK, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/tools/jnative/src/main/java/demo/tools/RunNativeApp.java).
+The Android JNI launchers select the `android-<abi>` classifier and keep Android build outputs separate for each ABI. The [binary check](../checks/src/main/java/demo/tools/AndroidBinaryCheck.java) verifies the ELF class and machine type in the C++ executable and every shared library inside the APK. [AndroidCheck](../checks/src/main/java/demo/tools/AndroidCheck.java) installs the APK, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/TestLib/app/platform/android/cpp/build.gradle.kts).
 
 iOS uses the C++ static SDK. The simulator launches each executable with `xcrun simctl spawn`. The device target links an unsigned program with the iPhone SDK. See [the mobile commands](../README.md#android) and [CI workflow](../.github/workflows/platforms.yml).
 

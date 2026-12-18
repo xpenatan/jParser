@@ -43,8 +43,6 @@ include(":jParser:gen:gen-jnative")
 include(":jParser:gen:gen-build")
 include(":jParser:gen:gen-build-tool")
 
-include(":examples:tools:jnative")
-
 include(":examples:TestLib:lib:base")
 include(":examples:TestLib:lib:builder")
 include(":examples:TestLib:lib:core")

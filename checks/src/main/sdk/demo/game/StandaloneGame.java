@@ -4,7 +4,6 @@ import com.github.xpenatan.jparser.builder.Builder;
 import com.github.xpenatan.jparser.builder.JavaCompilation;
 import com.github.xpenatan.jparser.builder.NativeVariant;
 import com.github.xpenatan.jparser.builder.game.GameBuilder;
-import demo.tools.BuildNativeApp;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,7 +34,7 @@ public final class StandaloneGame {
         File classes = JavaCompilation.compile(List.of(new File("game-src/core"), new File("game-src/desktop/cpp"), new File(bindings, "java")),
                 runtime, new File(output, "classes"), 17);
         runtime.add(classes);
-        var executable = BuildNativeApp.build("demo.game.CppMain", "testlib-game", new File(output, "jnative").toPath(),
+        var executable = BuildTestLibApp.build("testlib-game", new File(output, "jnative").toPath(),
                 runtime.stream().map(File::toPath).toList(), bindings.toPath(), sdk.toPath());
         Process process = new ProcessBuilder(executable.toString()).directory(executable.getParent().toFile())
                 .inheritIO().start();

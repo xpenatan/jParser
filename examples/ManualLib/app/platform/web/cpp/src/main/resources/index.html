@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>ManualLib · jNative</title>
+<pre id="result"></pre>
+<script>
+function report(line) {
+    document.getElementById("result").textContent += line + "\n";
+    console.log(line);
+}
+function fail(error) {
+    console.error(error);
+    report("fail");
+}
+window.addEventListener("unhandledrejection", event => fail(event.reason));
+window.addEventListener("error", event => fail(event.message));
+var Module = {print: report, printErr: console.error, onAbort: fail};
+</script>
+<script src="index.js" onerror="fail('Missing Emscripten loader')"></script>
+</html>

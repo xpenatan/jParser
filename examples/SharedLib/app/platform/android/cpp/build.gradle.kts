@@ -1,16 +1,17 @@
 import com.github.xpenatan.jparser.gradle.PrepareGameSdk
+import java.time.Duration
+import java.util.UUID
 
 plugins { id("com.github.xpenatan.jParser.consumer") }
 
-val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
-val nativeBuilder = sourceSets.create("nativeBuilder")
+val gameCore = evaluationDependsOn(path.substringBeforeLast(":platform:") + ":core")
+val nativeBuilder = gameCore.extensions.getByType<SourceSetContainer>()["nativeBuilder"]
 
 dependencies {
     implementation(project(gameCore.path))
     implementation("example.shared:writer-cpp:0.1.0")
     implementation("example.shared:reader-cpp:0.1.0")
     implementation("example.shared:label-cpp:0.1.0")
-    add(nativeBuilder.implementationConfigurationName, project(":examples:tools:jnative"))
 }
 
 val abi = providers.gradleProperty("androidAbi").orElse("x86_64")
@@ -19,6 +20,7 @@ jParser {
     nativeTarget.set(abi.map { "android-$it" })
 }
 
+val appName = "sharedlib"
 val work = layout.buildDirectory.dir(abi)
 val buildJNativeStatic = tasks.register<JavaExec>("buildJNativeStatic") {
     group = "application"
@@ -27,22 +29,30 @@ val buildJNativeStatic = tasks.register<JavaExec>("buildJNativeStatic") {
     val bindings = prepare.flatMap { it.bindings }
     val sdk = prepare.flatMap { it.destination }
     classpath = nativeBuilder.runtimeClasspath
-    mainClass.set("demo.tools.BuildNativeApp")
+    mainClass.set("demo.game.BuildSharedLibApp")
     inputs.files(app)
     inputs.dir(bindings)
     inputs.dir(sdk)
     outputs.dir(work.map { it.dir("dist") })
     outputs.file(work.map { it.file("artifact.txt") })
-    args("demo.game.SharedLibApp", "sharedlib")
+    args(appName)
     argumentProviders.add(CommandLineArgumentProvider {
         listOf(work.get().asFile.path, bindings.get().asFile.path, sdk.get().asFile.path, app.asPath)
     })
 }
 
-tasks.register<JavaExec>("runJNativeStatic") {
-    group = "application"
+val adb = providers.environmentVariable("ANDROID_HOME").orElse(providers.environmentVariable("ANDROID_SDK_ROOT"))
+    .map { File(it, "platform-tools/" + if (File.separatorChar == '\\') "adb.exe" else "adb").path }.orElse("adb")
+val remote = "/data/local/tmp/$appName-${UUID.randomUUID()}"
+val push = tasks.register<Exec>("pushJNativeStatic") {
     dependsOn(buildJNativeStatic)
-    classpath = nativeBuilder.runtimeClasspath
-    mainClass.set("demo.tools.RunNativeApp")
-    args(jParser.nativeTarget.get(), work.get().file("artifact.txt").asFile)
+    commandLine(adb.get(), "push", work.get().file("dist/$appName").asFile, remote)
+    timeout.set(Duration.ofMinutes(2))
+}
+
+tasks.register<Exec>("runJNativeStatic") {
+    group = "application"
+    dependsOn(push)
+    commandLine(adb.get(), "shell", "trap 'rm -f $remote' EXIT; chmod 700 $remote && $remote")
+    timeout.set(Duration.ofMinutes(2))
 }
