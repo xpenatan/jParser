@@ -7,6 +7,10 @@ import demo.shared.reader.ReaderApi;
 import demo.shared.writer.WriterApi;
 
 public final class SharedLibApp {
+    public static void main(String[] args) {
+        if (!run()) throw new IllegalStateException("SharedLib failed");
+    }
+
     public static boolean run() {
         try {
             JParserLibraryLoader.load("writer");

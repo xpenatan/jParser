@@ -4,6 +4,10 @@ import com.github.xpenatan.jparser.loader.JParserLibraryLoader;
 import demo.manual.MathLibrary;
 
 public final class ManualLibApp {
+    public static void main(String[] args) {
+        if (!run()) throw new IllegalStateException("ManualLib failed");
+    }
+
     public static boolean run() {
         try {
             JParserLibraryLoader.load("manual");

@@ -388,6 +388,12 @@ public final class Builder {
 
     NativeBuild compileRequest(LibraryPlan.Target selection, String platform, NativeVariant variant) {
         var options = nativeBuilds.resolve(platform, variant);
+        if (variant == NativeVariant.WEB_STATIC) {
+            // These must match jNative's Emscripten runtime and its final link.
+            options.cFlags("-pthread");
+            options.cppFlags("-pthread", "-fwasm-exceptions");
+            options.linkerFlags("-pthread", "-fwasm-exceptions");
+        }
         if (targets != null) targets.options(selection, options);
         return new NativeBuild(variant, target, relative(source), binaryFor(platform, variant), features,
                 options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags,

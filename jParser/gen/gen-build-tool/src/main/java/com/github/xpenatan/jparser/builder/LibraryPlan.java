@@ -45,6 +45,7 @@ public final class LibraryPlan {
     public List<Payload> payloads(LibraryBackend backend) {
         List<Payload> result = new ArrayList<>();
         for (var request : requests) {
+            if (request.variant() == NativeVariant.WEB_JS_STATIC) continue;
             if (!request.backends().contains(backend) || !request.variant().getConfiguration().equals("Release")) continue;
             String classifier = request.classifier(backend);
             boolean extra = request.mobile() || request.variant() == NativeVariant.WEB_STATIC;
@@ -169,6 +170,7 @@ public final class LibraryPlan {
         for (var target : targets) {
             for (var platform : platforms(target, host)) {
                 var variants = new ArrayList<>(List.of(target.variant()));
+                if (target.variant() == NativeVariant.WEB_JS) variants.add(NativeVariant.WEB_JS_STATIC);
                 if (platform.equals(host)) variants.add(target.variant() == NativeVariant.STATIC
                         ? NativeVariant.STATIC_DEBUG : NativeVariant.SHARED_DEBUG);
                 for (var variant : variants) {
@@ -196,7 +198,7 @@ public final class LibraryPlan {
             String component = variant.isWeb() ? variant.getComponent() :
                     "native-" + platform + "-" + (role.isEmpty() ? "" : role + "-") + variant.getClassifier();
             var deps = dependencies(component);
-            var prerequisites = variant == NativeVariant.WEB_STATIC ? dependencies("headers") : deps;
+            var prerequisites = variant.isWeb() && variant.getLinkage().equals("static") ? dependencies("headers") : deps;
             var bridges = EnumSet.copyOf(group.backends());
             if (variant.getLinkage().equals("static") && platform.equals(host)) {
                 // Combined desktop runtimes consume the matching adapter sources from the static SDK.

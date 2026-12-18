@@ -11,6 +11,8 @@ public enum NativeVariant {
     SHARED_DEBUG("SharedDebug", "shared", "Debug", "shared-debug"),
     WEB("Web", "web", "Release", "web"),
     WEB_JS("WebJs", "web", "Release", "web-js"),
+    // The JS runtime links dependency archives without WebAssembly threads or native exceptions.
+    WEB_JS_STATIC("WebJsStatic", "static", "Release", "web-js-static"),
     WEB_STATIC("WebStatic", "static", "Release", "web-static");
 
     private final String taskSuffix;
@@ -45,13 +47,35 @@ public enum NativeVariant {
         return this == WEB ? "web_wasm" : name().toLowerCase(Locale.ROOT);
     }
     public String getSourcePart() { return "native" + taskSuffix; }
-    public boolean isWeb() { return this == WEB || this == WEB_JS || this == WEB_STATIC; }
-    public String getComponent() {
+    public boolean isWeb() { return this == WEB || this == WEB_JS || this == WEB_JS_STATIC || this == WEB_STATIC; }
+    public String getComponent() { return component(Builder.hostPlatform()); }
+
+    public String component(String platform) {
         return switch (this) {
-            case WEB_STATIC, WEB_JS -> "native-web-static";
+            case WEB_STATIC -> "native-web-static";
+            case WEB_JS, WEB_JS_STATIC -> "native-web-js-static";
             case WEB -> "headers";
-            default -> "native-" + Builder.hostPlatform() + "-" + classifier;
+            default -> "native-" + platform + "-" + classifier;
         };
+    }
+
+    public String sourcePart(String platform) {
+        return "native" + taskSuffix(platform);
+    }
+
+    public String taskSuffix(String platform) {
+        if (platform.equals("web")) return this == STATIC ? WEB_STATIC.taskSuffix : taskSuffix;
+        StringBuilder prefix = new StringBuilder();
+        if (!platform.equals(Builder.hostPlatform())) {
+            for (var token : platform.split("[-_]")) {
+                if (!token.isBlank()) prefix.append(Character.toUpperCase(token.charAt(0))).append(token.substring(1));
+            }
+        }
+        return prefix + taskSuffix;
+    }
+
+    public static NativeVariant staticFor(String platform) {
+        return platform.equals("web") ? WEB_STATIC : STATIC;
     }
 
     public NativeVariant select(String library, Map<String, String> overrides) {

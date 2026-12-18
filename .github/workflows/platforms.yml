@@ -36,3 +36,27 @@ jobs:
         run: bash ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
       - name: Run JNI, FFM and both C++ linkage modes
         run: bash ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples
+
+  ios:
+    name: iOS device build and simulator apps
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: corretto
+          cache: gradle
+      - name: Run TestLib, ManualLib and SharedLib on an iPhone simulator
+        run: |
+          SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -er 'first(.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone")) | .udid)')
+          export SIMULATOR_UDID
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          trap 'xcrun simctl shutdown "$SIMULATOR_UDID"' EXIT
+          bash ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-simulator-$(uname -m) :verifyIosExamples
+      - name: Link the ARM64 apps against the iPhone device SDK
+        if: success() || failure()
+        run: bash ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-arm64 :buildIosExamples

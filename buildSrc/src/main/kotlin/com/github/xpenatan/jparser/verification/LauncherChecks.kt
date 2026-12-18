@@ -108,7 +108,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 }
             }
         }
-        for (target in listOf("js", "wasm")) {
+        for (target in listOf("js", "wasm", "cpp")) {
             val web = platform.project("web:$target")
             browserCheck(web, "checkGame", "assembleWeb", target, web.layout.buildDirectory.dir("dist/run").get().asFile)
         }
@@ -283,7 +283,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         group = "verification"
         description = "Compiles each example's upstream Binder glue and runs TestLib directly from JavaScript."
         val builder = project(":examples:TestLib:lib:builder")
-        dependsOn(builder.path + ":buildNativeWebStatic")
+        dependsOn(builder.path + ":buildNativeWebJsStatic")
         for (library in listOf("libA", "libB", "libC", "libD")) {
             dependsOn(":examples:SharedLib:$library:builder:buildNativeWeb")
         }
@@ -297,8 +297,8 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 "-G", EmscriptenToolchain.generator(if (windows) "windows" else "unix"),
                 "-DCMAKE_TOOLCHAIN_FILE=" + emsdk.resolve("upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake").invariantSeparatorsPath,
                 "-DGENERATED=" + artifacts.resolve("generated/jparser").invariantSeparatorsPath,
-                "-DGLUE=" + artifacts.resolve("tmp/native/web_static/objects/webidl").invariantSeparatorsPath,
-                "-DSDK=" + artifacts.resolve("jParser/web_static").invariantSeparatorsPath)
+                "-DGLUE=" + artifacts.resolve("tmp/native/web_js_static/objects/webidl").invariantSeparatorsPath,
+                "-DSDK=" + artifacts.resolve("jParser/web_js_static").invariantSeparatorsPath)
             command(work, configure, environment)
             command(work, listOf("cmake", "--build", work.absolutePath), environment)
             val node = System.getenv("EMSDK_NODE") ?: "node"

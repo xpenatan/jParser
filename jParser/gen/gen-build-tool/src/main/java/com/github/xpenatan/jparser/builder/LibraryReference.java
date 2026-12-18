@@ -15,6 +15,10 @@ public record LibraryReference(String library, String group, String version, Str
         return group + ":" + library + "-" + variant.getComponent() + ":" + version;
     }
 
+    public String sdkCoordinate(NativeVariant variant, String platform) {
+        return group + ":" + library + "-" + variant.component(platform) + ":" + version;
+    }
+
     public Map<String, String> marker() {
         return Map.of("library", library, "group", group, "version", version, "recipe", recipeArtifact);
     }

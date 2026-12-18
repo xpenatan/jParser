@@ -31,12 +31,12 @@ val libraryApis = configurations.create("jparserLibraryApis") {
 // Maven APIs carry markers inside their JARs. In this build, the selected producer
 // projects expose the same coordinates before their JAR tasks have run.
 fun libraryInputs(name: String, part: String, sourcePart: (String) -> String = { part },
-                  bindingClassifier: String? = null, includeLibrary: (String) -> Boolean = { true },
+                  bindingClassifier: Provider<String>? = null, includeLibrary: (String) -> Boolean = { true },
                   coordinate: (LibraryReference) -> String): Configuration {
     return configurations.create(name) {
         isCanBeConsumed = false
         isTransitive = bindingClassifier != null
-        if (bindingClassifier != null) attributes.attribute(bindingTarget, bindingClassifier)
+        if (bindingClassifier != null) attributes.attributeProvider(bindingTarget, bindingClassifier)
         attributes.attribute(Attribute.of("com.github.xpenatan.jparser.artifact", String::class.java), part)
         attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
         defaultDependencies {
@@ -84,10 +84,9 @@ fun releaseVariant(library: String) = staticVariant.select(library, game.library
 val cppComponents = cppBindingComponents(libraryApis) { library ->
     releaseVariant(library) == staticVariant && library !in game.sourceBuilds.get()
 }
-val cppArchives = cppStaticArchives(libraryApis, cppComponents, Builder.hostPlatform())
-val staticSdks = libraryInputs("jparserStaticSdks", staticVariant.sourcePart, { releaseVariant(it).sourcePart },
-    bindingClassifier = "${Builder.hostPlatform()}-static", includeLibrary = { it !in cppComponents.get().values }) {
-    it.sdkCoordinate(releaseVariant(it.library))
+val staticSdks = libraryInputs("jparserStaticSdks", staticVariant.sourcePart, { releaseVariant(it).sourcePart(game.nativeTarget.get()) },
+    bindingClassifier = game.nativeTarget.map { "$it-static" }, includeLibrary = { it !in cppComponents.get().values }) {
+    it.sdkCoordinate(releaseVariant(it.library), game.nativeTarget.get())
 }
 var cppGame = false
 var explicitStaticInputs = false
@@ -165,14 +164,18 @@ afterEvaluate {
     attach.execute(cpp)
     cppGame = true
     explicitStaticInputs = staticSdks.dependencies.isNotEmpty()
+    val platform = game.nativeTarget.get()
+    val cppArchives = cppStaticArchives(libraryApis, cppComponents, platform)
     val releaseSdks = if (explicitStaticInputs) staticSdks else staticSdks + cppArchives
     if (recipeArtifacts.dependencies.isEmpty()) generate.configure {
         recipes.from(if (explicitStaticInputs) staticSdks else cppArchives)
     }
-    for (variant in NativeVariant.values().filter { !it.isWeb }) {
+    val variants = if (platform == Builder.hostPlatform()) NativeVariant.values().filter { !it.isWeb }
+        else listOf(NativeVariant.staticFor(platform))
+    for (variant in variants) {
         val label = variant.taskSuffix
         fun selected(library: String) = variant.select(library, game.libraryLinkage.get())
-        val sdk = if (variant == NativeVariant.STATIC) releaseSdks else libraryInputs("jparser${label}Sdks", variant.sourcePart, { selected(it).sourcePart }) {
+        val sdk = if (variant == NativeVariant.STATIC || variant == NativeVariant.WEB_STATIC) releaseSdks else libraryInputs("jparser${label}Sdks", variant.sourcePart, { selected(it).sourcePart }) {
             it.sdkCoordinate(selected(it.library))
         }
         tasks.register<PrepareGameSdk>("prepareJNative${label}Sdk") {
@@ -180,6 +183,7 @@ afterEvaluate {
             bindings.set(generate.flatMap { it.destination })
             apiClasspath.from(libraryApis)
             this.variant.set(variant)
+            targetPlatform.set(platform)
             libraryLinkage.set(game.libraryLinkage)
             requiredFeatures.set(game.requiredFeatures)
             destination.set(layout.buildDirectory.dir("jparser/${variant.directoryName}"))

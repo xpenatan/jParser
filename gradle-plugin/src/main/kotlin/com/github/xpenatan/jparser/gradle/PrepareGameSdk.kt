@@ -14,6 +14,7 @@ import org.gradle.work.DisableCachingByDefault
 abstract class PrepareGameSdk : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val archives: ConfigurableFileCollection
     @get:Classpath abstract val apiClasspath: ConfigurableFileCollection
+    @get:Input abstract val targetPlatform: Property<String>
     @get:Input abstract val variant: Property<NativeVariant>
     @get:Input abstract val libraryLinkage: MapProperty<String, String>
     @get:Input abstract val requiredFeatures: MapProperty<String, String>
@@ -22,7 +23,7 @@ abstract class PrepareGameSdk : DefaultTask() {
 
     @TaskAction
     fun prepare() {
-        Builder.game(apiClasspath.files).prepareSdk(variant.get(), archives.files, bindings.get().asFile,
+        Builder.game(apiClasspath.files).prepareSdk(targetPlatform.get(), variant.get(), archives.files, bindings.get().asFile,
             destination.get().asFile, libraryLinkage.get(), requiredFeatures.get())
     }
 }

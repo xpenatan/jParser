@@ -79,11 +79,26 @@ tasks.processResources {
 
 val exampleGames = project(":examples").childProjects.values.filter { "app" in it.childProjects }
 
+fun platformExamples(name: String, descriptionText: String, vararg tasksToRun: String) {
+    tasks.register(name) {
+        group = "verification"
+        description = descriptionText
+        for (sample in exampleGames) {
+            dependsOn(tasksToRun.map { "${sample.path}:app:platform:$it" })
+        }
+    }
+}
+
+platformExamples("verifyAndroidExamples", "Run all example apps on the selected adb device.", "android:cpp:runJNativeStatic")
+platformExamples("buildIosExamples", "Link all examples for the selected iOS architecture.", "ios:cpp:buildJNativeStatic")
+platformExamples("verifyIosExamples", "Run all examples on the selected iOS simulator.", "ios:cpp:runJNativeStatic")
+platformExamples("verifyBrowserExamples", "Run all browser apps in Chromium.", "web:cpp:checkGame", "web:js:checkGame", "web:wasm:checkGame")
+
 fun exampleLaunchTasks(example: String): List<String> {
     val platforms = ":examples:$example:app:platform"
     return listOf(
         "$platforms:desktop:jni:checkGame", "$platforms:desktop:ffm:checkGame",
-        "$platforms:web:js:checkGame", "$platforms:web:wasm:checkGame"
+        "$platforms:web:js:checkGame", "$platforms:web:wasm:checkGame", "$platforms:web:cpp:checkGame"
     )
 }
 
@@ -177,7 +192,7 @@ tasks.register("verifyGradleLayout") {
     }
     val libraryPlatforms = project(":examples").subprojects.filter { it.name == "builder" }.map { it.parent!!.file("platform") }
     val launcherPaths = exampleGames.flatMap { example ->
-        listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
+        listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
     }
     val required = (libraryPaths + launcherPaths).associateWith { rootProject.project(it).buildFile }
     val repeatedNames = project(":examples").subprojects.filter { module ->
@@ -346,7 +361,7 @@ configure(exampleModules) {
     }
 }
 
-for (name in listOf("verifyExamples", "verifyWebIdl", "verifyJParser2")) {
+for (name in listOf("verifyExamples", "verifyWebIdl", "verifyJParser2", "verifyDesktopExamples", "verifyAndroidExamples", "buildIosExamples", "verifyIosExamples", "verifyBrowserExamples")) {
     val check = tasks.named(name)
     rootProject.tasks.register(name) {
         group = "verification"

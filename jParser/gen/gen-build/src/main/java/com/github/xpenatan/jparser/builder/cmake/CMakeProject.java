@@ -23,10 +23,12 @@ public final class CMakeProject {
                              String configuration, String variant, String generator) throws IOException {
         var preamble = new StringBuilder();
         settings.forEach((name, value) -> preamble.append("set(").append(name).append(' ')
-                .append(literal(value)).append(")\n"));
+                .append(literal(value))
+                .append(name.equals("CMAKE_MAKE_PROGRAM") ? " CACHE FILEPATH \"Native build tool\"" : "")
+                .append(")\n"));
         preamble.append("set(CMAKE_BUILD_TYPE ").append(configuration).append(")\n");
         preamble.append("set(CMAKE_CONFIGURATION_TYPES ").append(configuration).append(")\n");
-        if (generator != null) {
+        if (settings.containsKey("JP_WEB_JS")) {
             preamble.append("""
                     if(NOT CMAKE_TOOLCHAIN_FILE)
                         set(CMAKE_TOOLCHAIN_FILE "$ENV{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")

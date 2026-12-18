@@ -4,6 +4,10 @@ import com.github.xpenatan.jparser.loader.JParserLibraryLoader;
 import demo.testlib.TestLib;
 
 public final class TestLibApp {
+    public static void main(String[] args) {
+        if (!run()) throw new IllegalStateException("TestLib failed");
+    }
+
     public static boolean run() {
         try {
             JParserLibraryLoader.load("testlib");

@@ -13,9 +13,13 @@ final class JniListeners {
                 int32_t jp_notify(uint64_t token, int32_t value) {
                     auto* cb = reinterpret_cast<Callback*>(static_cast<uintptr_t>(token));
                     JNIEnv* env = nullptr;
-                    jint state = cb->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_8);
+                    jint state = cb->vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
                     bool attach = state == JNI_EDETACHED;
-                    if (attach) state = cb->vm->AttachCurrentThread(reinterpret_cast<void**>(&env),nullptr);
+                    #ifdef __ANDROID__
+                    if (attach) state = cb->vm->AttachCurrentThread(&env, nullptr);
+                    #else
+                    if (attach) state = cb->vm->AttachCurrentThread(reinterpret_cast<void**>(&env), nullptr);
+                    #endif
                     if (state != JNI_OK) return -1;
                     env->CallVoidMethod(cb->object, cb->accept, static_cast<jint>(value));
                     bool failed = env->ExceptionCheck();

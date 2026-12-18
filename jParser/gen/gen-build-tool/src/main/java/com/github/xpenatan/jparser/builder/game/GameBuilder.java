@@ -168,11 +168,22 @@ public final class GameBuilder {
 
     public File prepareSdk(NativeVariant variant, Collection<? extends File> archives, File bindings, File destination,
                            Map<String, String> linkage, Map<String, String> features) {
+        return prepareSdk(variant.isWeb() ? "web" : com.github.xpenatan.jparser.api.NativePlatform.current(),
+                variant, archives, bindings, destination, linkage, features);
+    }
+
+    /** Validates the exact platform/ABI requested by the application before preparing the final link. */
+    public File prepareSdk(String platform, NativeVariant variant, Collection<? extends File> archives, File bindings,
+                           File destination, Map<String, String> linkage, Map<String, String> features) {
+        if (platform.equals("web") != variant.isWeb() || (variant.isWeb() && variant != NativeVariant.WEB_STATIC))
+            throw new IllegalArgumentException("Expected a C++ SDK for " + platform + ", got " + variant);
+        if ((platform.equals("web") || platform.startsWith("ios-")) &&
+                (!variant.getLinkage().equals("static") || linkage.containsValue("shared")))
+            throw new IllegalArgumentException("Only static C++ SDKs can be linked on " + platform);
         var inputs = new ArrayList<>(apiClasspath);
         inputs.addAll(archives);
         inputs.add(bindings);
         BuildFiles.protectInputs(destination, inputs);
-        if (variant.isWeb()) throw new IllegalArgumentException("jNative requires a desktop SDK");
-        return GameSdk.prepare(apiClasspath, variant, archives, bindings, destination, linkage, features);
+        return GameSdk.prepare(apiClasspath, platform, variant, archives, bindings, destination, linkage, features);
     }
 }

@@ -18,9 +18,15 @@ final class BrowserCheck {
     public static void main(String[] args) throws Exception {
         Path output = Path.of(args[1]).toAbsolutePath();
         var server = SimpleFileServer.createFileServer(new InetSocketAddress("127.0.0.1", 0), output, SimpleFileServer.OutputLevel.NONE);
+        // jNative's Emscripten thread pool needs a cross-origin isolated page.
+        server.createContext("/isolated/", SimpleFileServer.createFileHandler(output)).getFilters().add(
+                com.sun.net.httpserver.Filter.beforeHandler("isolate", exchange -> {
+                    exchange.getResponseHeaders().set("Cross-Origin-Opener-Policy", "same-origin");
+                    exchange.getResponseHeaders().set("Cross-Origin-Embedder-Policy", "require-corp");
+                }));
         server.start();
         try {
-            run("http://127.0.0.1:" + server.getAddress().getPort() + "/index.html", args[0].equals("js"));
+            run("http://127.0.0.1:" + server.getAddress().getPort() + (args[0].equals("cpp") ? "/isolated/" : "/") + "index.html", args[0].equals("js"));
         } finally { server.stop(0); }
     }
 

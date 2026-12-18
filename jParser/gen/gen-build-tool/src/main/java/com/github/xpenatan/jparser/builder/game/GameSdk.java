@@ -23,11 +23,11 @@ import java.util.Map;
 final class GameSdk {
     private GameSdk() {}
 
-    static File prepare(Collection<? extends File> apiClasspath, NativeVariant variant, Collection<? extends File> archives, File generated,
+    static File prepare(Collection<? extends File> apiClasspath, String platform, NativeVariant variant, Collection<? extends File> archives, File generated,
                         File installed, Map<String, String> libraryLinkage, Map<String, String> requiredFeatures) {
         return BuildFiles.publish(installed, stage -> {
             var runtime = Files.createDirectories(stage.toPath().resolve("runtime"));
-            var sdks = NativeSdkArchives.unpack(archives, new File(stage, "sdk"), variant.getLinkage(), libraryLinkage);
+            var sdks = NativeSdkArchives.unpack(archives, new File(stage, "sdk"), variant.getLinkage(), libraryLinkage, platform);
             var api = LibraryInputs.discover(apiClasspath);
             var byName = new LinkedHashMap<String, NativeSdk>();
             for (var sdk : sdks) byName.put(sdk.name(), sdk);
@@ -59,6 +59,7 @@ final class GameSdk {
                 }
             }
             if (generators.size() > 1) throw new IllegalArgumentException("Incompatible SDK toolchains " + generators);
+            Files.writeString(stage.toPath().resolve("platform.txt"), platform);
             Files.writeString(stage.toPath().resolve("generator.txt"), generators.stream().findFirst().orElse(""));
             var dependencies = new HashMap<String, List<String>>();
             api.forEach((key, marker) -> dependencies.put(key, Arrays.stream(marker.getProperty("dependencies", "").split(","))

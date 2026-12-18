@@ -31,7 +31,8 @@ public final class NativeSdkPackage {
         boolean windows = platform.startsWith("windows");
         String id = model.library();
         String archive = windows ? id + ".lib" : "lib" + id + ".a";
-        String location = mode.equals("static") ? "lib/" + archive : (windows ? "bin/" : "lib/") + System.mapLibraryName(id);
+        String shared = windows ? "bin/" + id + ".dll" : "lib/lib" + id + (platform.startsWith("macos-") ? ".dylib" : ".so");
+        String location = mode.equals("static") ? "lib/" + archive : shared;
         String implib = mode.equals("shared") && windows ? "lib/" + archive : "";
         String generator;
         try (var lines = Files.lines(obj.toPath().resolve("CMakeCache.txt"))) {
@@ -51,8 +52,9 @@ public final class NativeSdkPackage {
 
     private void stageRuntime(Path stage, String id, String location) throws IOException {
         var folder = Files.createDirectories(stage.resolve("META-INF/jparser/native/" + platform));
-        Files.copy(stage.resolve(location), folder.resolve(System.mapLibraryName(id)));
-        Files.writeString(folder.resolve(id + ".provider"), System.mapLibraryName(id));
+        String filename = Path.of(location).getFileName().toString();
+        Files.copy(stage.resolve(location), folder.resolve(filename));
+        Files.writeString(folder.resolve(id + ".provider"), filename);
         File[] extra = stage.resolve("runtime").toFile().listFiles();
         if (extra == null || extra.length == 0) return;
         Arrays.sort(extra, Comparator.comparing(File::getName));

@@ -1,6 +1,7 @@
 package com.github.xpenatan.jparser.builder;
 
 import com.github.xpenatan.jparser.builder.cmake.CMakeImports;
+import com.github.xpenatan.jparser.builder.cmake.MobileToolchain;
 import com.github.xpenatan.jparser.builder.cmake.CMakeProject;
 import com.github.xpenatan.jparser.builder.cmake.CMakeSourceSelection;
 import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain;
@@ -145,10 +146,12 @@ public final class NativeBuild implements Serializable {
             boolean web = variant.isWeb();
             if (web) {
                 settings.putAll(EmscriptenToolchain.settings(model));
-                settings.put("JP_WEB_JS", variant == NativeVariant.WEB_JS ? "ON" : "OFF");
+                settings.put("JP_WEB_JS", variant == NativeVariant.WEB_JS || variant == NativeVariant.WEB_JS_STATIC ? "ON" : "OFF");
             }
-            CMakeProject.write(stage, settings, compilerOptions(), variant.getConfiguration(), variant.getDirectoryName(),
-                    web ? EmscriptenToolchain.generator(Builder.hostPlatform()) : null);
+            MobileToolchain.configure(platform, settings);
+            String generator = web ? EmscriptenToolchain.generator(Builder.hostPlatform())
+                    : MobileToolchain.mobile(platform) ? MobileToolchain.generator(platform) : null;
+            CMakeProject.write(stage, settings, compilerOptions(), variant.getConfiguration(), variant.getDirectoryName(), generator);
         });
     }
 
@@ -207,14 +210,19 @@ public final class NativeBuild implements Serializable {
     private File compile(File project, File generated, File destination, File work) throws IOException {
         var model = RecipeIO.read(generated.toPath().resolve("recipe/binding.json"));
         String config = variant.getConfiguration();
-        String platform = Builder.hostPlatform();
+        String host = Builder.hostPlatform();
         var obj = new File(work, "objects");
         var configure = new ArrayList<>(List.of("cmake", "-S", project.getAbsolutePath(), "-B", obj.getAbsolutePath()));
         Map<String, String> environment;
         if (variant.isWeb()) {
-            configure.addAll(List.of("-G", EmscriptenToolchain.generator(platform)));
+            configure.addAll(List.of("-G", EmscriptenToolchain.generator(host)));
             environment = EmscriptenToolchain.environmentForBuild();
         } else {
+            if (MobileToolchain.mobile(platform)) {
+                if (platform.startsWith("ios-") && !host.startsWith("macos-"))
+                    throw new IllegalStateException("Building " + platform + " requires macOS and Xcode");
+                configure.addAll(List.of("-G", MobileToolchain.generator(platform)));
+            }
             environment = Map.of();
         }
         BuildProcess.run(configure, environment);
@@ -224,7 +232,7 @@ public final class NativeBuild implements Serializable {
             if (variant.getLinkage().equals("static")) {
                 var settings = flags.stream().filter(f -> f.kind() == NativeFlag.Kind.LINK).map(NativeFlag::value).toList();
                 Files.write(stage.toPath().resolve("link-options.txt"), settings);
-                var abiFlags = flags.stream().map(NativeFlag::value).filter(v -> v.equals("-pthread") || v.equals("-matomics")
+                var abiFlags = flags.stream().map(NativeFlag::value).filter(v -> v.equals("-pthread") || v.equals("-matomics") || v.equals("-fwasm-exceptions")
                         || v.startsWith("-sMEMORY64") || v.startsWith("-sSHARED_MEMORY") || v.startsWith("-sUSE_PTHREADS")
                         || v.startsWith("-sPTHREADS")).distinct().sorted().toList();
                 Files.write(stage.toPath().resolve("abi-options.txt"), abiFlags);
@@ -256,7 +264,7 @@ public final class NativeBuild implements Serializable {
         } else {
             var sdks = variant == NativeVariant.WEB_JS
                     ? NativeSdkArchives.unpack(archives, unpacked, "static", Map.of(), "web")
-                    : NativeSdkArchives.unpack(archives, unpacked, variant.getLinkage());
+                    : NativeSdkArchives.unpack(archives, unpacked, variant.getLinkage(), Map.of(), platform);
             String names = sdks.stream().map(sdk -> "jp_sdk_" + sdk.name()).collect(Collectors.joining(" "));
             imports = CMakeImports.render(sdks, installed) + "set(JP_LIBRARIES " + names + ")\n";
         }
