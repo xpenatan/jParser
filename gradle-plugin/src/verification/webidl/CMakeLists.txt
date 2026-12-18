@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(jparser_binder_consumer LANGUAGES CXX)
 
 add_executable(binder-smoke "${GENERATED}/webidl/check.cpp")
-target_compile_features(binder-smoke PRIVATE cxx_std_17)
+target_compile_features(binder-smoke PRIVATE cxx_std_20)
 target_compile_options(binder-smoke PRIVATE -fexceptions)
 target_include_directories(binder-smoke PRIVATE "${GLUE}" "${SDK}/include")
 unset(testlib CACHE)

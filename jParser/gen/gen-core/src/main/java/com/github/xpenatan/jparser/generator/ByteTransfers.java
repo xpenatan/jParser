@@ -88,7 +88,9 @@ public final class ByteTransfers {
         for (var p : op.parameters()) {
             if (p.scoped()) arguments.set(arguments.indexOf(p.name()), "__jpScoped" + p.name());
             if (p.reference() == null || p.reference().isArray()) continue;
-            String value = p.reference().isEnum() ? p.name() + ".ordinal()" : p.name() + ".jParserHandle("+r.bindingClass()+".jParserTarget())";
+            String type = p.reference().cppType();
+            String accessor = r.isBase(type) ? "jParserHandleAs" + type : "jParserHandle";
+            String value = p.reference().isEnum() ? p.name() + ".ordinal()" : p.name() + "." + accessor + "("+r.bindingClass()+".jParserTarget())";
             if (p.reference().nullable()) value = "(" + p.name() + " == null ? 0L : " + value + ")";
             arguments.set(arguments.indexOf(p.name()), value);
         }

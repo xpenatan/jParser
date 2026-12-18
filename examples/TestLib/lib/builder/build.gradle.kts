@@ -12,6 +12,7 @@ jParser {
         nativeHeader.set("testlib/TestLib.hpp")
         prebuiltSdk(providers.gradleProperty("testlibEngine"), "testlib_engine")
 
+        cppStandard(20)
         cppSourcePath("src/main/cpp/source/TestLib")
         addCppSource("src/main/cpp/source/extensions")
         cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc")

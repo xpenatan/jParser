@@ -41,6 +41,7 @@ public final class RecipeIO {
             String args = op.wireParameters().stream().map(p -> p.type().c).collect(Collectors.joining(","));
             String shape = "("+args+")->"+op.wireResult().c;
             if (op.exportsSymbol()) signatures.add(op.symbol()+shape+" "+op.kind()+" "+op.descriptor()+" status="+op.status());
+            if (schema >= 7 && op.member() != null) signatures.add("member:" + op.symbol() + ":" + op.member().kind() + ":" + op.member().name());
             if (schema >= 3 && op.block("C", "NATIVE") != null) signatures.add("direct-c-result:" + op.symbol());
             if (op.block("FFM","NATIVE") != null) signatures.add(op.ffmSymbol()+shape);
             if (op.result().usesBytes() || op.parameters().stream().anyMatch(p -> p.type().usesBytes())) signatures.add("owned-byte-vector-v1");

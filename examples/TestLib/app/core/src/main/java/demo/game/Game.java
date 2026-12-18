@@ -4,6 +4,8 @@ import demo.game.scenarios.ArrayCalls;
 import demo.game.scenarios.CallbackCalls;
 import demo.game.scenarios.EnumCalls;
 import demo.game.scenarios.MemberCalls;
+import demo.game.scenarios.OperatorCalls;
+import demo.game.scenarios.InheritanceCalls;
 import demo.game.scenarios.ObjectCalls;
 import demo.game.scenarios.ScalarCalls;
 import demo.game.scenarios.TransferCalls;
@@ -17,6 +19,8 @@ public final class Game {
         ArrayCalls.verify(api);
         ObjectCalls.verify(api);
         MemberCalls.verify(api);
+        OperatorCalls.verify(api);
+        InheritanceCalls.verify(api);
         EnumCalls.verify(api);
         CallbackCalls.verify(api);
         TypedCallbacks.verify(api);

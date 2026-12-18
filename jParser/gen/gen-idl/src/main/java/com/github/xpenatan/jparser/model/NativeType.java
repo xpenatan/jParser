@@ -43,7 +43,7 @@ public enum NativeType {
             case "double" -> DOUBLE;
             case "DOMString", "USVString" -> STRING;
             case "ByteBuffer" -> BUFFER;
-            case "any" -> POINTER;
+            case "any", "VoidPtr" -> POINTER;
             case "IntListener" -> LISTENER;
             default -> throw new IllegalArgumentException("Unsupported WebIDL type '" + name + "'");
         };

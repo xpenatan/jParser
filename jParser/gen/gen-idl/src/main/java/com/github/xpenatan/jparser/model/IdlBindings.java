@@ -20,12 +20,14 @@ import java.util.Set;
 
 /** Converts the parsed class members into the operations shared by all binding generators. */
 final class IdlBindings {
-    private static final Set<String> MEMBER_FLAGS = Set.of("Const", "Ref", "Value", "OwnedFactory", "Status");
+    private static final Set<String> MEMBER_FLAGS = Set.of("Const", "Ref", "Value", "OwnedFactory", "Status", "BoundsChecked", "Skip");
     private static final Set<String> MEMBER_VALUES = Set.of("BindTo", "JavaName", "Operator");
-    private static final Set<String> OPERATORS = Set.of("+", "-", "*", "/", "+=", "-=", "*=", "/=", "[]");
+    private static final Set<String> OPERATORS = Set.of("+", "-", "*", "/", "%", "=", "+=", "-=", "*=", "/=", "%=",
+            "&", "|", "^", "<<", ">>", "&=", "|=", "^=", "<<=", ">>=", "==", "!=", "<", ">", "<=", ">=", "&&", "||", "<=>", "[]");
 
     private final IdlFile file;
     private final IdlTypeResolver types;
+    private final Map<String, String> prefixes = new HashMap<>();
     private final Map<String, Recipe.Callback> callbacks = new HashMap<>();
 
     IdlBindings(IdlFile file, LibraryDefinition library, Map<String, Recipe.Ref> references) {
@@ -33,38 +35,83 @@ final class IdlBindings {
         types = new IdlTypeResolver(file, library, references);
         for (var declaration : file.declarations()) {
             if (declaration instanceof IdlClass owner) {
-                validateAttributes(owner, Set.of("NoDelete"), Set.of("JavaType", "JSImplementation"));
+                validateAttributes(owner, Set.of("NoDelete", "Skip"), Set.of("JavaType", "JSImplementation", "Prefix"));
+                String prefix = owner.value("Prefix");
+                if (prefix != null) {
+                    if (!prefix.matches("([A-Za-z_][A-Za-z_0-9]*::)+")) throw types.error(owner, "Invalid C++ Prefix " + prefix);
+                    prefixes.put(owner.name(), prefix);
+                }
                 String base = owner.value("JSImplementation");
                 if (base != null) registerCallback(owner, base, library.javaPackage());
-            } else validateAttributes(declaration, Set.of(), Set.of());
+            } else validateAttributes(declaration, Set.of(), Set.of("SubPackage"));
         }
     }
 
+    Map<String, String> prefixes() { return Map.copyOf(prefixes); }
     Map<String, String> sdkTypes() { return types.sdkTypes(); }
 
     List<BindingDeclaration> declarations() {
         var result = new ArrayList<BindingDeclaration>();
         for (var owner : file.classes()) {
-            if (owner.has("JSImplementation")) continue;
+            if (owner.has("JSImplementation") || owner.has("Skip")) continue;
             if (types.isTransfer(owner)) {
                 collectTransferDependencies(owner);
                 continue;
             }
+            var base = file.baseOf(owner.name());
+            if (base != null) {
+                result.add(new BindingDeclaration(owner.name(), "jParserUpcast", Kind.INSTANCE, NativeType.POINTER, List.of(),
+                        file.source(), owner.range().line(), null, false, new Recipe.Member(Recipe.MemberKind.UPCAST, base)));
+            }
             boolean owned = false;
+            var overloads = new HashSet<String>();
             for (var member : owner.members()) {
                 validateAttributes(member, MEMBER_FLAGS, MEMBER_VALUES);
+                if (member.has("Skip")) continue;
+                if (member.has("BoundsChecked") && (!(member instanceof IdlAttribute field) || !field.type().array()))
+                    throw types.error(member, "BoundsChecked requires an array attribute");
                 if (member instanceof IdlAttribute field) {
                     addAttribute(owner, field, result);
                 } else {
                     var callable = (IdlCallable) member;
-                    addCallable(owner, callable, result);
+                    int required = requiredArguments(callable);
+                    for (int arity = required; arity <= callable.parameters().size(); arity++) {
+                        if (!overloads.add(callable.name() + "/" + arity)) {
+                            throw types.error(callable, "Ambiguous Binder overload " + owner.name() + "." + callable.name()
+                                    + " with " + arity + " arguments. Use distinct IDL names and BindTo.");
+                        }
+                    }
+                    addCallable(owner, callable, required, result);
                     owned |= callable instanceof IdlConstructor || callable.has("OwnedFactory");
                 }
             }
             if (owned) result.add(new BindingDeclaration(owner.name(), "destroy", Kind.DESTROY, NativeType.VOID,
                     List.of(), file.source(), owner.range().endLine(), null, false));
         }
+        validateOverrides(result);
         return result;
+    }
+
+    private void validateOverrides(List<BindingDeclaration> methods) {
+        record Signature(String owner, String name, List<String> arguments) {}
+        var results = new HashMap<Signature, BindingDeclaration>();
+        for (var method : methods) {
+            if (method.kind() == Kind.INSTANCE && !method.name().equals("jParserUpcast")) {
+                results.put(new Signature(method.owner(), method.name(), method.params().stream().map(Param::descriptor).toList()), method);
+            }
+        }
+        results.forEach((signature, method) -> {
+            for (String base = file.baseOf(method.owner()); base != null; base = file.baseOf(base)) {
+                var parent = results.get(new Signature(base, signature.name(), signature.arguments()));
+                if (parent != null && !resultDescriptor(parent).equals(resultDescriptor(method))) {
+                    throw new IllegalArgumentException(file.source() + ":" + method.line() + ": Incompatible override of " + parent.key());
+                }
+            }
+        });
+    }
+
+    private static String resultDescriptor(BindingDeclaration method) {
+        return method.reference() == null ? method.result().descriptor : method.reference().descriptor();
     }
 
     private void collectTransferDependencies(IdlClass owner) {
@@ -126,7 +173,9 @@ final class IdlBindings {
     }
 
     private void addAttribute(IdlClass owner, IdlAttribute field, List<BindingDeclaration> output) {
-        Type type = types.resolve(field.type(), field);
+        boolean indexed = field.type().array();
+        var fieldType = indexed ? new com.github.xpenatan.jparser.idl.model.IdlType(field.type().name(), false, field.type().nullable()) : field.type();
+        Type type = types.resolve(fieldType, field);
         if (isObjectArray(type)) throw types.error(field, "Return an owning native array with indexed object access");
         if (field.has("Status") || field.has("Operator") || type.kind() == NativeType.VOID || type.kind() == NativeType.LISTENER)
             throw types.error(field, "Invalid attribute " + field.name());
@@ -134,14 +183,27 @@ final class IdlBindings {
             throw types.error(field, "A borrowed result needs an owning instance");
         Kind kind = field.isStatic() ? Kind.STATIC : Kind.INSTANCE;
         String title = Recipe.title(field.name());
-        output.add(new BindingDeclaration(owner.name(), "get" + title, kind, type.kind(), List.of(), file.source(),
-                field.range().line(), type.ref(), false, new Recipe.Member(Recipe.MemberKind.READ_FIELD, field.name())));
-        if (!field.readOnly()) output.add(new BindingDeclaration(owner.name(), "set" + title, kind, NativeType.VOID,
-                List.of(new Param("value", type.kind(), 0, type.ref())), file.source(), field.range().line(),
-                null, false, new Recipe.Member(Recipe.MemberKind.WRITE_FIELD, field.name())));
+        boolean checked = field.has("BoundsChecked");
+        var read = !indexed ? Recipe.MemberKind.READ_FIELD : checked ? Recipe.MemberKind.CHECKED_READ : Recipe.MemberKind.READ_INDEX;
+        var write = !indexed ? Recipe.MemberKind.WRITE_FIELD : checked ? Recipe.MemberKind.CHECKED_WRITE : Recipe.MemberKind.WRITE_INDEX;
+        var params = new ArrayList<Param>();
+        if (indexed) params.add(new Param("index", NativeType.INT));
+        output.add(new BindingDeclaration(owner.name(), "get" + title, kind, type.kind(), List.copyOf(params), file.source(),
+                field.range().line(), type.ref(), false, new Recipe.Member(read, field.name())));
+        if (!field.readOnly()) {
+            params.add(new Param("value", type.kind(), 0, type.ref()));
+            output.add(new BindingDeclaration(owner.name(), "set" + title, kind, NativeType.VOID,
+                    List.copyOf(params), file.source(), field.range().line(), null, false, new Recipe.Member(write, field.name())));
+        }
     }
 
-    private void addCallable(IdlClass owner, IdlCallable callable, List<BindingDeclaration> output) {
+    private static int requiredArguments(IdlCallable callable) {
+        int count = 0;
+        while (count < callable.parameters().size() && !callable.parameters().get(count).optional()) count++;
+        return count;
+    }
+
+    private void addCallable(IdlClass owner, IdlCallable callable, int required, List<BindingDeclaration> output) {
         boolean constructor = callable instanceof IdlConstructor;
         boolean factory = callable.has("OwnedFactory");
         boolean status = callable.has("Status");
@@ -160,8 +222,6 @@ final class IdlBindings {
         if (!factory && result.kind() == NativeType.REFERENCE && !result.ref().byValue() && kind != Kind.INSTANCE)
             throw types.error(callable, "A borrowed result needs an owning instance");
 
-        int required = 0;
-        while (required < params.size() && !callable.parameters().get(required).optional()) required++;
         Recipe.Member member = null;
         if (operator != null) {
             if (!OPERATORS.contains(operator)) throw types.error(callable, "Unsupported operator " + operator);
@@ -188,6 +248,8 @@ final class IdlBindings {
 
     private void validateAttributes(IdlNode node, Set<String> flags, Set<String> values) {
         for (var attribute : node.extendedAttributes()) {
+            if (Set.of("Skip", "SubPackage", "JavaName", "JavaType", "Scoped", "MinBytes", "OwnedFactory", "Status").contains(attribute.name()) && !attribute.hint())
+                throw types.error(node, "Use a jParser comment for " + attribute.name());
             if (!(attribute.value() == null ? flags : values).contains(attribute.name()))
                 throw types.error(node, "Unsupported attribute " + attribute.name() + " on " + node.name());
             if (Set.of("BindTo", "JavaName", "JSImplementation").contains(attribute.name())

@@ -110,4 +110,25 @@ class LibraryPlanTest {
         assertFalse(Files.exists(output.resolve("web/loaders/js")));
         assertTrue(Files.isDirectory(output.resolve("web/loaders/wasm")));
     }
+
+    @Test
+    void reportsThreeWayComparisonAtTheDeclarationUnlessCpp20IsSelected() throws Exception {
+        var sdk = library().cpp(c -> { c.windows(); c.linux(); c.macos(); });
+        Files.writeString(root.resolve("builder/src/main/cpp/counter.idl"), """
+                interface Counter {
+                    void Counter(long value);
+                    [Operator="<=>"] long compare(long value);
+                };
+                """);
+        var plan = sdk.plan();
+        var output = plan.generateBindings();
+        var request = plan.requests().get(0);
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> request.build().generateCMake(sdk.getDirectory(), output, java.util.List.of(), request.project()));
+        assertTrue(error.getMessage().contains("counter.idl:3: operator <=> requires C++20"), error.getMessage());
+        sdk.shared(b -> b.cppStandard(20));
+        var cpp20 = sdk.plan().requests().get(0);
+        cpp20.build().generateCMake(sdk.getDirectory(), output, java.util.List.of(), cpp20.project());
+        assertTrue(Files.readString(cpp20.project().toPath().resolve("CMakeLists.txt")).contains("CMAKE_CXX_STANDARD [=[20]=]"));
+    }
 }

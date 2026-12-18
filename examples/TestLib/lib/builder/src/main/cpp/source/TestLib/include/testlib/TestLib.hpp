@@ -6,3 +6,5 @@
 #include "CallbackTest.hpp"
 #include "ScalarMethods.hpp"
 #include "Transfers.hpp"
+#include "InheritanceTest.hpp"
+#include "OperatorTest.hpp"

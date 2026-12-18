@@ -72,9 +72,11 @@ final class PrimitiveArrays {
         for (var array : recipe.arrayTypes()) {
             if (!array.isObjectArray()) { types.add(array.element()); continue; }
             types.add(NativeType.LONG);
+            String element = array.cppType().substring(0, array.cppType().length() - 1);
+            String accessor = recipe.isBase(element) ? "jParserHandleAs" + element : "jParserHandle";
             source.append("    static byte[] encode(").append(array.javaType()).append(" values, String target) {\n")
                     .append("        long[] handles = new long[values.length];\n")
-                    .append("        for (int i = 0; i < values.length; i++) handles[i] = values[i] == null ? 0L : values[i].jParserHandle(target);\n")
+                    .append("        for (int i = 0; i < values.length; i++) handles[i] = values[i] == null ? 0L : values[i].").append(accessor).append("(target);\n")
                     .append("        return encode(handles);\n    }\n\n");
         }
         for (var type : types) {

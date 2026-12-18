@@ -156,6 +156,11 @@ public final class Builder {
     }
 
     /** Adds compiler arguments for C++ sources in all native variants, one argument per string. */
+    public Builder cppStandard(int standard) {
+        nativeBuilds.common(options -> options.cppStandard(standard));
+        return this;
+    }
+
     public Builder cppFlags(String... values) {
         return cppFlags(null, values);
     }

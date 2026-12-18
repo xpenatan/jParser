@@ -4,6 +4,26 @@ enum TestMode {
     "TestMode::Writing"
 };
 
+enum TestEnumLib {
+    "TEST_DEFAULT",
+    "TEST_FIRST",
+    "TEST_SECOND"
+};
+
+/* @jparser SubPackage="core.enums" */
+enum TestEnumWithinClass {
+    /* @jparser JavaName="e_val_renamed" */
+    "TestEnumClass::e_val"
+};
+
+enum TestEnumClassWithinClass {
+    "TestEnumClassWithinClass::testEnum"
+};
+
+enum TestEnumInNamespace {
+    "TestEnumNamespace::e_namespace_val"
+};
+
 interface ArrayCallback {
 };
 
@@ -189,6 +209,17 @@ interface MethodTest {
 interface EnumTest {
     void EnumTest(TestMode initial);
     attribute TestMode mode;
+    attribute TestEnumLib globalMode;
+    readonly attribute TestEnumWithinClass classMode;
+    static long globalValue(TestEnumLib value);
+    static long classValue(TestEnumWithinClass value);
+    static long scopedValue(TestEnumClassWithinClass value);
+    static long namespaceValue(TestEnumInNamespace value);
+    static TestEnumLib echoGlobal(TestEnumLib value);
+    TestEnumClassWithinClass echoScoped(TestEnumClassWithinClass value);
+    TestEnumInNamespace echoNamespace(TestEnumInNamespace value);
+    /* @jparser Skip */
+    void skipMethod();
     long currentNativeValue();
     static long nativeValue(TestMode value);
     static TestMode modeForValue(long value);
@@ -304,3 +335,80 @@ interface SampleValues {
     static long sumObjects([Ref] NativeObjects_SampleValue values);
     static long readBoth([Const, Ref] SampleValue left, [Const, Ref] SampleValue right);
 };
+
+[NoDelete]
+interface TestBase {
+    long value();
+    long score();
+    long offset(long delta);
+    [Ref] TestBase asBase();
+};
+
+interface TestDerived {
+    void TestDerived(long initial);
+    void add(long delta);
+    long offset(long a, long b);
+};
+
+TestDerived implements TestBase;
+
+[NoDelete]
+interface TestObjectHelper {
+    static any getPointer(TestBase? instance);
+    static long readScore([Const, Ref] TestBase instance);
+    static long sumScores([Ref] NativeObjects_TestBase values);
+    static long baseDestroyed();
+    static long derivedDestroyed();
+};
+
+[Prefix="Geometry::"]
+interface NestedOperand {
+    void NestedOperand(long initial);
+};
+
+[Prefix="MathOps::"]
+interface Operand {
+    void Operand(long initial);
+    long read();
+    long scaled(optional long multiplier = 3);
+    [BoundsChecked] attribute long[] slots;
+    [Operator="+"] long plus(long rhs);
+    [Operator="-"] long minus(long rhs);
+    [Operator="*"] long times(long rhs);
+    [Operator="/"] long divide(long rhs);
+    [Operator="%"] long modulo(long rhs);
+    [Operator="="] long assign(long rhs);
+    [Operator="+="] long plusAssign(long rhs);
+    [Operator="-="] long minusAssign(long rhs);
+    [Operator="*="] long timesAssign(long rhs);
+    [Operator="/="] long divideAssign(long rhs);
+    [Operator="%="] long moduloAssign(long rhs);
+    [Operator="&"] long bitAnd(long rhs);
+    [Operator="|"] long bitOr(long rhs);
+    [Operator="^"] long bitXor(long rhs);
+    [Operator="<<"] long leftShift(long rhs);
+    [Operator=">>"] long rightShift(long rhs);
+    [Operator="&="] long andAssign(long rhs);
+    [Operator="|="] long orAssign(long rhs);
+    [Operator="^="] long xorAssign(long rhs);
+    [Operator="<<="] long leftAssign(long rhs);
+    [Operator=">>="] long rightAssign(long rhs);
+    [Operator="=="] boolean equalTo(long rhs);
+    [Operator="!="] boolean notEqualTo(long rhs);
+    [Operator="<"] boolean lessThan(long rhs);
+    [Operator=">"] boolean greaterThan(long rhs);
+    [Operator="<="] boolean atMost(long rhs);
+    [Operator=">="] boolean atLeast(long rhs);
+    [Operator="&&"] boolean logicalAnd(long rhs);
+    [Operator="||"] boolean logicalOr(long rhs);
+    [Operator="<=>"] long compareTo(long rhs);
+    [Operator="[]"] long at(long rhs);
+};
+
+NestedOperand implements Operand;
+
+interface TestGrandchild {
+    void TestGrandchild(long initial);
+};
+
+TestGrandchild implements TestDerived;

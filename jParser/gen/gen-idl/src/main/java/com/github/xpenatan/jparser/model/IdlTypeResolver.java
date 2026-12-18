@@ -37,13 +37,26 @@ final class IdlTypeResolver {
         this.library = library;
         this.references = references;
         var names = new HashSet<String>();
+        var exports = new HashSet<String>();
         for (var declaration : file.declarations()) {
             String name = declaration.name();
             if (!names.add(name)) throw error(declaration, "Duplicate declaration " + name);
             String javaType = library.javaPackage() + "." + name;
             if (declaration instanceof IdlEnum enumeration) {
                 var values = enumeration.values().stream().map(IdlEnumValue::value).toList();
-                if (references.putIfAbsent(name, new Ref(library.library(), javaType, name, values, false)) != null)
+                var constants = enumeration.values().stream().map(IdlEnumValue::javaName).toList();
+                if (new HashSet<>(constants).size() != constants.size()) throw error(enumeration, "Duplicate Java enum name");
+                for (var constant : constants) Recipe.identifier(constant, file.source() + ":" + declaration.range().line());
+                for (var value : enumeration.values()) {
+                    if (!exports.add(value.name())) throw new IllegalArgumentException(file.source() + ":" + value.range().line() +
+                            ": Overlapping Binder enum export " + value.name());
+                }
+                String subpackage = declaration.value("SubPackage");
+                if (subpackage != null) {
+                    if (!javax.lang.model.SourceVersion.isName(subpackage)) throw error(enumeration, "Invalid enum SubPackage");
+                    javaType = library.javaPackage() + "." + subpackage + "." + name;
+                }
+                if (references.putIfAbsent(name, new Ref(library.library(), javaType, name, values, false, null, constants)) != null)
                     throw error(enumeration, "Duplicate enum " + name);
             } else {
                 references.putIfAbsent(name, new Ref(library.library(), javaType, name));

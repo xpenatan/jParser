@@ -83,7 +83,8 @@ final class OperationResolver {
         }
         return new Operation(declaration.owner(), declaration.name(), nativeName, declaration.kind(), declaration.result(),
                 declaration.params(), symbol, declaration.status(), declaration.source(), declaration.line(),
-                method.blocks(), override != null, method.exposed(), declaration.reference(), wireOverloads.get(wireKey(declaration)) > 1 ? typeSuffix(declaration) : null, declaration.member());
+                method.blocks(), override != null, method.exposed() &&
+                (declaration.member() == null || declaration.member().kind() != Recipe.MemberKind.UPCAST), declaration.reference(), wireOverloads.get(wireKey(declaration)) > 1 ? typeSuffix(declaration) : null, declaration.member());
     }
 
     private static String wireKey(BindingDeclaration declaration) {

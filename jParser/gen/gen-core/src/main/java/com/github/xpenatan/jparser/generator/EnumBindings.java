@@ -7,14 +7,15 @@ import static com.github.xpenatan.jparser.generator.Sources.*;
 
 final class EnumBindings {
     static void writeJava(Recipe recipe, Recipe.Ref type, Path directory) throws IOException {
-        var names = type.enumValues().stream().map(value -> value.substring(value.lastIndexOf(':') + 1)).toList();
+        var names = type.enumNames() != null ? type.enumNames() : type.enumValues().stream().map(value -> value.substring(value.lastIndexOf(':') + 1)).toList();
         String name = type.cppType();
-        var source = new StringBuilder(packageLine(recipe)).append("public enum ").append(name).append(" {\n    ")
-                .append(String.join(",\n    ", names)).append(";\n\n    static ").append(name)
+        String pkg = type.javaType().substring(0, type.javaType().lastIndexOf('.'));
+        var source = new StringBuilder("package " + pkg + ";\n\n").append("public enum ").append(name).append(" {\n    ")
+                .append(String.join(",\n    ", names)).append(";\n\n    public static ").append(name)
                 .append(" fromWire(int value) {\n        return switch (value) {\n");
         for (int i = 0; i < names.size(); i++) source.append("            case ").append(i).append(" -> ").append(names.get(i)).append(";\n");
         source.append("            default -> throw new IllegalArgumentException(\"Invalid enum value \" + value);\n        };\n    }\n}\n");
-        write(javaFile(directory, recipe, name), source.toString());
+        write(directory.resolve(type.javaType().replace('.', '/') + ".java"), source.toString());
     }
 
     static String nativeMapping(Recipe.Ref type) {

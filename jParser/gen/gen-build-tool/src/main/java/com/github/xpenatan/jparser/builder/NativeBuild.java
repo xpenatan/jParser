@@ -10,6 +10,7 @@ import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import com.github.xpenatan.jparser.builder.io.BuildProcess;
 import com.github.xpenatan.jparser.builder.sdk.NativeSdkArchives;
 import com.github.xpenatan.jparser.builder.sdk.NativeSdkPackage;
+import com.github.xpenatan.jparser.model.Recipe;
 import com.github.xpenatan.jparser.model.RecipeIO;
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import java.util.Set;
@@ -127,6 +128,16 @@ public final class NativeBuild implements Serializable {
                 project = new File(destination, "imported");
             }
             if (project == null) throw new IllegalArgumentException("No source project or prebuilt " + model.library() + " SDK for " + variant);
+            int standard = flags.stream().filter(f -> f.kind() == NativeFlag.Kind.CPP_STANDARD)
+                    .mapToInt(f -> Integer.parseInt(f.value())).reduce(17, (old, value) -> value);
+            if (standard < 20) {
+                for (var op : model.operations()) {
+                    if (op.member() != null && op.member().kind() == Recipe.MemberKind.OPERATOR && op.member().name().equals("<=>")) {
+                        throw new IllegalArgumentException(op.source() + ":" + op.line() + ": operator <=> requires C++20. Set cppStandard(20).");
+                    }
+                }
+            }
+            settings.put("CMAKE_CXX_STANDARD", Integer.toString(standard));
             settings.put("JP_NAME", model.library());
             for (var backend : LibraryBackend.values()) {
                 settings.put("JP_" + backend.name(), backends.contains(backend) ? "ON" : "OFF");
@@ -160,6 +171,7 @@ public final class NativeBuild implements Serializable {
         var definitions = new LinkedHashMap<String, String>();
         for (var flag : flags) {
             String value = flag.value();
+            if (flag.kind() == NativeFlag.Kind.CPP_STANDARD) continue;
             if (flag.kind() == NativeFlag.Kind.DEFINE) {
                 definitions.put(value.substring(0, value.indexOf('=')), value);
                 continue;

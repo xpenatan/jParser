@@ -135,4 +135,103 @@ class IdlModelTest {
         var error = assertThrows(IllegalArgumentException.class, () -> LibraryReader.readBindings(root, definition, cyclic));
         assertTrue(error.getMessage().contains("text.idl:9: Circular Java type mapping for Text"));
     }
+
+    @Test
+    void normalizesLegacyInheritanceAndHandlesChildrenDeclaredFirst() throws Exception {
+        var text = """
+                interface Leaf : Child {
+                    void Leaf();
+                };
+
+                interface Child {
+                    long score(long boost);
+                };
+
+                [NoDelete]
+                interface Base {
+                    long score();
+                };
+
+                Child implements Base;
+                """;
+        var definition = new LibraryDefinition("inheritance", "demo.types", "Types", 1, "Types.hpp",
+                "types.idl", "base", Map.of(), Map.of(), List.of(), List.of(), "", false);
+        var file = IdlParser.parse("types.idl", text);
+        var bindings = LibraryReader.readBindings(root, definition, file);
+        assertTrue(file.textOf(file.classes().get(0)).startsWith("interface Leaf : Child"));
+        assertFalse(bindings.binderInput().idl().contains(": Child"));
+        assertTrue(bindings.binderInput().idl().contains("Leaf implements Child;"));
+        assertEquals("Base", bindings.recipe().upcast("Child").member().name());
+        assertFalse(bindings.recipe().upcast("Leaf").exposed());
+        new CommonGenerator().generate(bindings.recipe(), root);
+        assertTrue(Files.readString(root.resolve("api/java/demo/types/Leaf.java")).contains("class Leaf extends Child"));
+        assertTrue(Files.readString(root.resolve("api/java/demo/types/Child.java")).contains("class Child extends Base"));
+        assertTrue(Files.readString(root.resolve("abi/src/inheritance.cpp")).contains("static_cast<Base*>"));
+        var incompatible = IdlParser.parse("types.idl", text.replace("long score(long boost)", "double score()"));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> LibraryReader.readBindings(root, definition, incompatible))
+                .getMessage().contains("Incompatible override"));
+        for (String broken : List.of(text.replace("implements Base", "implements Missing"),
+                text + "Base implements Leaf;", text + "Leaf implements Base;")) {
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> IdlParser.parse("types.idl", broken))
+                    .getMessage().startsWith("types.idl:"));
+        }
+    }
+
+    private Recipe recipe(String source) throws Exception {
+        var definition = new LibraryDefinition("types", "demo.types", "Types", 1, "Types.hpp",
+                "types.idl", "base", Map.of(), Map.of(), List.of(), List.of(), "", false);
+        return LibraryReader.readBindings(root, definition, IdlParser.parse("types.idl", source)).recipe();
+    }
+
+    @Test
+    void rejectsInvalidBinderShapesBeforeCompiling() {
+        for (String bad : List.of(
+                "[Operator=\"!\"] long f(long x);",
+                "[Operator=\"+\"] static long f(long x);",
+                "[Operator=\"-\"] long f();",
+                "[Operator=\"+\"] long f(long x, long y);",
+                "[Operator=\"+\"] long f(optional long x);",
+                "[BoundsChecked] attribute long field;",
+                "void f(long x);\n    void f(double x);",
+                "void f(optional long x);\n    void f();")) {
+            String source = "interface Item {\n    " + bad + "\n};";
+            var error = assertThrows(IllegalArgumentException.class, () -> recipe(source), bad);
+            assertTrue(error.getMessage().startsWith("types.idl:" + (bad.contains("\n") ? 3 : 2)), error.getMessage());
+        }
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> recipe("""
+                [NoDelete]
+                interface Item {
+                    void Item();
+                };
+                """)).getMessage().contains("Invalid owned constructor"));
+    }
+
+    @Test
+    void separatesEnumExportsFromJavaNamesAndRetainsOptionalLiterals() throws Exception {
+        String source = """
+                /* @jparser SubPackage="enums" */
+                enum Choice {
+                    /* @jparser JavaName="First" */
+                    "Native::ONE"
+                };
+
+                interface Item {
+                    /* @jparser Skip */
+                    static long internal();
+                    static Choice read(optional long index = 3);
+                };
+                """;
+        var choice = recipe(source);
+        assertEquals("demo.types.enums.Choice", choice.enumTypes().get(0).javaType());
+        assertEquals(List.of("Native::ONE"), choice.enumTypes().get(0).enumValues());
+        assertEquals(List.of("read", "read"), choice.forOwner("Item").stream().map(Recipe.Operation::name).toList());
+        var file = IdlParser.parse("types.idl", source);
+        assertEquals("First", file.enums().get(0).values().get(0).javaName());
+        assertEquals("3", file.classes().get(0).methods().get(1).parameters().get(0).defaultValue());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> recipe(source + """
+                enum Other {
+                    "Native::ONE"
+                };
+                """)).getMessage().contains("Overlapping Binder enum export"));
+    }
 }

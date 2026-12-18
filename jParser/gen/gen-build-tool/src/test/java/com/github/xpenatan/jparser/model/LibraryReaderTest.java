@@ -93,7 +93,8 @@ class LibraryReaderTest {
         Files.writeString(root.resolve("math.idl"), """
                 interface MathOps {
                     static long sum(long left);
-                    static long sum(short left);
+                    /* @jparser JavaName="sum" */
+                    [BindTo="sum"] static long sumShort(short left);
                 };
                 """);
         fixture(root, """

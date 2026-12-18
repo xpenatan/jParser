@@ -1,13 +1,31 @@
 package com.github.xpenatan.jparser.model;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.stream.Collectors;
 import javax.lang.model.SourceVersion;
 
 public record Recipe(int schema, String library, String javaPackage, String facade, int abiMajor,
                      String header, List<Operation> operations, List<Dependency> dependencies, String abiFingerprint,
-                     String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes, boolean obfuscateBindings) {
+                     String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes, boolean obfuscateBindings,
+                     Map<String, String> prefixes, List<Ref> enumerations) {
+    public Recipe {
+        prefixes = prefixes == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(prefixes));
+        enumerations = enumerations == null ? List.of() : List.copyOf(enumerations);
+        prefixes.forEach((name, prefix) -> {
+            identifier(name, "Prefix");
+            if (!prefix.matches("([A-Za-z_][A-Za-z_0-9]*::)+")) throw new IllegalArgumentException("Invalid Prefix " + prefix);
+        });
+    }
+
+    public Recipe(int schema, String library, String javaPackage, String facade, int abiMajor, String header,
+                  List<Operation> operations, List<Dependency> dependencies, String abiFingerprint,
+                  String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes, boolean obfuscateBindings) {
+        this(schema, library, javaPackage, facade, abiMajor, header, operations, dependencies, abiFingerprint,
+                webHost, webMain, cIncludes, cppIncludes, obfuscateBindings, Map.of(), List.of());
+    }
+
     public Recipe(int schema, String library, String javaPackage, String facade, int abiMajor, String header,
                   List<Operation> operations, List<Dependency> dependencies, String abiFingerprint,
                   String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes) {
@@ -15,7 +33,7 @@ public record Recipe(int schema, String library, String javaPackage, String faca
                 webHost, webMain, cIncludes, cppIncludes, false);
     }
 
-    public static final int SCHEMA = 6;
+    public static final int SCHEMA = 7;
     static final java.util.regex.Pattern INCLUDE_OPERAND = java.util.regex.Pattern.compile("<[^>\\r\\n]+>|\"[^\"\\r\\n]+\"");
 
     public Recipe(int schema, String library, String javaPackage, String facade, int abiMajor, String header,
@@ -30,7 +48,10 @@ public record Recipe(int schema, String library, String javaPackage, String faca
     }
 
     public enum Kind { CREATE, INSTANCE, STATIC, DESTROY }
-    public record Ref(String library, String javaType, String cppType, List<String> enumValues, boolean nullable, String passing) implements java.io.Serializable {
+    public record Ref(String library, String javaType, String cppType, List<String> enumValues, boolean nullable, String passing, List<String> enumNames) implements java.io.Serializable {
+        public Ref(String library, String javaType, String cppType, List<String> enumValues, boolean nullable, String passing) {
+            this(library, javaType, cppType, enumValues, nullable, passing, null);
+        }
         public Ref(String library, String javaType, String cppType) { this(library, javaType, cppType, null, false, null); }
         public Ref(String library, String javaType, String cppType, List<String> enumValues, boolean nullable) {
             this(library, javaType, cppType, enumValues, nullable, null);
@@ -54,9 +75,10 @@ public record Recipe(int schema, String library, String javaPackage, String faca
     }
 
     public List<Ref> enumTypes() {
-        return operations.stream().flatMap(op -> java.util.stream.Stream.concat(java.util.stream.Stream.of(op.reference()),
+        var used = operations.stream().flatMap(op -> java.util.stream.Stream.concat(java.util.stream.Stream.of(op.reference()),
                         op.parameters().stream().map(Param::reference)))
-                .filter(ref -> ref != null && ref.isEnum()).distinct().toList();
+                .filter(ref -> ref != null && ref.isEnum());
+        return java.util.stream.Stream.concat(enumerations.stream(), used).distinct().toList();
     }
 
     public List<Ref> arrayTypes() {
@@ -84,7 +106,7 @@ public record Recipe(int schema, String library, String javaPackage, String faca
     }
     public record Dependency(String library, String api, String abi, String linkage) implements java.io.Serializable {}
 
-    public enum MemberKind { READ_FIELD, WRITE_FIELD, OPERATOR, METHOD, FACTORY }
+    public enum MemberKind { READ_FIELD, WRITE_FIELD, READ_INDEX, WRITE_INDEX, CHECKED_READ, CHECKED_WRITE, OPERATOR, METHOD, FACTORY, UPCAST }
     public record Member(MemberKind kind, String name) {}
 
     public record Operation(String owner, String name, String nativeName, Kind kind,
@@ -222,11 +244,23 @@ public record Recipe(int schema, String library, String javaPackage, String faca
     public String apiFingerprint() {
         String members = operations.stream().filter(Operation::exposed).map(o -> o.kind()+":"+o.key()+":"+o.status())
                 .sorted().collect(Collectors.joining("\n"));
+        for (var type : enumerations) members += "\nenum:" + type.javaType() + type.enumNames();
+        for (var op : operations) if (op.member() != null && op.member().kind() == MemberKind.UPCAST) members += "\n" + op.owner() + " extends " + op.member().name();
         for (var callback : callbacks()) {
             members += "\n" + callback.javaName() + methodDescriptor(callback.parameters(), callback.result(), callback.resultRef());
         }
         return RecipeIO.digest(javaPackage+"."+facade+"\n"+members);
     }
+    public Operation upcast(String owner) {
+        return operations.stream().filter(op -> op.owner().equals(owner) && op.member() != null
+                && op.member().kind() == MemberKind.UPCAST).findFirst().orElse(null);
+    }
+
+    public boolean isBase(String owner) {
+        return operations.stream().anyMatch(op -> op.member() != null && op.member().kind() == MemberKind.UPCAST
+                && op.member().name().equals(owner));
+    }
+
     public List<String> owners() { return operations.stream().map(Operation::owner).distinct().toList(); }
     public List<Operation> forOwner(String owner) { return operations.stream().filter(o -> o.owner().equals(owner)).toList(); }
 }

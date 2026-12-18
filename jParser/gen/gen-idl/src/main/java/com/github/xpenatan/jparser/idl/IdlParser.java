@@ -18,6 +18,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -69,15 +70,38 @@ public final class IdlParser {
 
     private IdlFile file() {
         var declarations = new ArrayList<IdlDeclaration>();
+        var bases = new LinkedHashMap<String, String>();
+        var origins = new LinkedHashMap<String, Token>();
+        var binder = new StringBuilder(text);
+        var legacy = new StringBuilder();
         while (!peek("<end>")) {
             Token start = current();
             var attributes = extendedAttributes();
-            if (take("enum")) {
+            if (attributes.isEmpty() && index + 1 < tokens.size() && tokens.get(index + 1).text().equals("implements")) {
+                String child = identifier();
+                expect("implements");
+                String base = identifier();
+                if (bases.putIfAbsent(child, base) != null) throw error("Conflicting parents for " + child);
+                origins.put(child, start);
+                expect(";");
+            } else if (take("enum")) {
                 declarations.add(enumeration(start, attributes));
             } else {
                 if (peek("callback")) throw error("Emscripten WebIDL Binder needs a JSImplementation interface for a callback");
                 expect("interface");
                 String name = identifier();
+                if (peek(":")) {
+                    Token colon = current();
+                    expect(":");
+                    String base = identifier();
+                    if (bases.putIfAbsent(name, base) != null) throw error("Conflicting parents for " + name);
+                    origins.put(name, colon);
+                    // Preserve the source offsets used by diagnostics while normalizing old 1.x syntax.
+                    for (int i = colon.start(); i < tokens.get(index - 1).end(); i++) {
+                        if (binder.charAt(i) != '\n') binder.setCharAt(i, ' ');
+                    }
+                    legacy.append("\n").append(name).append(" implements ").append(base).append(";\n");
+                }
                 expect("{");
                 var members = new ArrayList<IdlMember>();
                 while (!take("}")) members.add(member(name));
@@ -85,7 +109,18 @@ public final class IdlParser {
                 declarations.add(new IdlClass(name, range(start), attributes, members));
             }
         }
-        return new IdlFile(source, text, declarations);
+        var names = new HashSet<String>();
+        for (var declaration : declarations) if (declaration instanceof IdlClass) names.add(declaration.name());
+        for (var child : bases.keySet()) {
+            String where = source + ":" + origins.get(child).line() + ": ";
+            if (!names.contains(child)) throw new IllegalArgumentException(where + "Unknown derived interface " + child);
+            if (!names.contains(bases.get(child))) throw new IllegalArgumentException(where + "Unknown base " + bases.get(child));
+            var visited = new HashSet<String>();
+            for (String type = child; type != null; type = bases.get(type)) {
+                if (!visited.add(type)) throw new IllegalArgumentException(where + "Inheritance cycle at " + type);
+            }
+        }
+        return new IdlFile(source, text, declarations, bases, binder.append(legacy).toString());
     }
 
     private IdlEnum enumeration(Token start, List<IdlExtendedAttribute> attributes) {
@@ -95,11 +130,17 @@ public final class IdlParser {
         expect("{");
         do {
             Token token = current();
+            String javaName = null;
+            for (var hint : extendedAttributes()) {
+                if (!hint.hint() || !hint.name().equals("JavaName") || hint.value() == null || javaName != null)
+                    throw error("Expected one JavaName hint on enum member");
+                javaName = hint.value();
+            }
             String spelling = string();
             for (String part : spelling.split("::", -1)) {
                 if (!IDENTIFIER.matcher(part).matches()) throw error("Invalid enum member " + spelling);
             }
-            var value = new IdlEnumValue(spelling, range(token));
+            var value = new IdlEnumValue(spelling, range(token), javaName);
             if (!names.add(value.name())) throw error("Duplicate enum member " + value.name());
             values.add(value);
         } while (take(",") && !peek("}"));
@@ -145,7 +186,23 @@ public final class IdlParser {
                 optionalSeen |= optional;
                 var type = type();
                 String name = identifier();
-                result.add(new IdlParameter(name, range(start), attributes, type, optional));
+                String initial = null;
+                if (take("=")) {
+                    if (!optional) throw error("A default requires an optional parameter");
+                    int offset = current().start();
+                    if (current().text().startsWith("\"")) string();
+                    else if (!(take("true") || take("false") || take("null"))) {
+                        take("-");
+                        if (!current().text().matches("[0-9]+")) throw error("Expected a WebIDL default value");
+                        index++;
+                        if (take(".")) {
+                            if (!current().text().matches("[0-9]+")) throw error("Expected decimal digits");
+                            index++;
+                        }
+                    }
+                    initial = text.substring(offset, tokens.get(index - 1).end());
+                }
+                result.add(new IdlParameter(name, range(start), attributes, type, optional, initial));
             } while (take(","));
         }
         expect(")");

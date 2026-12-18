@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.20)
 project(jparser_binding LANGUAGES C CXX)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(BUILD_SHARED_LIBS OFF)
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # @BUILDER_OPTIONS@
 # Visual Studio and Xcode share target-wide flags between C and C++ in a mixed target.
 # Set options on each source in its owning directory for these generators.

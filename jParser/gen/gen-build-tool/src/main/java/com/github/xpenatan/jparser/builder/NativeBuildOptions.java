@@ -24,6 +24,11 @@ public class NativeBuildOptions {
         addFlags(NativeFlag.Kind.DEFINE, name + "=" + Objects.requireNonNull(value));
     }
 
+    public void cppStandard(int standard) {
+        if (standard != 17 && standard != 20 && standard != 23) throw new IllegalArgumentException("Expected C++17, 20 or 23");
+        addFlags(NativeFlag.Kind.CPP_STANDARD, Integer.toString(standard));
+    }
+
     public void cFlags(String... values) { addFlags(NativeFlag.Kind.C, values); }
     public void cppFlags(String... values) { addFlags(NativeFlag.Kind.CPP, values); }
     public void linkerFlags(String... values) { addFlags(NativeFlag.Kind.LINK, values); }

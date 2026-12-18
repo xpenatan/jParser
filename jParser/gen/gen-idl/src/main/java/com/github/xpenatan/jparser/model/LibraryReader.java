@@ -45,10 +45,14 @@ public final class LibraryReader {
         Map<String, Ref> references = importedTypes(definition);
         var idl = List.<BindingDeclaration>of();
         BinderInput binderInput = null;
+        Map<String, String> prefixes = Map.of();
+        List<Ref> enumerations = List.of();
         if (file != null) {
             var bindings = new IdlBindings(file, definition, references);
             idl = bindings.declarations();
-            binderInput = BinderInput.merge(file, bindings.sdkTypes());
+            prefixes = bindings.prefixes();
+            enumerations = file.enums().stream().map(e -> references.get(e.name())).toList();
+            binderInput = BinderInput.merge(file, bindings.sdkTypes(), prefixes);
         }
         var bases = BaseReader.read(root, root.resolve(definition.base()));
         var declarations = BindingDeclarations.merge(idl, bases.methods());
@@ -70,7 +74,7 @@ public final class LibraryReader {
         var recipe = new Recipe(Recipe.SCHEMA, definition.library(), definition.javaPackage(), definition.facade(),
                 definition.abiMajor(), definition.header(), operations, dependencies, fingerprint,
                 definition.webHost(), definition.webMain(), includes(definition.cHeader(), "C", bases.includes()),
-                includes(definition.header(), "CPP", bases.includes()), definition.obfuscateBindings());
+                includes(definition.header(), "CPP", bases.includes()), definition.obfuscateBindings(), prefixes, enumerations);
         return new Bindings(recipe, binderInput);
     }
 

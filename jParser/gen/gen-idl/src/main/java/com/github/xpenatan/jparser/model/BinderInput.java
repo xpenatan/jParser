@@ -8,10 +8,11 @@ import java.util.Map;
 
 /** The single WebIDL file for Emscripten and the C++ names used by its glue. */
 public record BinderInput(String idl, String cppAliases) {
-    static BinderInput merge(IdlFile source, Map<String, String> sdkTypes) throws IOException {
-        if (sdkTypes.isEmpty()) return new BinderInput(source.text(), "");
-        var idl = new StringBuilder(source.text());
+    static BinderInput merge(IdlFile source, Map<String, String> sdkTypes, Map<String, String> prefixes) throws IOException {
         var cpp = new StringBuilder();
+        new java.util.TreeMap<>(prefixes).forEach((name, prefix) -> cpp.append("using ").append(name).append(" = ").append(prefix).append(name).append(";\n"));
+        if (sdkTypes.isEmpty()) return new BinderInput(source.binderText(), cpp.toString());
+        var idl = new StringBuilder(source.binderText());
         var sdk = IdlParser.parse("NativeTypes.idl", resource("NativeTypes.idl"));
         int included = 0;
         for (var declaration : sdk.classes()) {

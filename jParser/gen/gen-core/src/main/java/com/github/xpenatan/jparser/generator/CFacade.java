@@ -30,8 +30,9 @@ final class CFacade {
         } else {
             cpp.append("#include <").append(r.header()).append(">\n");
         }
+        r.prefixes().forEach((name, prefix) -> cpp.append("using ").append(name).append(" = ").append(prefix).append(name).append(";\n"));
         c.append('\n');
-        cpp.append("#include <cstdint>\n#include <exception>\n");
+        cpp.append("#include <cstdint>\n#include <exception>\n#include <iterator>\n#include <stdexcept>\n");
         boolean hasC = false;
         StringBuilder checks = new StringBuilder();
         if (!r.dependencies().isEmpty()) cpp.append("#include <string_view>\n#include <cstdio>\n");
@@ -123,14 +124,15 @@ final class CFacade {
 
     private static String upstreamBody(Operation op) {
         String object = "reinterpret_cast<" + op.owner() + "*>(static_cast<uintptr_t>(self))";
-        String args = String.join(", ",op.parameters().stream().map(p -> switch (p.type()) {
+        var arguments = op.parameters().stream().map(p -> switch (p.type()) {
             case STRING -> "jp_string("+p.name()+")";
             case BUFFER -> p.reference() != null && p.reference().isArray() ? "__array_" + p.name() : "jp_bytes("+p.name()+")";
             case LISTENER -> (p.callback() == null ? "jp_listener" : p.callback().frame() + "::bind") + "(" + p.name() + ")";
             case POINTER -> "reinterpret_cast<void*>(static_cast<uintptr_t>(" + p.name() + "))";
             case REFERENCE -> (p.reference().passing() == null ? "" : "*") + "reinterpret_cast<"+p.reference().cppType()+"*>(static_cast<uintptr_t>("+p.name()+"))";
             default -> p.reference() != null && p.reference().isEnum() ? "jp_enum_" + p.reference().cppType() + "::fromWire(" + p.name() + ")" : p.name();
-        }).toList());
+        }).toList();
+        String args = String.join(", ", arguments);
         var arrays = op.parameters().stream().filter(p -> p.reference() != null && p.reference().isArray()).toList();
         String resultBody = switch (op.kind()) {
             case CREATE -> {
@@ -145,9 +147,12 @@ final class CFacade {
                     String access = op.kind() == Kind.INSTANCE ? object + "->" : op.owner() + "::";
                     call = switch (member.kind()) {
                         case FACTORY -> throw new IllegalStateException("A factory requires a create operation");
+                        case UPCAST -> "static_cast<" + member.name() + "*>(" + object + ")";
                         case METHOD -> access + member.name() + "(" + args + ")";
                         case READ_FIELD -> access + member.name();
                         case WRITE_FIELD -> access + member.name() + " = " + args;
+                        case READ_INDEX, CHECKED_READ -> access + member.name() + "[index]";
+                        case WRITE_INDEX, CHECKED_WRITE -> access + member.name() + "[index] = " + arguments.get(1);
                         case OPERATOR -> object + "->operator" + member.name() + "(" + args + ")";
                     };
                 }
@@ -158,7 +163,13 @@ final class CFacade {
                 if (op.reference() != null && op.reference().isArray()) call = "jp_pack_array(" + call + ")";
                 else if (op.result() == NativeType.STRING) call = "jp_save_string(" + call + ")";
                 else if (op.result().usesBytes()) call = "jp_save_bytes(" + call + ")";
-                yield returned(op.wireResult(),call);
+                String body = returned(op.wireResult(),call);
+                if (op.member() != null && (op.member().kind() == MemberKind.CHECKED_READ || op.member().kind() == MemberKind.CHECKED_WRITE)) {
+                    String receiver = op.kind() == Kind.INSTANCE ? object + "->" : op.owner() + "::";
+                    String array = receiver + op.member().name();
+                    body = "if (index < 0 || static_cast<size_t>(index) >= std::size(" + array + ")) throw std::out_of_range(\"array index\");\n" + body;
+                }
+                yield body;
             }
         };
         if (arrays.isEmpty()) return resultBody;

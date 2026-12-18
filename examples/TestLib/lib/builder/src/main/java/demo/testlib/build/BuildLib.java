@@ -32,6 +32,7 @@ public final class BuildLib {
         library.shared(s -> {
             s.facadeName("TestLib");
             s.idlFile(new File("src/main/cpp/TestLib.idl"));
+            s.cppStandard(20);
             s.cppSource(new File("src/main/cpp/source/TestLib"));
             s.addCppSource(new File("src/main/cpp/source/extensions"));
             s.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
