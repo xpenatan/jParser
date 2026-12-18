@@ -52,6 +52,22 @@ public final class BuildLib {
             jni.android();
         });
 
+        library.jni("debug", jni -> {
+            jni.cmake("-DCMAKE_BUILD_TYPE=Debug");
+            jni.windows();
+            jni.linux();
+            jni.macos();
+            jni.android();
+        });
+
+        library.jni("release", jni -> {
+            jni.cmake("-DCMAKE_BUILD_TYPE=Release");
+            jni.windows();
+            jni.linux();
+            jni.macos();
+            jni.android();
+        });
+
         library.ffm(ffm -> {
             ffm.windows();
             ffm.linux();

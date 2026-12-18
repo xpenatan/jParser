@@ -2,7 +2,9 @@ package com.github.xpenatan.jparser.builder;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /** Implementation sources and toolchain options for a native build. */
@@ -11,6 +13,7 @@ public class NativeBuildOptions {
     final List<String> includes = new ArrayList<>();
     final List<String> excludes = new ArrayList<>();
     final List<NativeFlag> flags = new ArrayList<>();
+    final Map<String, String> cmake = new LinkedHashMap<>();
 
     NativeBuildOptions() {}
 
@@ -18,6 +21,22 @@ public class NativeBuildOptions {
     public void addCppSource(String directory) { addCppSource(new File(directory)); }
     public void cppInclude(String... patterns) { includes.addAll(List.of(patterns)); }
     public void cppExclude(String... patterns) { excludes.addAll(List.of(patterns)); }
+
+    /** One -DNAME=value per argument. More specific scopes override earlier definitions by name. */
+    public void cmake(String... arguments) {
+        for (String argument : arguments) {
+            int equals = argument.indexOf('=');
+            if (equals < 3 || !argument.startsWith("-D") || !argument.substring(2, equals).matches("[A-Za-z_][A-Za-z_0-9]*")) {
+                throw new IllegalArgumentException("Expected a CMake -DNAME=value argument, got " + argument);
+            }
+            String key = argument.substring(2, equals);
+            String value = argument.substring(equals + 1);
+            if (key.equals("CMAKE_BUILD_TYPE") && !value.matches("[A-Za-z][A-Za-z0-9_+-]*")) {
+                throw new IllegalArgumentException("Invalid CMAKE_BUILD_TYPE: " + value);
+            }
+            cmake.put(key, value);
+        }
+    }
 
     public void define(String name, String value) {
         if (!name.matches("[A-Za-z_][A-Za-z_0-9]*")) throw new IllegalArgumentException("Invalid macro name: " + name);
@@ -45,5 +64,6 @@ public class NativeBuildOptions {
         includes.addAll(other.includes);
         excludes.addAll(other.excludes);
         flags.addAll(other.flags);
+        cmake.putAll(other.cmake);
     }
 }

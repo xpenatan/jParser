@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -33,6 +34,7 @@ public final class LibraryTargets {
         }
 
         public void shared(Consumer<T> configure) { configure.accept(defaults); }
+        public void cmake(String... arguments) { defaults.cmake(arguments); }
 
         final void select(String name, Consumer<T> configure) {
             configure.accept(targets.computeIfAbsent(name, key -> options.get()));
@@ -66,36 +68,64 @@ public final class LibraryTargets {
         public void web(Consumer<LinkOptions> configure) { select("web", configure); }
     }
 
+    static String blockName(String name) {
+        if (name == null || !name.trim().matches("[A-Za-z0-9]+(?:[ _-]+[A-Za-z0-9]+)*")) {
+            throw new IllegalArgumentException("Invalid binding name '" + name + "'. Use letters, digits, spaces, hyphens or underscores.");
+        }
+        return name.trim().replaceAll("([a-z0-9])([A-Z])", "$1_$2").replaceAll("[ _-]+", "_").toLowerCase(Locale.ROOT);
+    }
+
     static final class Selection {
+        private record Block(LibraryBackend backend, String name) {}
+
+        private final Map<Block, Scope<?>> scopes = new LinkedHashMap<>();
         final Jni jni = new Jni();
         final Desktop<NativeBuildOptions> ffm = new Desktop<>(NativeBuildOptions::new);
         final Cpp cpp = new Cpp();
         final Scope<NativeBuildOptions> web = new Scope<>(NativeBuildOptions::new);
 
+        Selection() {
+            scopes.put(new Block(LibraryBackend.JNI, ""), jni);
+            scopes.put(new Block(LibraryBackend.FFM, ""), ffm);
+            scopes.put(new Block(LibraryBackend.CPP, ""), cpp);
+            scopes.put(new Block(LibraryBackend.WEB, ""), web);
+        }
+
+        <T extends Scope<?>> T named(LibraryBackend backend, String name, T scope) {
+            var key = new Block(backend, blockName(name));
+            if (scopes.putIfAbsent(key, scope) != null) {
+                throw new IllegalArgumentException("Duplicate " + backend.getDirectory() + " configuration '" + key.name() + "'");
+            }
+            return scope;
+        }
+
         List<LibraryPlan.Target> resolve() {
             List<LibraryPlan.Target> result = new ArrayList<>();
-            jni.targets.keySet().forEach(os -> result.add(new LibraryPlan.Target(LibraryBackend.JNI, os, SHARED)));
-            ffm.targets.keySet().forEach(os -> result.add(new LibraryPlan.Target(LibraryBackend.FFM, os, SHARED)));
-            cpp.targets.forEach((os, options) -> {
-                var linkage = options.linkage.isEmpty() ? cpp.defaults.linkage : options.linkage;
-                for (var variant : linkage.isEmpty() ? EnumSet.of(STATIC) : linkage) {
-                    if (variant == SHARED && (os.equals("web") || os.equals("ios"))) {
-                        throw new IllegalArgumentException("cpp." + os + " supports staticLibrary() only");
-                    }
-                    result.add(new LibraryPlan.Target(LibraryBackend.CPP, os, os.equals("web") ? WEB_STATIC : variant));
+            scopes.forEach((block, scope) -> {
+                if (scope instanceof Cpp cppScope) {
+                    cppScope.targets.forEach((os, options) -> {
+                        var linkage = options.linkage.isEmpty() ? cppScope.defaults.linkage : options.linkage;
+                        for (var variant : linkage.isEmpty() ? EnumSet.of(STATIC) : linkage) {
+                            if (variant == SHARED && (os.equals("web") || os.equals("ios"))) {
+                                throw new IllegalArgumentException("cpp." + os + " supports staticLibrary() only");
+                            }
+                            result.add(target(block, os, os.equals("web") ? WEB_STATIC : variant));
+                        }
+                    });
+                } else {
+                    var variant = block.backend() == LibraryBackend.WEB ? WEB : SHARED;
+                    scope.targets.keySet().forEach(os -> result.add(target(block, os, variant)));
                 }
             });
-            if (!web.targets.isEmpty()) result.add(new LibraryPlan.Target(LibraryBackend.WEB, "web", WEB));
-            return List.copyOf(result);
+            return result;
+        }
+
+        private static LibraryPlan.Target target(Block block, String platform, NativeVariant variant) {
+            return new LibraryPlan.Target(block.backend(), platform, variant, block.name());
         }
 
         NativeBuildOptions options(LibraryPlan.Target target, NativeBuildOptions common) {
-            Scope<?> scope = switch (target.backend()) {
-                case JNI -> jni;
-                case FFM -> ffm;
-                case CPP -> cpp;
-                case WEB -> web;
-            };
+            var scope = scopes.get(new Block(target.backend(), target.blockName()));
             common.append(scope.defaults);
             common.append(scope.targets.get(target.platform()));
             return common;

@@ -115,6 +115,22 @@ library.jni(jni -> {
     jni.android();
 });
 
+library.jni("debug", jni -> {
+    jni.cmake("-DCMAKE_BUILD_TYPE=Debug");
+    jni.windows();
+    jni.linux();
+    jni.macos();
+    jni.android();
+});
+
+library.jni("release", jni -> {
+    jni.cmake("-DCMAKE_BUILD_TYPE=Release");
+    jni.windows();
+    jni.linux();
+    jni.macos();
+    jni.android();
+});
+
 library.ffm(ffm -> {
     ffm.windows();
     ffm.linux();
@@ -152,7 +168,7 @@ plan.nativeArchive(target, installed)
         .write(new File("build/standalone/testlib-cpp-0.1.0-" + classifier + ".jar"));
 ```
 
-[LibraryPlan](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/LibraryPlan.java) separates selection from execution. `plan.targets()` contains 14 targets and 17 selections for this library. `plan.requests()` expands them into host, mobile and Emscripten builds. Two bindings can share a native build when all native inputs agree. Different settings get separate work and installation directories. `plan.describe()` lists the inputs, target choices and output classifiers without invoking a compiler.
+[LibraryPlan](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/LibraryPlan.java) separates selection from execution. `plan.targets()` contains 25 selections across 14 backend and platform combinations. Each of the four JNI platforms has a default, a Debug and a Release selection. `plan.requests()` expands them into host, mobile and Emscripten builds. Unnamed bindings can share a native build when all native inputs agree. Named builds always get separate work and installation directories. `plan.describe()` lists the inputs, target choices and output classifiers without invoking a compiler.
 
 Call `plan.request(target, "arm64-v8a")` for an Android target or `plan.request(target, "simulator-arm64")` for an iOS simulator target. Pass that request, the generated directory and resolved prerequisites to `plan.buildNative(...)`. Multiple requests can reuse one generation. `plan.payloads(backend)` describes the classifier JARs. `artifacts.sources(backend)` packages the generated sources. `LibraryBindings.verify(generated, sourceJars)` checks their binding headings.
 
@@ -240,11 +256,11 @@ These module roles apply to TestLib, ManualLib and each library in SharedLib. Fo
 | Library module | What the library author or game gets from it |
 |---|---|
 | `base` | Handwritten Java declarations, language-based native bodies and Java adapter overrides. They can define the whole binding or override selected methods. TestLib uses WebIDL. ManualLib supplies all its declarations here. |
-| `builder` | The library author configures the native source or prebuilt inputs, Java package and prerequisites here. Its tasks generate bindings and publish the API, adapters, recipe, headers and native SDKs. |
+| `builder` | The library author configures the native source or prebuilt inputs, Java package and prerequisites here. Its tasks generate sources, configure Java compilation, build native libraries and publish the API, adapters, recipe, headers and native SDKs. |
 | `core` | Publishes compile-only declarations for the `TestLib` facade and types such as `MethodTest`. The marker in this JAR and in each platform JAR lets the game plugin discover the binding recipe. |
-| `bindings/jni`, `bindings/ffm` | Compile the generated JNI and FFM implementations independently. [ManualLib example](#manuallib-jni-modules) |
-| `bindings/web` | Publishes the Java browser adapter and the Emscripten `wasm` classifier. |
-| `bindings/cpp` | Packages the jNative imports, their C++ header and the classified host static archive and shared library. |
+| `bindings/jni`, `bindings/ffm` | Generated JNI and FFM implementations and their host classifiers. [ManualLib example](#manuallib-jni-modules) |
+| `bindings/web` | Java browser adapter and Emscripten `wasm` classifier. |
+| `bindings/cpp` | jNative imports, C++ header and the configured native library classifiers. |
 
 ### Customizing the default layout
 
@@ -278,11 +294,11 @@ builder.bindingsDirectory(new File("../adapters"))
 
 A per-backend override takes precedence over its parent setting. Gradle provides `moduleJNISuffix`, `moduleFFMSuffix`, `moduleCppSuffix`, `moduleWebSuffix` and `moduleCoreSuffix`. In Java, use `baseSource(File)` and `coreSource(File)` to change the handwritten input and compile-only API directories. The Gradle plugin also accepts `baseSourceDir` for an explicit input directory.
 
-Each binding module sets `archiveClassifier` and the native file inputs on its own Gradle `Jar` tasks. Its consumable configurations expose those JARs to local projects. The producer includes the same configurations in the Maven publication. The plugin follows `bindings/<backend>` for Java sources and native packages. Set `emscriptenDirectory` in Gradle or `emscriptenDirectory(File)` in Java to set the native Wasm output directory. [TestLib builder](../examples/TestLib/lib/builder/build.gradle.kts)
+Each binding module applies only `java-library`. The builder plugin configures Java compilation, registers native `Jar` tasks on the builder and exposes their outputs through the binding module’s consumable configurations. The same artifacts go into the Maven publication. The plugin follows `bindings/<backend>` for Java sources and native packages. Set `emscriptenDirectory` in Gradle or `emscriptenDirectory(File)` in Java to set the native Wasm output directory. [TestLib builder](../examples/TestLib/lib/builder/build.gradle.kts)
 
 A desktop JNI launcher can declare `implementation(project(":lib:bindings:jni"))` or `implementation("example.testlib:testlib-jni:0.1.0")`. The consumer plugin selects the Java binding and host native classifier at runtime. Combined launches select the Java binding and the game binary. Each library in a multi-library source build should have a distinct Gradle group.
 
-A library can also apply the plugin in one Gradle project. In that layout `:generateBindings` writes the same outputs, `:jar` packages the portable API and `:jniJar`, `:ffmJar`, `:webJar` and `:cppJar` package the adapters. Separate target projects are an authoring choice. A library with several public modules can set `apiArtifact` to its existing Maven artifact name. The Gradle builder uses `project.group` as its default Maven group and falls back to the Java package when the group is empty.
+A library can also apply the plugin in one Gradle project. In that layout `:shared_generate_bindings` writes the same outputs, `:jar` packages the portable API and `:jni_jar`, `:ffm_jar`, `:web_jar` and `:cpp_jar` package the adapters. Separate target projects are an authoring choice. A library with several public modules can set `apiArtifact` to its existing Maven artifact name. The Gradle builder uses `project.group` as its default Maven group and falls back to the Java package when the group is empty.
 
 ### The example game
 
@@ -438,6 +454,22 @@ jParser {
         android {}
     }
 
+    jni("debug") {
+        cmake("-DCMAKE_BUILD_TYPE=Debug")
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    jni("release") {
+        cmake("-DCMAKE_BUILD_TYPE=Release")
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
     ffm {
         windows {}
         linux {}
@@ -489,31 +521,56 @@ The [TestLib Gradle builder](../examples/TestLib/lib/builder/build.gradle.kts) d
 
 | Scope | Enabled by TestLib |
 | --- | --- |
-| `jni` | Windows, Linux, macOS, and Android shared libraries |
+| `jni` | Default, Debug and Release shared libraries for Windows, Linux, macOS and Android |
 | `ffm` | Windows, Linux, and macOS shared libraries |
 | `cpp` | Both linkages on desktop, static on Android, iOS and web |
 | `web` | One Java adapter and the native Wasm library with any required JavaScript glue |
 
 Each scope accepts `define`, `cFlags`, `cppFlags`, `linkerFlags`, `cppStandard`, `addCppSource`, `cppInclude` and `cppExclude`. Pass one toolchain argument per string. Flags accumulate from outer to inner scope. The most specific definition or C++ language standard wins. Static SDKs can carry linker flags for the final application. TestLib requires C++20 for its three-way comparison.
 
-Run `:examples:TestLib:lib:builder:describeBindings` to see the plan for the current host. Configure platform and variant options inside the corresponding binding blocks. The SDK rejects ambiguous combinations and unsupported linkages such as `cpp.web.sharedLibrary()`.
+Run `:examples:TestLib:lib:builder:shared_describe_bindings` to see the plan for the current host. Configure platform and variant options inside the corresponding binding blocks. The SDK rejects ambiguous combinations and unsupported linkages such as `cpp.web.sharedLibrary()`.
 
+**Named builds.** Each named `jni`, `ffm`, `cpp` or `web` block inherits library-wide settings and declares its own targets. Names become snake_case in tasks, directories and classifiers. For example, `jni("fastMath")` adds `jni_fast_math_build` for the chosen desktop host and `jni_fast_math_android_arm64_v8a_build` if it declares Android. Names must be unique within a backend after normalization. You can reuse a name across backends.
 
+Pass one `-DNAME=value` per argument to `cmake`. A block can override library-wide definitions from `shared`, and a platform can override its block. A name such as `debug` has no effect on CMake. Set `CMAKE_BUILD_TYPE` explicitly to change the configuration used for configure, build, install and the exported presets.
+
+```kotlin
+jni("fastMath") {
+    cmake("-DCMAKE_BUILD_TYPE=Release")
+    windows {}
+    android { cmake("-DCMAKE_BUILD_TYPE=RelWithDebInfo") }
+}
+```
+
+The Java Builder accepts the same name. Select it when requesting a target from the plan.
+
+```java
+library.jni("fastMath", jni -> {
+    jni.cmake("-DCMAKE_BUILD_TYPE=Release");
+    jni.windows();
+    jni.android(options -> options.cmake("-DCMAKE_BUILD_TYPE=RelWithDebInfo"));
+});
+var plan = library.plan();
+var target = plan.require(LibraryBackend.JNI, "fastMath", "windows", NativeVariant.SHARED);
+var install = plan.buildNative(target, plan.generateBindings(), List.of());
+```
+
+On Windows x64, this produces a separate install under `jParser/jni_fast_math/shared` in the builder output directory. The native classifier is `windows-x86_64-fast_math`. All JNI blocks use the same generated Java binding.
 
 **Generate CMake without compiling.** Call `library.generateCMake(NativeVariant.STATIC)` from Java or run the named Gradle task below. Gradle writes `examples/TestLib/lib/builder/build/cmake/static/CMakeLists.txt` and `CMakePresets.json`. Java writes `cmake/<variant>/` under the Builder's configured output directory. The project references native sources and generated bindings in the current checkout. Regenerate it after moving the checkout or changing the Builder settings.
 
 ```powershell
-.\gradlew.bat :examples:TestLib:lib:builder:generateCMakeStatic
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_generate_cmake_static
 ```
 
-Other task suffixes include `StaticDebug`, `Shared`, `SharedDebug`, `Web` and `WebStatic`. The Java generation step writes files without invoking CMake or a native compiler. For a dependent library, pass its prerequisite SDK archives to `generateCMake(variant, archives)`. For web requests, supply the prerequisite header archives. The separate `<library>-native-web-static` archive is built with the flags required by jNative. Gradle resolves those inputs for you. When a prerequisite comes from a local source project, Gradle can build that prerequisite to obtain its archive. To compile the exported library later, open the returned directory in a CMake IDE or run the two commands below from that directory with CMake 3.21 or later. Use an activated Emscripten shell for the web preset.
+The `jParser CMake` group lists the projects available for the current plan. For example, `web_generate_cmake_wasm` and `cpp_web_generate_cmake_static` export the two Emscripten projects. The Java generation step writes files without invoking CMake or a native compiler. For a dependent library, pass its prerequisite SDK archives to `generateCMake(variant, archives)`. For web requests, supply the prerequisite header archives. The separate `<library>-native-web-static` archive is built with the flags required by jNative. Gradle resolves those inputs for you. When a prerequisite comes from a local source project, Gradle can build that prerequisite to obtain its archive. To compile the exported library later, open the returned directory in a CMake IDE or run the two commands below from that directory with CMake 3.21 or later. Use an activated Emscripten shell for the web preset.
 
 ```shell
 cmake --preset library
 cmake --build --preset library
 ```
 
-To have jParser build and package the native SDK, use `library.buildNative(NativeVariant.STATIC)` or `:examples:TestLib:lib:builder:buildNativeStatic`. Both use the generated CMake configuration and assemble the SDK under `jParser/<variant>/` in the Builder output directory.
+To have jParser build and package the native SDK, use `library.buildNative(NativeVariant.STATIC)` or `:examples:TestLib:lib:builder:cpp_compile_static`. Both use the generated CMake configuration and assemble the SDK under `jParser/<variant>/` in the Builder output directory.
 
 The game code is the same across all four targets.
 
@@ -532,18 +589,18 @@ Java applications use `com.github.xpenatan.jparser.loader.JParserLibraryLoader`.
 
 `:verifyExamples` runs the three examples on desktop and in Chromium. The integration suite also starts FFM in a fresh JVM with an incomplete or incompatible SDK, checks the exit status and diagnostic, and tests a missing native library in the browser. JUnit covers the Java Builder SDK in `:jParser:gen:gen-build-tool:test`.
 
-`:examples:TestLib:lib:builder:buildWithSdk` runs the Java `BuildLib` entry point. Pass `-PtestlibEngine=<installation>` for a prebuilt desktop engine, or supply the installation path as the first argument to `BuildLib.main`. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK and runs the Java entry points without Kotlin on the classpath. It compares the resolved targets, native inputs, archive entries, manifests and generated source trees with the Gradle build. `:gradle-plugin:verifyPrebuiltInputs` also runs the standalone builder using just TestLib's IDL and the prebuilt engine installation.
+`:examples:TestLib:lib:builder:shared_build_with_sdk` runs the Java `BuildLib` entry point. Pass `-PtestlibEngine=<installation>` for a prebuilt desktop engine, or supply the installation path as the first argument to `BuildLib.main`. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK and runs the Java entry points without Kotlin on the classpath. It compares the resolved targets, native inputs, archive entries, manifests and generated source trees with the Gradle build. `:gradle-plugin:verifyPrebuiltInputs` also runs the standalone builder using just TestLib's IDL and the prebuilt engine installation.
 
-Run each command from the checkout root. The builder generates TestLib’s bindings. The core and target modules package them. The builder’s `stageLibrary` task stages the Maven publications.
+Run one builder command from the checkout root for the desired output. Each build includes generation, Java compilation and native packaging. Use `shared_generate_bindings` for sources alone and `shared_stage_library` to stage the Maven publications.
 
 ```powershell
-.\gradlew.bat :examples:TestLib:lib:builder:generateBindings
-.\gradlew.bat :examples:TestLib:lib:core:jar
-.\gradlew.bat :examples:TestLib:lib:bindings:jni:jar
-.\gradlew.bat :examples:TestLib:lib:bindings:jni:desktopJar
-.\gradlew.bat :examples:TestLib:lib:bindings:ffm:desktopJar
-.\gradlew.bat :examples:TestLib:lib:bindings:web:wasmJar
-.\gradlew.bat :examples:TestLib:lib:builder:stageLibrary
+.\gradlew.bat :examples:TestLib:lib:builder:shared_generate_bindings
+.\gradlew.bat :examples:TestLib:lib:builder:jni_build
+.\gradlew.bat :examples:TestLib:lib:builder:ffm_build
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_build
+.\gradlew.bat :examples:TestLib:lib:builder:web_build
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_web_build
+.\gradlew.bat :examples:TestLib:lib:builder:shared_stage_library
 ```
 
 Each launcher builds the library inputs it needs and runs the game in the same Gradle invocation.
@@ -559,7 +616,7 @@ Each launcher builds the library inputs it needs and runs the game in the same G
 
 The plugin integration tasks `:gradle-plugin:verifyIsolatedJNativeStatic` and `:gradle-plugin:verifyIsolatedJNativeShared` exercise static and shared native SDK linkage in a disposable consumer. [TestLib C++ launcher](../examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/CppMain.java)
 
-To stage all four SharedLib libraries, run `./gradlew -p examples/SharedLib stageLibrary`. To stage just the core and label libraries, run `./gradlew :examples:SharedLib:libA:builder:stageLibrary :examples:SharedLib:libD:builder:stageLibrary`.
+To stage all four SharedLib libraries, run `./gradlew -p examples/SharedLib shared_stage_library`. To stage just the core and label libraries, run `./gradlew :examples:SharedLib:libA:builder:shared_stage_library :examples:SharedLib:libD:builder:shared_stage_library`.
 
 ## Binding
 
@@ -635,12 +692,12 @@ The library builder compiles the generated Java native declarations and a C++ JN
 
 #### ManualLib JNI modules
 
-ManualLib generates its reusable JNI implementation in `examples/ManualLib/lib/bindings/jni`. The builder reads the binding headings in `ManualMath.java` and writes the concrete API and `natives/ManualNatives.java` under `bindings/jni/src/main/java/demo/manual/`. That module compiles the class into `manual-jni-0.1.0.jar`. [Library builder](../examples/ManualLib/lib/builder/build.gradle.kts) · [Handwritten bindings](../examples/ManualLib/lib/base/src/main/java/demo/manual/ManualMath.java) · [JNI binding module](../examples/ManualLib/lib/bindings/jni/build.gradle.kts)
+ManualLib generates its reusable JNI implementation in `examples/ManualLib/lib/bindings/jni`. The builder reads the binding headings in `ManualMath.java` and writes the concrete API and `natives/ManualNatives.java` under `bindings/jni/src/main/java/demo/manual/`. The builder’s `jni_build` task produces `manual-jni-0.1.0.jar` and its host classifier. [Library builder](../examples/ManualLib/lib/builder/build.gradle.kts) · [Handwritten bindings](../examples/ManualLib/lib/base/src/main/java/demo/manual/ManualMath.java) · [JNI binding module](../examples/ManualLib/lib/bindings/jni/build.gradle.kts)
 
 The ManualLib launcher uses the `manual-jni` binding JAR. Its default runtime adds the host classifier with `manual.dll` on Windows. Combined mode supplies the native methods from the game binary. [JNI launcher](../examples/ManualLib/app/platform/desktop/jni/build.gradle.kts)
 
 ```powershell
-.\gradlew.bat :examples:ManualLib:lib:bindings:jni:jar
+.\gradlew.bat :examples:ManualLib:lib:builder:jni_build
 .\gradlew.bat :examples:ManualLib:app:platform:desktop:jni:run
 ```
 

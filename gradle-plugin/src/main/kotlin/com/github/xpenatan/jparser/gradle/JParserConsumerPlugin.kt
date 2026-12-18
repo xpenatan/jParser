@@ -92,7 +92,7 @@ private fun Project.configureConsumer() {
                     val path = game.sourceProjects.get().getOrDefault(library, ":builder")
                     val directory = included.projectDir.resolve(path.removePrefix(":").replace(':', '/'))
                     val bundle = project.files(directory.resolve("build/jparser-source/$localPart/bundle.jar"))
-                    val task = path.trimEnd(':') + ":assembleJParserSource" + localPart.replaceFirstChar(Char::uppercaseChar)
+                    val task = path.trimEnd(':') + ":" + sourceBundleTask(localPart)
                     bundle.builtBy(included.task(task))
                     add(project.dependencies.create(bundle))
                 }

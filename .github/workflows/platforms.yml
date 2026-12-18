@@ -34,7 +34,13 @@ jobs:
           cache: gradle
       - name: Verify SDK and module layout
         run: bash ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
-      - name: Run JNI, FFM and both C++ linkage modes
+      - name: Build and run JNI Debug examples
+        run: bash ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=debug jni_debug_build :gradle-plugin:verifyJniExamples
+      - name: Build and run JNI Release examples
+        if: success() || failure()
+        run: bash ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=release jni_release_build :gradle-plugin:verifyJniExamples
+      - name: Run default JNI, FFM and both C++ linkage modes
+        if: success() || failure()
         run: bash ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples
 
   ios:
@@ -77,7 +83,7 @@ jobs:
           done
       - name: Verify TestLib's published iOS static SDKs
         run: |
-          bash ./gradlew --max-workers=2 --stacktrace :examples:TestLib:lib:builder:stageCpp -PjParserPublishTargets=ios-simulator-arm64,ios-simulator-x86_64,ios-arm64
+          bash ./gradlew --max-workers=2 --stacktrace :examples:TestLib:lib:builder:cpp_stage -PjParserPublishTargets=ios-simulator-arm64,ios-simulator-x86_64,ios-arm64
           for target in ios-simulator-arm64 ios-simulator-x86_64 ios-arm64; do
             jar="build/testlib-repo/example/testlib/testlib-cpp/0.1.0/testlib-cpp-0.1.0-$target-static.jar"
             unzip -p "$jar" sdk.properties | grep -Fx "platform=$target"

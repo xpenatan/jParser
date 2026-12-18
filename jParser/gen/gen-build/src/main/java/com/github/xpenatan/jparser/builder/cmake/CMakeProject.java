@@ -21,6 +21,11 @@ public final class CMakeProject {
 
     public static void write(File directory, Map<String, String> settings, String options,
                              String configuration, String variant, String generator) throws IOException {
+        write(directory, settings, options, configuration, variant, generator, Map.of());
+    }
+
+    public static void write(File directory, Map<String, String> settings, String options,
+                             String configuration, String variant, String generator, Map<String, String> cache) throws IOException {
         var preamble = new StringBuilder();
         settings.forEach((name, value) -> {
             preamble.append("set(").append(name).append(' ').append(literal(value));
@@ -44,14 +49,20 @@ public final class CMakeProject {
             Files.writeString(directory.toPath().resolve("CMakeLists.txt"), template
                     .replace("# @BUILDER_OPTIONS@", options).replace("# @BUILDER_SETTINGS@", preamble.toString()));
         }
-        writePresets(directory, configuration, variant, generator);
+        writePresets(directory, configuration, variant, generator, cache);
     }
 
     public static void writePresets(File directory, String configuration, String variant, String generator) throws IOException {
-        var configure = new LinkedHashMap<String, String>();
+        writePresets(directory, configuration, variant, generator, Map.of());
+    }
+
+    private static void writePresets(File directory, String configuration, String variant, String generator,
+                                     Map<String, String> cache) throws IOException {
+        var configure = new LinkedHashMap<String, Object>();
         configure.put("name", "library");
         configure.put("binaryDir", "${sourceDir}/../" + variant + "_objects");
         if (generator != null) configure.put("generator", generator);
+        if (!cache.isEmpty()) configure.put("cacheVariables", cache);
         var build = new LinkedHashMap<String, String>();
         build.put("name", "library");
         build.put("configurePreset", "library");

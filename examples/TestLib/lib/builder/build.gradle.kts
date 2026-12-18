@@ -27,6 +27,22 @@ jParser {
         android {}
     }
 
+    jni("debug") {
+        cmake("-DCMAKE_BUILD_TYPE=Debug")
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    jni("release") {
+        cmake("-DCMAKE_BUILD_TYPE=Release")
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
     ffm {
         windows {}
         linux {}
@@ -61,7 +77,7 @@ dependencies {
     implementation("com.github.xpenatan.jParser:gen-build-tool:${jParser.toolVersion}")
 }
 
-tasks.register<JavaExec>("buildWithSdk") {
+tasks.register<JavaExec>("shared_build_with_sdk") {
     group = "jParser"
     description = "Runs TestLib's standalone Java Builder and assembles its static SDK."
     classpath = sourceSets.main.get().runtimeClasspath

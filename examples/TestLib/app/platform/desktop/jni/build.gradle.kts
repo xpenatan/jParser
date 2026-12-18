@@ -5,7 +5,10 @@ plugins {
     id("com.github.xpenatan.jParser.consumer")
 }
 
-jParser { combinedBackend.set(LibraryBackend.JNI) }
+jParser {
+    combinedBackend.set(LibraryBackend.JNI)
+    nativeTarget.set(providers.gradleProperty("jniVariant").map { "$hostPlatform-$it" }.orElse(hostPlatform))
+}
 
 val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
 

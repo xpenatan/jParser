@@ -26,7 +26,15 @@ public final class StandaloneAdapters {
         Builder library = BuildLib.configure(output);
         var plan = library.plan();
         long platforms = plan.targets().stream().map(t -> t.backend() + "." + t.platform()).distinct().count();
-        if (platforms != 14 || plan.targets().size() != 17) throw new AssertionError(plan.targets());
+        if (platforms != 14 || plan.targets().size() != 25) throw new AssertionError(plan.targets());
+        for (String mode : List.of("Debug", "Release")) {
+            String name = mode.toLowerCase(java.util.Locale.ROOT);
+            for (String os : List.of("windows", "linux", "macos", "android")) {
+                plan.require(LibraryBackend.JNI, name, os, NativeVariant.SHARED);
+            }
+            var host = plan.require(LibraryBackend.JNI, name, Builder.hostPlatform().split("-")[0], NativeVariant.SHARED);
+            if (!mode.equals(plan.request(host, null).build().getConfiguration())) throw new AssertionError(host);
+        }
         Files.write(output.toPath().resolve("plan.txt"), plan.describe());
         File shared = library.buildNative(NativeVariant.SHARED);
         LibraryArtifacts artifacts = library.artifacts();

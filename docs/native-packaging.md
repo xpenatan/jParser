@@ -1,6 +1,6 @@
 # Java bindings and native distribution
 
-The desktop JNI and FFM binding modules package the native library for the build host. A game can load those libraries individually or link a combined binary. A browser app can load a TeaVM binding or link the Emscripten static SDK in its jNative build. The Java Builder defines the archive layouts used by Gradle.
+The library builder packages the host library for JNI and FFM. A game can load those libraries individually or link a combined binary. A browser app can load a TeaVM binding or link the Emscripten static SDK in its jNative build. The Java Builder defines the archive layouts used by Gradle.
 
 ## Library modules and Maven JARs
 
@@ -10,14 +10,15 @@ Use short module names and generate Java sources in each module’s `src/main/ja
 |---|---|---|
 | `lib/core` | `core` | Portable Java API and discovery marker for the game core. |
 | `lib/bindings/jni` | `testlib-jni` | Generated JNI Java classes shared by desktop and Android apps. |
-| `lib/bindings/jni` (`desktopJar`) | `testlib-jni`, classifier `<platform>` | One host shared library for the loader. |
+| `lib/bindings/jni` | `testlib-jni`, classifier `<platform>` | One host shared library for the loader. |
 | `lib/bindings/jni` | `testlib-jni`, classifier `android-<abi>` | One Android shared library under `lib/<abi>/`. |
-| `lib/bindings/ffm` (`desktopJar`) | `testlib-ffm`, classifier `<platform>` | One host shared library for the loader. |
+| `lib/bindings/jni` | `testlib-jni`, classifier `<platform>-debug` or `<platform>-release` | A named JNI build for the host or Android ABI, such as `windows-x86_64-debug` or `android-arm64-v8a-release`. |
+| `lib/bindings/ffm` | `testlib-ffm`, classifier `<platform>` | One host shared library for the loader. |
 | `lib/bindings/ffm` | `testlib-ffm` | Generated FFM Java bindings for games that supply a separate or combined native runtime. |
-| `lib/bindings/cpp` (`staticSdkJar`) | `testlib-cpp`, classifier `<platform>-static` | Public and generated headers, static libraries, binding recipe and final-link settings. |
-| `lib/bindings/cpp` (`sharedSdkJar`) | `testlib-cpp`, classifier `<platform>-shared` | One loadable shared library for the target. |
+| `lib/bindings/cpp` | `testlib-cpp`, classifier `<platform>-static` | Public and generated headers, static libraries, binding recipe and final-link settings. |
+| `lib/bindings/cpp` | `testlib-cpp`, classifier `<platform>-shared` | One loadable shared library for the target. |
 | `lib/bindings/cpp` | `testlib-cpp`, classifier `android-<abi>-static`, `ios-arm64-static` or `ios-simulator-<arch>-static` | Complete mobile SDK for one ABI. |
-| `lib/bindings/cpp` (`webStaticJar`) | `testlib-cpp`, classifier `web-static` | Emscripten static SDK for jNative, with the C++ imports, recipe and link options. |
+| `lib/bindings/cpp` | `testlib-cpp`, classifier `web-static` | Emscripten static SDK for jNative, with the C++ imports, recipe and link options. |
 | `lib/bindings/cpp` | `testlib-cpp` | Generated jNative import classes and C++ import header. |
 | `lib/bindings/web` | `testlib-web` | Optional Java adapter and Wasm registration script for TeaVM consumers. |
 | `lib/builder` | `testlib-recipe`, `testlib-headers` | The recipe carries binding metadata and the generated C++ backend sources. The headers archive supplies the public native headers. |
@@ -25,31 +26,34 @@ Use short module names and generate Java sources in each module’s `src/main/ja
 | `lib/builder` | `testlib-native-<platform>-static` | Native implementation and C ABI archives, generated JNI bridge source and export list, and link metadata for a desktop final link. |
 | `lib/builder` | `testlib-native-web-static` | The same Emscripten static install used by the `web-static` classifier. |
 | `lib/builder` | `testlib-runtime-<platform>` | Class-free runtime JAR containing the library’s loadable desktop binary, any required upstream shared binaries and loader metadata. |
-| `lib/bindings/web` (`wasmJar`) | `testlib-web`, classifier `wasm` | Emscripten JS glue and Wasm binary. |
+| `lib/bindings/web` | `testlib-web`, classifier `wasm` | Emscripten JS glue and Wasm binary. |
 
-For TestLib on Windows x64, the binding tasks read these files, relative to `examples/TestLib/lib/`.
+For TestLib on Windows x64, the builder reads these files relative to `examples/TestLib/lib/`.
 
 | Binding | Native inputs |
 |---|---|
-| JNI and FFM | `builder/build/jParser/shared/bin/testlib.dll`. |
+| Default JNI and FFM | `builder/build/jParser/shared/bin/testlib.dll`. |
+| Named JNI builds | `builder/build/jParser/jni_debug/shared/bin/testlib.dll` and `builder/build/jParser/jni_release/shared/bin/testlib.dll`. |
 | Web Wasm | `bindings/web/build/emscripten/web_wasm/lib/testlib.js` and `testlib.wasm` in the same directory. |
 | C++ | The installed contents of `builder/build/jParser/static/` for the static classifier, or `builder/build/jParser/shared/bin/testlib.dll` for the shared classifier. |
 
-Each leaf uses `bindingArchives` to register a standard `Jar` task per SDK payload. `includeArchive` connects the SDK file inputs and manifest to that task. The plugin exposes the resulting classifier through a target attribute and a consumable configuration. [JNI script](../examples/TestLib/lib/bindings/jni/build.gradle.kts) · [FFM script](../examples/TestLib/lib/bindings/ffm/build.gradle.kts) · [Web script](../examples/TestLib/lib/bindings/web/build.gradle.kts) · [C++ script](../examples/TestLib/lib/bindings/cpp/build.gradle.kts)
+The [library builder](../examples/TestLib/lib/builder/build.gradle.kts) gets the archive inputs and manifest from the Java SDK. Its `jni_build`, `ffm_build`, `cpp_build`, `web_build` and `cpp_web_build` tasks generate sources, compile and assemble the corresponding JARs. Each binding module applies only `java-library` and exposes its artifacts to consumers. The JARs go into `bindings/<backend>/build/libs`.
+
+A [named build](architecture.md#native-build-settings) appends its snake_case name to the native classifier. For a desktop JNI or FFM launcher, select the full classifier with `nativeTarget.set("$hostPlatform-fast_math")` inside the consumer’s `jParser` block. This selects the library from `jni("fastMath")` or `ffm("fastMath")` for the current host. The Java binding JAR stays the same. Keep an unnamed block to supply the default host classifier.
 
 The `web` binding packages the native Wasm file and required JavaScript glue at the root of its `wasm` classifier JAR. The Maven artifact ID stays `testlib-web`. Both TeaVM application formats use the same classifier. Gradle Module Metadata selects the Wasm variant for upstream libraries too. Plain Maven consumers must request the classifier on each native dependency.
 
-`<platform>` includes OS and architecture, for example `windows-x86_64`. The desktop JNI, FFM and shared C++ classifier JARs each contain the library once at the JAR root. The shared classifier records its target in the standard JAR manifest so the loader can select the correct architecture. For TestLib the file is `testlib.dll` on Windows, `libtestlib.so` on Linux and `libtestlib.dylib` on macOS. The JVM loader reads prerequisites from the Java binding and loads the shared binary by its platform filename. The builder’s `stageJni` and `stageFfm` tasks publish the JARs from the owning modules. Desktop debug runtime and SDK coordinates end in `-debug`.
+`<platform>` includes OS and architecture, for example `windows-x86_64`. The desktop JNI, FFM and shared C++ classifier JARs each contain the library once at the JAR root. The shared classifier records its target in the standard JAR manifest so the loader can select the correct architecture. For TestLib the file is `testlib.dll` on Windows, `libtestlib.so` on Linux and `libtestlib.dylib` on macOS. The JVM loader reads prerequisites from the Java binding and loads the shared binary by its platform filename. The builder’s `jni_stage` and `ffm_stage` tasks publish the JARs from the owning modules. Desktop debug runtime and SDK coordinates end in `-debug`.
 
 The game core compiles against the portable API. At runtime, Gradle selects the JNI or FFM binding JAR and its host classifier, including the same target for each native prerequisite. The static SDK archives supply link inputs for combined builds.
 
 When a binding imports a prebuilt shared library, Gradle also selects a `<target>-prebuilt` classifier containing that vendor binary. On desktop the loader extracts and loads the vendor binary before opening the binding. Plain Maven consumers request both classifiers. Java Builder callers can create the companion JAR with `artifacts.prebuiltRuntime(binary, platform).write(jar)`.
 
-To publish a desktop release for several architectures, build each target on its own host. Collect the resulting classifier JARs on the publishing host and declare each additional archive in the owning binding module’s `build.gradle.kts`. For example, a Windows release build can include a JNI archive built on Linux ARM64.
+To publish a desktop release for several architectures, build each target on its own host. Collect the resulting classifier JARs on the publishing host and declare each additional archive in `lib/builder/build.gradle.kts`. For example, a Windows release build can include a JNI archive built on Linux ARM64.
 
 ```kotlin
 val bindingTarget = Attribute.of("com.github.xpenatan.jparser.target", String::class.java)
-configurations.consumable("linuxArm64Natives") {
+project(":lib:bindings:jni").configurations.consumable("linuxArm64Natives") {
     attributes.attribute(bindingTarget, "linux-aarch64")
     outgoing.artifact(file("release-inputs/testlib-jni-0.1.0-linux-aarch64.jar")) {
         classifier = "linux-aarch64"
@@ -64,9 +68,9 @@ For Android, supply one classified JAR per ABI. For example, `testlib-jni-0.1.0-
 Mobile and C++ web tasks are available to project consumers when their targets are selected. To attach their optional classifiers to a Maven publication, pass a comma-separated list in `-PjParserPublishTargets`. Use an OS/ABI or an individual classifier. The following commands show separate build hosts. Android needs the NDK, iOS needs Xcode, and web needs Emscripten.
 
 ```sh
-./gradlew :examples:TestLib:lib:builder:stageJni :examples:TestLib:lib:builder:stageCpp -PjParserPublishTargets=android-arm64-v8a
-./gradlew :examples:TestLib:lib:builder:stageCpp "-PjParserPublishTargets=ios-arm64,ios-simulator-arm64,ios-simulator-x86_64"
-./gradlew :examples:TestLib:lib:builder:stageCpp -PjParserPublishTargets=web-static
+./gradlew :examples:TestLib:lib:builder:jni_stage :examples:TestLib:lib:builder:cpp_stage -PjParserPublishTargets=android-arm64-v8a
+./gradlew :examples:TestLib:lib:builder:cpp_stage "-PjParserPublishTargets=ios-arm64,ios-simulator-arm64,ios-simulator-x86_64"
+./gradlew :examples:TestLib:lib:builder:cpp_stage -PjParserPublishTargets=web-static
 ```
 
 In a standalone C++ launcher, declare `implementation("example.testlib:testlib-cpp:0.1.0")` and set `jParser.nativeTarget`. The consumer plugin selects the corresponding static SDK using Gradle module metadata. Keep the `.module` file alongside the POM and JARs.
@@ -186,11 +190,11 @@ TeaVM loads the Java adapters and registration scripts under `META-INF/jparser/w
 Desktop consumers can depend directly on the host’s desktop JNI or FFM coordinate. Consumers using Java-only adapters can continue to supply a separate native runtime. Web consumers use the `wasm` runtime artifact.
 
 ```powershell
-.\gradlew.bat :examples:TestLib:lib:builder:stageJni
-.\gradlew.bat :examples:TestLib:lib:builder:stageFfm
-.\gradlew.bat :examples:TestLib:lib:builder:stageWeb
-.\gradlew.bat :examples:TestLib:lib:builder:stageNativeStatic
-.\gradlew.bat :examples:TestLib:lib:builder:stageNativeWebStatic
+.\gradlew.bat :examples:TestLib:lib:builder:jni_stage
+.\gradlew.bat :examples:TestLib:lib:builder:ffm_stage
+.\gradlew.bat :examples:TestLib:lib:builder:web_stage
+.\gradlew.bat :examples:TestLib:lib:builder:shared_stage_native_static
+.\gradlew.bat :examples:TestLib:lib:builder:shared_stage_native_web_static
 ```
 
 Run `:verifyExamples` for the per-library game paths, `:gradle-plugin:verifyCombinedNatives` for the combined desktop runs and `:gradle-plugin:verifyPublishedNativePackaging` for an independent game consuming staged Maven artifacts. The included-build check runs TestLib from source and inspects its installed application distribution. The browser checks load each native distribution and repeat the run with a missing payload to exercise error reporting. On desktop TestLib also exercises callbacks, exceptions and data transfer.

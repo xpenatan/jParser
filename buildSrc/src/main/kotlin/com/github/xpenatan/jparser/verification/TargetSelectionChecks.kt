@@ -20,26 +20,43 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             val bindings = directory.resolve("bindings")
             val handwritten = bindings.resolve("jni/src/main/java/demo/manual/User.java")
             val adapters = listOf("jni", "ffm", "cpp", "web")
-            fun verify(name: String, backend: String, scope: String, vararg tasks: String) {
+            fun verify(name: String, backend: String, scope: String, build: String) {
                 val module = ":bindings:$backend"
                 if (module !in modules) modules.add(module)
                 val settings = externalSettings("targets", modules, packages, sample = "manual")
                 directory.resolve("settings.gradle.kts").writeText(settings)
                 directory.resolve("builder/build.gradle.kts").writeText(shared + "    $scope\n}\n")
-                val report = command(directory, gradleCommand(":builder:verifyBindingHeadings") +
-                    listOf(":builder:tasks", "--all", "--console=plain") + tasks.toList())
+                val report = command(directory, gradleCommand(":builder:$build") +
+                    listOf(":builder:shared_verify_binding_headings", ":builder:tasks", "--all", "--console=plain"))
                 directory.parentFile.resolve("$name.log").writeText(report)
                 check(directory.resolve("core/src/main/java/demo/manual/MathLibrary.java").isFile)
+                val bindingJar = bindings.resolve("$backend/build/libs/manual-$backend-0.1.0.jar")
+                JarFile(bindingJar).use { check(it.getEntry("demo/manual/MathLibrary.class") != null) }
+                check(report.contains("> Task :builder:shared_generate_bindings"))
+                check(report.contains("> Task :builder:$build"))
+                check(!report.contains("> Task :builder:publish"))
+                val availableBuilds = report.lineSequence().map { it.substringBefore(" - ") }
+                    .filter { it.matches(Regex("[a-z0-9_]+_build")) }.toSet()
+                check(availableBuilds == setOf(build)) { "$name registered $availableBuilds instead of $build" }
                 for (adapter in adapters) {
                     val enabled = adapter == backend
                     check(generated.resolve(adapter).isDirectory == enabled) { "$name generated the wrong adapters for $adapter" }
                     check(bindings.resolve("$adapter/src/main/java/demo/manual/MathLibrary.java").isFile == enabled)
                     val title = adapter.replaceFirstChar(Char::uppercaseChar)
+                    check(report.contains("> Task :bindings:$adapter:compileJava") == enabled) {
+                        "$name compiled the wrong bindings for $adapter"
+                    }
                     check(report.contains("publish${title}PublicationToStagingRepository") == enabled) {
                         "$name configured incorrect publications for $adapter"
                     }
                 }
-                check(!report.contains("buildNativeWebJs"))
+                check(!report.contains("web_compile_js"))
+                if (backend == "jni" || backend == "ffm") {
+                    check(report.contains("> Task :builder:${backend}_compile_shared"))
+                    val platform = Builder.hostPlatform()
+                    val archive = bindings.resolve("$backend/build/libs/manual-$backend-0.1.0-$platform.jar")
+                    JarFile(archive).use { check(it.getEntry(System.mapLibraryName("manual")) != null) }
+                }
                 if (backend == "web") {
                     check(generated.resolve("web/loaders/wasm/manual.loader.js").isFile)
                     check(!generated.resolve("web/loaders/js").exists())
@@ -50,20 +67,20 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
                         check(jar.getEntry("manual.wasm") != null && jar.getEntry("manual.js") != null)
                     }
                 } else {
-                    check(!report.contains("buildNativeWeb -"))
+                    check(!report.contains("web_compile_wasm -"))
                 }
-                if (backend != "cpp") check(!report.contains("buildNativeWebStatic"))
+                if (backend != "cpp") check(!report.contains("cpp_web_compile_static"))
                 logger.lifecycle("ManualLib selective build $name pass")
             }
 
             // The first build does not even register another binding module.
-            verify("only-jni", "jni", "jni { $os {} }", ":bindings:jni:desktopJar")
+            verify("only-jni", "jni", "jni { $os {} }", "jni_build")
             handwritten.writeText("package demo.manual; class User {}\n")
-            verify("only-ffm", "ffm", "ffm { $os {} }", ":bindings:ffm:desktopJar")
+            verify("only-ffm", "ffm", "ffm { $os {} }", "ffm_build")
             check(handwritten.readText().contains("class User"))
             check(bindings.resolve("jni/build/libs").listFiles().orEmpty().none { it.name.startsWith("manual-jni-0.1.0-$os-") })
-            verify("only-web", "web", "web {}", ":bindings:web:wasmJar")
-            verify("only-cpp-web", "cpp", "cpp { web { staticLibrary() } }", ":bindings:cpp:webStaticJar")
+            verify("only-web", "web", "web {}", "web_build")
+            verify("only-cpp-web", "cpp", "cpp { web { staticLibrary() } }", "cpp_web_build")
             val cpp = bindings.resolve("cpp/build/libs/manual-cpp-0.1.0-web-static.jar")
             JarFile(cpp).use { jar ->
                 for (entry in listOf("lib/libmanual.a", "link-options.txt", "include/math/math.h", "META-INF/jparser/recipes/manual.json"))
@@ -73,12 +90,57 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
                 it.name == "manual-web-0.1.0-js.jar" || it.name == "manual-web-0.1.0-wasm.jar"
             })
 
+            // The task name alone never chooses a CMake configuration.
+            val script = directory.resolve("builder/build.gradle.kts")
+            val options = """cmake("-DCMAKE_BUILD_TYPE=Debug", "-DJPAR_TEST_TOGGLE=ON")"""
+            val blocks = shared + """
+                jni("debug") {
+                    $os {}
+                }
+                jni("release") {
+                    $options
+                    $os { define("NAMED_BLOCK", "1") }
+                }
+                jni("fastMath") {
+                    $os { cmake("-DCMAKE_BUILD_TYPE=Release") }
+                }
+            }
+            """.trimIndent()
+            script.writeText(blocks)
+            val named = command(directory, gradleCommand(":builder:jni_debug_build") +
+                listOf(":builder:jni_release_build", ":builder:jni_fast_math_build", ":builder:jni_stage", "--console=plain"))
+            directory.parentFile.resolve("named-jni.log").writeText(named)
+            check(named.lineSequence().count { it.startsWith("> Task :builder:shared_generate_bindings") } == 1)
+            check(named.lineSequence().count { it.startsWith("> Task :bindings:jni:compileJava") } == 1)
+            for ((name, config) in mapOf("debug" to "Release", "release" to "Debug", "fast_math" to "Release")) {
+                val root = directory.resolve("builder/build")
+                val cmake = root.resolve("cmake/jni_${name}/shared/CMakeLists.txt").readText()
+                check(("NAMED_BLOCK=1" in cmake) == (name == "release"))
+                val sdk = root.resolve("jParser/jni_${name}/shared/sdk.properties")
+                check("configuration=$config" in sdk.readLines()) { "Unexpected CMake configuration for $name" }
+                val classifier = "${Builder.hostPlatform()}-$name"
+                val archive = bindings.resolve("jni/build/libs/manual-jni-0.1.0-$classifier.jar")
+                check(packages.resolve("example/manual/manual-jni/0.1.0/${archive.name}").isFile)
+                JarFile(archive).use { jar ->
+                    check(jar.getEntry(System.mapLibraryName("manual")) != null)
+                    check(jar.manifest.mainAttributes.getValue("JParser-Classifier") == "manual-jni:$classifier")
+                }
+            }
+            val cache = directory.resolve("builder/build/tmp/native/jni_release/shared/objects/CMakeCache.txt")
+            check("JPAR_TEST_TOGGLE:" in cache.readText())
+            script.writeText(blocks.replace(options, ""))
+            val rebuilt = command(directory, gradleCommand(":builder:jni_release_build") + "--console=plain")
+            check("JPAR_TEST_TOGGLE:" !in cache.readText())
+            check("configuration=Release" in directory.resolve("builder/build/jParser/jni_release/shared/sdk.properties").readLines())
+            check(":builder:jni_debug_compile_shared" !in rebuilt && ":builder:jni_fast_math_compile_shared" !in rebuilt)
+            logger.lifecycle("ManualLib independent named JNI builds pass")
+
             val sdk = Builder.library(directory.resolve("builder"), "manual", "demo.manual", "math/math.h")
                 .cpp { it.web { options -> options.sharedLibrary() } }
             val invalid = runCatching { sdk.plan() }.exceptionOrNull()
             check(invalid is IllegalArgumentException && "cpp.web" in invalid.message.orEmpty())
             directory.resolve("builder/build.gradle.kts").writeText(shared + "    cpp { web { sharedLibrary() } }\n}\n")
-            val error = runCatching { command(directory, gradleCommand(":builder:describeBindings")) }.exceptionOrNull()
+            val error = runCatching { command(directory, gradleCommand(":builder:shared_describe_bindings")) }.exceptionOrNull()
             check(error is IllegalStateException && invalid.message!! in error.message.orEmpty()) {
                 "Gradle did not report the SDK error '${invalid.message}'. Received $error"
             }

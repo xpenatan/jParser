@@ -101,9 +101,9 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
         group = "verification"
         description = "Runs TestLib with the published Builder SDK and compares its library and game bindings with Gradle."
         val library = project(":examples:TestLib:lib:builder")
-        val archives = listOf("jni:desktopJar", "ffm:desktopJar", "cpp:staticSdkJar", "web:wasmJar")
-            .map { ":examples:TestLib:lib:bindings:$it" }
-        dependsOn(standaloneGame, library.path + ":generateBindings", "verifyPublishedGamePlugin", archives)
+        val archives = listOf("jni_desktop_jar", "ffm_desktop_jar", "cpp_static_sdk_jar", "web_wasm_jar")
+        val builds = listOf("jni_build", "ffm_build", "cpp_build", "web_build").map { "${library.path}:$it" }
+        dependsOn(standaloneGame, "verifyPublishedGamePlugin", builds)
         doLast {
             val output = standalone.resolve("build/standalone")
             val plan = library.extensions.getByType<JParserExtension>().sdk().plan()
@@ -119,8 +119,8 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
                 val entries = jar.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.sorted().toList()
                 entries to jar.manifest.mainAttributes
             }
-            for (path in archives) {
-                val pluginJar = (tasks.getByPath(path) as Jar).archiveFile.get().asFile
+            for (name in archives) {
+                val pluginJar = (library.tasks.getByName(name) as Jar).archiveFile.get().asFile
                 val sdkJar = output.resolve(pluginJar.name)
                 check(archive(pluginJar) == archive(sdkJar)) { "Different archive entries or manifest for $pluginJar and $sdkJar" }
                 logger.lifecycle("Matched JAR entries and manifest in ${pluginJar.name}")

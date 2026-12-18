@@ -120,17 +120,33 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
         configureLibrary.add { jni { JniScope(it).configure() } }
     }
 
+    fun jni(name: String, configure: JniScope.() -> Unit) {
+        configureLibrary.add { jni(name) { JniScope(it).configure() } }
+    }
+
     fun ffm(configure: DesktopScope<NativeBuildOptions>.() -> Unit) {
         configureLibrary.add { ffm { DesktopScope(it).configure() } }
+    }
+
+    fun ffm(name: String, configure: DesktopScope<NativeBuildOptions>.() -> Unit) {
+        configureLibrary.add { ffm(name) { DesktopScope(it).configure() } }
     }
 
     fun cpp(configure: CppScope.() -> Unit) {
         configureLibrary.add { cpp { CppScope(it).configure() } }
     }
 
+    fun cpp(name: String, configure: CppScope.() -> Unit) {
+        configureLibrary.add { cpp(name) { CppScope(it).configure() } }
+    }
+
     /** Generate the Java browser binding and its Wasm library. */
     fun web(configure: @JParserDsl NativeBuildOptions.() -> Unit = {}) {
         configureLibrary.add { web(configure) }
+    }
+
+    fun web(name: String, configure: @JParserDsl NativeBuildOptions.() -> Unit = {}) {
+        configureLibrary.add { web(name, configure) }
     }
 
     fun prebuiltSdk(directory: Provider<*>, engine: String) {
@@ -164,6 +180,7 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     fun cFlags(vararg values: String) { configureLibrary.add { cFlags(*values) } }
     fun cFlags(variant: NativeVariant, vararg values: String) { configureLibrary.add { cFlags(variant, *values) } }
 
+    fun cmake(vararg arguments: String) { configureLibrary.add { cmake(*arguments) } }
     fun cppStandard(standard: Int) { configureLibrary.add { cppStandard(standard) } }
     fun cppFlags(vararg values: String) { configureLibrary.add { cppFlags(*values) } }
     fun cppFlags(variant: NativeVariant, vararg values: String) { configureLibrary.add { cppFlags(variant, *values) } }

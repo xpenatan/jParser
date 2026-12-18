@@ -8,6 +8,7 @@ import com.github.xpenatan.jparser.builder.LibraryPublication
 import com.github.xpenatan.jparser.builder.ModuleJavaSources
 import com.github.xpenatan.jparser.builder.NativeVariant
 import java.io.File
+import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
@@ -25,7 +26,6 @@ import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.create
-import org.gradle.kotlin.dsl.findByType
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
@@ -56,14 +56,15 @@ private fun Project.configureLibrary(binding: JParserExtension) {
     val core = binding.libraryModule(binding.moduleCoreSuffix.get())
     val coreJava = core.layout.projectDirectory.dir("src/main/java")
     val adapterRoots = selection.sources()
-    tasks.register("describeBindings") {
+    tasks.register("shared_describe_bindings") {
         group = "jParser"
         description = "Show the SDK's selected targets, native inputs and classified outputs."
         val lines = plan.describe()
         doLast { lines.forEach { logger.lifecycle(it) } }
     }
-    val generate = tasks.register<GenerateBindings>("generateBindings") {
+    val generate = tasks.register<GenerateBindings>("shared_generate_bindings") {
         group = "jParser"
+        description = "Generates the common API and all enabled binding sources without compiling them."
         request.set(selection)
         classifiers.set(plan.classifiers())
         for (backend in LibraryBackend.values()) {
@@ -96,7 +97,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                         requires: List<String> = emptyList(), sources: TaskProvider<Jar>? = null) {
         val label = name.replaceFirstChar(Char::uppercaseChar)
         if (name == "recipe" || name.startsWith("native")) {
-            tasks.register<Sync>("assembleJParserSource$label") {
+            tasks.register<Sync>(sourceBundleTask(name)) {
                 from(jar.flatMap { it.archiveFile })
                 rename { "bundle.jar" }
                 into(layout.buildDirectory.dir("jparser-source/$name"))
@@ -130,7 +131,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         }
     }
 
-    fun sourcesJar(part: String, contents: Jar.() -> Unit) = tasks.register<Jar>("${part}SourcesJar") {
+    fun sourcesJar(part: String, contents: Jar.() -> Unit) = tasks.register<Jar>(if (part == "api") "shared_api_sources_jar" else "${part}_sources_jar") {
         archiveBaseName.set("$id-$part")
         archiveClassifier.set("sources")
         contents()
@@ -140,13 +141,13 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         dependsOn(generate)
         from(api.allSource)
     })
-    val recipeJar = tasks.register<Jar>("recipeJar") {
+    val recipeJar = tasks.register<Jar>("shared_recipe_jar") {
         archiveBaseName.set(reference.recipeArtifact)
         dependsOn(generate)
         includeArchive(artifacts.get().recipe())
     }
     publishArtifact("recipe", reference.recipeArtifact, recipeJar)
-    val headersJar = tasks.register<Jar>("headersJar") {
+    val headersJar = tasks.register<Jar>("shared_headers_jar") {
         archiveBaseName.set("$id-headers")
         dependsOn(generate)
         includeArchive(artifacts.get().headers())
@@ -177,24 +178,25 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             dependencySdks.from(classpath)
             hostPlatform.set(platform)
         }
-        val projectFiles = tasks.register<GenerateCMake>("generateCMake$label") {
-            group = "jParser"
+        val projectFiles = tasks.register<GenerateCMake>(nativeRequest.taskName("generate_cmake")) {
+            group = "jParser CMake"
             description = "Writes the configured $label CMake project for $id."
             nativeInputs()
             destination.fileValue(nativeRequest.project())
         }
-        val task = tasks.register<NativeBuild>("buildNative$label") {
-            group = "jParser"
+        val task = tasks.register<NativeBuild>(nativeRequest.producerTask()) {
+            group = "jParser native"
             description = "Builds the $label native SDK for $id."
             nativeInputs()
             cmakeProject.set(projectFiles.flatMap { it.destination })
             workDirectory.fileValue(nativeRequest.work())
             destination.fileValue(nativeRequest.install())
         }
+        if (nativeRequest.blockName().isNotEmpty()) continue
         nativeTasks[label] = task
         if (mode != "web") {
             val artifact = "$id-$component"
-            val jar = tasks.register<Jar>("native${label}Jar") {
+            val jar = tasks.register<Jar>(nativeRequest.taskName("package") + "_sdk") {
                 archiveBaseName.set(artifact)
                 from(task.flatMap { it.destination })
             }
@@ -207,8 +209,12 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         val target = backend.directory
         val owner = binding.adapterModule(backend)
         owner.pluginManager.apply("java-library")
-        val sets = owner.extensions.getByType<JavaPluginExtension>().sourceSets
-        val source = if (owner == builder) sets.create(target) else sets.getByName("main")
+        val java = owner.extensions.getByType<JavaPluginExtension>()
+        if (owner != builder) {
+            java.sourceCompatibility = JavaVersion.toVersion(backend.javaRelease)
+            java.targetCompatibility = java.sourceCompatibility
+        }
+        val source = if (owner == builder) java.sourceSets.create(target) else java.sourceSets.getByName("main")
         val adapterRoot = adapterRoots.getValue(backend)
         if (adapterRoot !in source.java.srcDirs) source.java.srcDir(adapterRoot)
         owner.tasks.named<JavaCompile>(source.compileJavaTaskName) {
@@ -232,7 +238,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         runtime.forEach { owner.dependencies.add(source.implementationConfigurationName, it) }
 
         val artifact = "$id-$target"
-        val jar = if (owner == builder) tasks.register<Jar>("${target}Jar") { from(source.output) } else owner.tasks.named<Jar>("jar")
+        val jar = if (owner == builder) tasks.register<Jar>("${target}_jar") { from(source.output) } else owner.tasks.named<Jar>("jar")
         jar.configure {
             archiveBaseName.set(artifact)
             if (backend == LibraryBackend.CPP) from(generatedSources("cpp/native")) { into("native") }
@@ -270,22 +276,21 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                 else skip()
             }
         }
-        fun publishNativeVariant(elements: Configuration) {
+        val payloads = plan.payloads(backend)
+        fun publishNativeVariant(classifier: String, elements: Configuration) {
             val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
             val sharedTarget = if (backend == LibraryBackend.CPP) "$platform-shared" else platform
-            if ((desktop || backend == LibraryBackend.CPP) && elements.attributes.getAttribute(bindingTarget) == sharedTarget) {
-                val imported = plan.requests().firstOrNull {
-                    it.platform() == platform && it.variant() == NativeVariant.SHARED && backend in it.backends()
-                }?.build()?.prebuilt.orEmpty()
+            val payload = payloads.firstOrNull { it.classifier() == classifier }
+            if ((desktop || backend == LibraryBackend.CPP) && payload?.baseClassifier() == sharedTarget) {
+                val imported = plan.requests().first { it.producerTask() == payload.producerTask() }.build().prebuilt
                 if (imported["kind"] == "shared") {
                     val binary = builder.file(imported.getValue("file"))
-                    val dependency = tasks.register<Jar>("${target}PrebuiltJar") {
+                    val dependency = tasks.register<Jar>("${blockPrefix(target, payload.blockName())}_prebuilt_jar") {
                         archiveBaseName.set(artifact)
-                        archiveClassifier.set("$sharedTarget-prebuilt")
+                        archiveClassifier.set("$classifier-prebuilt")
                         includeArchive(plan.artifacts().prebuiltRuntime(binary, platform))
                     }
                     elements.outgoing.artifact(dependency)
-                    owner.tasks.named("assemble") { dependsOn(dependency) }
                 }
             }
             configureVariant(elements, Usage.JAVA_RUNTIME, desktop, if (desktop) requirements + runtime else upstream)
@@ -295,42 +300,43 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             }
         }
         if (owner != builder) evaluationDependsOn(owner.path)
-        val archives = owner.extensions.findByType<BindingArchives>()
+        val variants = owner.configurations.filter {
+            it.isCanBeConsumed && (owner != builder || it.name.startsWith("${target}Native-"))
+        }.mapNotNull { elements ->
+            val classifier = elements.attributes.getAttribute(bindingTarget)
+            if (classifier == null || classifier == bindingsOnly) null else classifier to elements
+        }.toMap().toMutableMap()
         val optional = mutableSetOf<String>()
-        if (owner == builder || archives != null) {
-            for (payload in plan.payloads(backend)) {
-                val classifier = payload.classifier()
-                val artifactJar = archives?.register?.invoke(payload) ?: tasks.register<Jar>(
-                    target + payload.name().replaceFirstChar(Char::uppercaseChar) + "Jar"
-                ) {
-                    archiveBaseName.set(payload.artifact())
-                    archiveClassifier.set(classifier)
-                    includeArchive(payload.archive())
-                }
-                artifactJar.configure {
-                    group = "build"
-                    dependsOn(builder.tasks.named(payload.producerTask()))
-                }
-                val elements = if (owner == builder) "${target}Native-${classifier}Elements" else "${payload.name()}Natives"
-                owner.configurations.consumable(elements) {
-                    attributes.attribute(bindingTarget, classifier)
-                    outgoing.artifact(artifactJar)
-                }.get()
-                if (payload.optional() && payload.platform() !in additionalTargets && classifier !in additionalTargets) {
-                    optional += classifier
-                } else owner.tasks.named("assemble") { dependsOn(artifactJar) }
+        for (payload in payloads) {
+            val classifier = payload.classifier()
+            if (payload.optional() && payload.platform() !in additionalTargets && classifier !in additionalTargets) {
+                optional += classifier
             }
-        }
-        for (elements in owner.configurations.toList()) {
-            val requestedTarget = elements.attributes.getAttribute(bindingTarget)
-            if (elements.isCanBeConsumed && requestedTarget != null && requestedTarget != bindingsOnly &&
-                (owner != builder || elements.name.startsWith("${target}Native-"))) {
-                if (requestedTarget in optional) {
-                    val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
-                    configureVariant(elements, Usage.JAVA_RUNTIME, desktop, if (desktop) requirements + runtime else upstream)
-                } else publishNativeVariant(elements)
+            // A builder can supply an imported or custom variant in place of a default archive.
+            if (classifier in variants) continue
+            val producer = tasks.named(payload.producerTask())
+            val block = blockPrefix(target, payload.blockName())
+            val suffix = if (payload.optional()) payload.baseClassifier().taskSuffix() else payload.name().taskSuffix()
+            val archive = tasks.register<Jar>("${block}_${suffix}_jar") {
+                dependsOn(producer)
+                destinationDirectory.set(owner.layout.buildDirectory.dir("libs"))
+                archiveBaseName.set(payload.artifact())
+                archiveClassifier.set(classifier)
+                includeArchive(payload.archive())
             }
+            val elements = if (owner == builder || payload.blockName().isNotEmpty()) "${target}Native-${classifier}Elements" else "${payload.name()}Natives"
+            variants[classifier] = owner.configurations.consumable(elements) {
+                attributes.attribute(bindingTarget, classifier)
+                outgoing.artifact(archive)
+            }.get()
         }
+        for ((classifier, elements) in variants) {
+            if (classifier in optional) {
+                val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
+                configureVariant(elements, Usage.JAVA_RUNTIME, desktop, if (desktop) requirements + runtime else upstream)
+            } else publishNativeVariant(classifier, elements)
+        }
+        registerBindingBuilds(target, apiJar, jar, payloads, variants)
         extensions.getByType<PublishingExtension>().publications.create<MavenPublication>(target) {
             groupId = publicationGroup
             artifactId = artifact
@@ -338,15 +344,16 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             artifact(sourcesJar(target) { dependsOn(generate); includeArchive(artifacts.get().sources(backend)) })
         }
     }
-    val sourceOwners = listOf(core to coreJava.asFile) + adapterRoots.map { (backend, root) -> binding.adapterModule(backend) to root }
-    for ((owner, roots) in sourceOwners.groupBy({ it.first }, { it.second })) {
-        val cleanSources = owner.tasks.register<Delete>("cleanGeneratedBindings") {
-            description = "Removes Java sources generated by jParser for $id in this module."
-            delete(provider { roots.flatMap { ModuleJavaSources.ownedFiles(id, it) } })
+    fun cleanBindings(owner: Project, block: String, root: File) {
+        val cleanSources = tasks.register<Delete>("${block}_clean_bindings") {
+            description = "Removes the $block Java sources generated by jParser for $id."
+            delete(provider { ModuleJavaSources.ownedFiles(id, root) })
         }
-        owner.tasks.named("clean") { dependsOn(cleanSources) }
-        if (owner != builder) tasks.named("clean") { dependsOn(cleanSources) }
+        tasks.named("clean") { dependsOn(cleanSources) }
+        if (owner != builder) owner.tasks.named("clean") { dependsOn(cleanSources) }
     }
+    cleanBindings(core, "shared", coreJava.asFile)
+    for ((backend, root) in adapterRoots) cleanBindings(binding.adapterModule(backend), backend.directory, root)
 
     // Publish the desktop runtime separately from the Java binding classes.
     for (mode in listOf(NativeVariant.SHARED, NativeVariant.SHARED_DEBUG)) {
@@ -354,7 +361,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         val name = if (debug) "runtimeDesktopDebug" else "runtimeDesktop"
         val artifact = "$id-runtime-$platform" + if (debug) "-debug" else ""
         val build = nativeTasks[mode.taskSuffix] ?: continue
-        val runtime = tasks.register<Jar>("${name}Jar") {
+        val runtime = tasks.register<Jar>("shared_${name.taskSuffix()}_jar") {
             archiveBaseName.set(artifact)
             dependsOn(build)
             includeArchive(artifacts.get().desktopRuntime(build.get().destination.get().asFile))
@@ -363,10 +370,10 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         publishArtifact(name, artifact, runtime, requires)
     }
     core.tasks.named<JavaCompile>("compileJava") { options.release.set(LibraryArtifacts.API_RELEASE) }
-    tasks.register<CheckBindings>("verifyBindingHeadings") {
+    tasks.register<CheckBindings>("shared_verify_binding_headings") {
         generated.set(output)
         adapterSources.set(adapterRoots)
-        for (backend in backends) publishedSources.from(tasks.named<Jar>("${backend.directory}SourcesJar").flatMap { it.archiveFile })
+        for (backend in backends) publishedSources.from(tasks.named<Jar>("${backend.directory}_sources_jar").flatMap { it.archiveFile })
     }
 
     val published = extensions.getByType<PublishingExtension>().publications.names
@@ -374,22 +381,22 @@ private fun Project.configureLibrary(binding: JParserExtension) {
     fun stage(name: String, publications: List<String>) {
         val enabled = publications.filter { it in published }
         if (enabled.none { it !in listOf("api", "headers", "recipe") }) return
-        stages += tasks.register("stage$name") {
+        stages += tasks.register(name) {
             group = "publishing"
             dependsOn(enabled.map { "publish${it.replaceFirstChar(Char::uppercaseChar)}PublicationToStagingRepository" })
         }
     }
     for (mode in listOf("Static", "Shared", "StaticDebug", "SharedDebug", "WebStatic")) {
-        stage("Native$mode", listOf("api", "recipe", "headers", "native$mode"))
+        stage("shared_stage_native_${mode.taskSuffix()}", listOf("api", "recipe", "headers", "native$mode"))
     }
-    if (LibraryBackend.JNI in backends) stage("Jni", listOf("api", "jni", "runtimeDesktop", "nativeShared"))
-    if (LibraryBackend.FFM in backends) stage("Ffm", listOf("api", "ffm", "runtimeDesktop", "nativeShared"))
-    if (LibraryBackend.WEB in backends) stage("Web", listOf("api", "web", "headers"))
-    stage("Cpp", listOf("api", "recipe", "cpp"))
+    if (LibraryBackend.JNI in backends) stage("jni_stage", listOf("api", "jni", "runtimeDesktop", "nativeShared"))
+    if (LibraryBackend.FFM in backends) stage("ffm_stage", listOf("api", "ffm", "runtimeDesktop", "nativeShared"))
+    if (LibraryBackend.WEB in backends) stage("web_stage", listOf("api", "web", "headers"))
+    stage("cpp_stage", listOf("api", "recipe", "cpp"))
     val release = listOf("api", "recipe", "headers", "nativeStatic", "nativeShared")
-    stage("NativeReleaseSdk", release)
-    stage("NativeSdk", release + listOf("nativeStaticDebug", "nativeSharedDebug", "runtimeDesktopDebug"))
-    tasks.register("stageLibrary") {
+    stage("shared_stage_native_release_sdk", release)
+    stage("shared_stage_native_sdk", release + listOf("nativeStaticDebug", "nativeSharedDebug", "runtimeDesktopDebug"))
+    tasks.register("shared_stage_library") {
         group = "publishing"
         dependsOn(stages)
     }

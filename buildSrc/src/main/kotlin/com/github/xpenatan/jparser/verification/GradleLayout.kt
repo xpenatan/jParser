@@ -29,6 +29,11 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
         val libraryPaths = project(":examples").subprojects.filter { it.name == "builder" }.flatMap { builder ->
             libraryModules.map { "${builder.parent!!.path}:$it" }
         }
+        // Core and the generated binding modules should expose the same standard Java lifecycle.
+        val bindingTasks = libraryPaths.filter { ":bindings:" in it }.associateWith { path ->
+            val core = rootProject.project(path.substringBefore(":bindings:") + ":core")
+            rootProject.project(path).tasks.names - core.tasks.names
+        }.filterValues { it.isNotEmpty() }
         val libraryPlatforms = project(":examples").subprojects.filter { it.name == "builder" }.map { it.parent!!.file("platform") }
         val launcherPaths = exampleGames.flatMap { example ->
             listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "android:jni", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
@@ -76,6 +81,7 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
             }
             check(exampleTests.isEmpty) { "Exercise examples through their main launchers. Found example test sources: ${exampleTests.files}" }
             check(repeatedNames.isEmpty()) { "Example modules repeat a parent name: ${repeatedNames.joinToString()}" }
+            check(bindingTasks.isEmpty()) { "Register binding tasks in the library builder. Found $bindingTasks" }
             for ((projectPath, script) in required) {
                 val expected = rootDir.resolve(projectPath.drop(1).replace(':', '/')).resolve("build.gradle.kts")
                 check(script.isFile && script == expected) { "$projectPath must use $expected" }

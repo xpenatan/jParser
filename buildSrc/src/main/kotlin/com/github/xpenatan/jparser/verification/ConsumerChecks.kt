@@ -20,15 +20,15 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val isolatedGame = gameWorkspace("prepareIsolatedGame", publishedGame,
         platforms = listOf("desktop/jni", "desktop/ffm", "web/js", "web/wasm", "desktop/cpp"))
     externalTask(project, "preparePublishedGameStaticSdk", publishedGame, ":platform:desktop:cpp:prepareJNativeStaticSdk",
-        isolatedGame, ":examples:TestLib:lib:builder:stageNativeStatic")
+        isolatedGame, ":examples:TestLib:lib:builder:shared_stage_native_static")
     val publishedJni = externalTask(project, "verifyPublishedTestLibJni", publishedGame, ":platform:desktop:jni:run",
-        isolatedGame, ":examples:TestLib:lib:builder:stageJni")
+        isolatedGame, ":examples:TestLib:lib:builder:jni_stage")
     val publishedFfm = externalTask(project, "verifyPublishedTestLibFfm", publishedGame, ":platform:desktop:ffm:run",
-        isolatedGame, ":examples:TestLib:lib:builder:stageFfm")
+        isolatedGame, ":examples:TestLib:lib:builder:ffm_stage")
     fun publishedBrowser(target: String): TaskProvider<JavaExec> {
         val title = "TestLibWeb" + target.replaceFirstChar(Char::uppercaseChar)
         val build = externalTask(project, "assemblePublished$title", publishedGame, ":platform:web:$target:assembleWeb",
-            isolatedGame, ":examples:TestLib:lib:builder:stageWeb")
+            isolatedGame, ":examples:TestLib:lib:builder:web_stage")
         return browserCheck(project, "verifyPublished$title", build, target, publishedGame.resolve("platform/web/$target/build/dist/run"))
     }
     val publishedJs = publishedBrowser("js")
@@ -40,7 +40,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val webGame = webCpp.resolve("game")
     val prepareWebLibrary = libraryWorkspace("prepareWebCppLibrary", webLibrary, packages = webRepo)
     val prepareWebGame = gameWorkspace("prepareWebCppGame", webGame, webRepo, platforms = listOf("web/cpp"))
-    val stageWebCpp = externalTask(project, "stagePublishedTestLibWebCpp", webLibrary, ":builder:stageCpp", prepareWebLibrary)
+    val stageWebCpp = externalTask(project, "stagePublishedTestLibWebCpp", webLibrary, ":builder:cpp_stage", prepareWebLibrary)
     stageWebCpp.configure { args("-PjParserPublishTargets=web-static") }
     val webApp = externalTask(project, "assemblePublishedTestLibWebCpp", webGame, ":platform:web:cpp:assembleWeb",
         prepareWebGame, stageWebCpp)
@@ -51,7 +51,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         val adapter = backend.replaceFirstChar(Char::uppercaseChar)
         val builder = ":examples:TestLib:lib:builder:"
         externalTask(project, "verifyPublishedCombinedDesktop$adapter", publishedGame, ":platform:desktop:$backend:runCombined",
-            isolatedGame, builder + "stage" + adapter, builder + "stageNativeStatic")
+            isolatedGame, builder + "${backend}_stage", builder + "shared_stage_native_static")
     }
     val publishedSharedWebGame = qa.resolve("published/shared-web")
     val publishedSharedWebInputs = gameWorkspace("preparePublishedSharedWeb", publishedSharedWebGame,
@@ -60,7 +60,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         ":platform:web:js:assembleWeb", publishedSharedWebInputs)
     publishedSharedWeb.configure {
         args(":platform:web:wasm:assembleWeb")
-        dependsOn(listOf("libA", "libB", "libC", "libD").map { ":examples:SharedLib:$it:builder:stageWeb" })
+        dependsOn(listOf("libA", "libB", "libC", "libD").map { ":examples:SharedLib:$it:builder:web_stage" })
     }
     val publishedSharedBrowsers = listOf("js", "wasm").map { target ->
         browserCheck(project, "verifyPublishedSharedWeb" + target.replaceFirstChar(Char::uppercaseChar), publishedSharedWeb,
@@ -69,7 +69,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     tasks.register("verifyPublishedNativePackaging") {
         group = "verification"
         dependsOn(publishedSharedBrowsers, publishedCombined, publishedJni, publishedFfm, publishedJs, publishedWasm, publishedCppWeb, "verifyDesktopJniProjectDependency")
-        dependsOn(":examples:TestLib:lib:builder:stageNativeWebStatic", ":examples:TestLib:lib:builder:stageCpp")
+        dependsOn(":examples:TestLib:lib:builder:shared_stage_native_web_static", ":examples:TestLib:lib:builder:cpp_stage")
         doLast {
             val platform = com.github.xpenatan.jparser.builder.Builder.hostPlatform()
             val version = "0.1.0"
@@ -81,6 +81,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             fun entries(id: String) = JarFile(artifact(id, "jar")).use { jar ->
                 jar.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.toList()
             }
+            val builder = project(":examples:TestLib:lib:builder")
             for (backend in listOf("jni", "ffm")) {
                 val id = "testlib-$backend"
                 val files = entries(id)
@@ -92,16 +93,14 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 val pom = artifact(id, "pom").readText()
                 check("<artifactId>core</artifactId>" !in pom) { "$id depends on the compile-only core" }
                 check("testlib-runtime-" !in pom && "testlib-native-" !in pom) { "Unexpected native dependency in $id" }
-                val module = project(":examples:TestLib:lib:bindings:$backend")
                 val classifier = "$id-$version-$platform.jar"
                 val hostJar = repo.resolve("$id/$version/$classifier")
-                check(Files.mismatch(module.tasks.named<Jar>("desktopJar").get().archiveFile.get().asFile.toPath(), hostJar.toPath()) == -1L)
+                check(Files.mismatch(builder.tasks.named<Jar>("${backend}_desktop_jar").get().archiveFile.get().asFile.toPath(), hostJar.toPath()) == -1L)
                 check(payload(hostJar) == listOf(nativeName))
             }
             check("native/jp_demo_testlib_testlib.h" in entries("testlib-cpp"))
             for (linkage in listOf("static", "shared")) {
-                val cpp = project(":examples:TestLib:lib:bindings:cpp")
-                val jar = cpp.tasks.named<Jar>("${linkage}SdkJar").get().archiveFile.get().asFile
+                val jar = builder.tasks.named<Jar>("cpp_${linkage}_sdk_jar").get().archiveFile.get().asFile
                 val published = repo.resolve("testlib-cpp/$version/testlib-cpp-$version-$platform-$linkage.jar")
                 check(Files.mismatch(jar.toPath(), published.toPath()) == -1L)
                 if (linkage == "shared") {
@@ -115,9 +114,8 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 }
             }
             val desktop = entries("testlib-runtime-$platform")
-            val module = project(":examples:TestLib:lib:bindings:web")
-            check("jsJar" !in module.tasks.names)
-            val jar = module.tasks.named<Jar>("wasmJar").get().archiveFile.get().asFile
+            check("web_js_jar" !in builder.tasks.names)
+            val jar = builder.tasks.named<Jar>("web_wasm_jar").get().archiveFile.get().asFile
             val staged = repo.resolve("testlib-web/$version/testlib-web-$version-wasm.jar")
             check(Files.mismatch(jar.toPath(), staged.toPath()) == -1L)
             val web = payload(jar)
@@ -133,9 +131,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val manualGame = qa.resolve("manual/game")
     val manualInputs = gameWorkspace("preparePublishedManualGame", manualGame, platforms = listOf("desktop/cpp"), sample = "manual")
     val publishedManual = externalTask(project, "verifyPublishedManualJNative", manualGame, ":platform:desktop:cpp:runJNativeStatic",
-        manualInputs, ":examples:ManualLib:lib:builder:stageNativeStatic")
+        manualInputs, ":examples:ManualLib:lib:builder:shared_stage_native_static")
     val publishedManualShared = externalTask(project, "verifyPublishedManualJNativeShared", manualGame, ":platform:desktop:cpp:runJNativeShared",
-        manualInputs, ":examples:ManualLib:lib:builder:stageNativeShared")
+        manualInputs, ":examples:ManualLib:lib:builder:shared_stage_native_shared")
     tasks.named("verifyBindingsWithoutIdl") { dependsOn(publishedManual, publishedManualShared) }
 
     val sourceLibrary = qa.resolve("source/lib")
@@ -187,7 +185,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     tasks.named("verifyPublishedNativePackaging") { dependsOn(combinedFromSource) }
 
-    val sourceTask = externalTask(project, "verifyPublishedBuilderPlugin", sourceLibrary, ":builder:generateBindings", sourceInputs)
+    val sourceTask = externalTask(project, "verifyPublishedBuilderPlugin", sourceLibrary, ":builder:shared_generate_bindings", sourceInputs)
     val sourceJni = externalTask(project, "verifyDesktopJniProjectDependency", combinedSourceGame,
         ":platform:desktop:jni:run", combinedSourceInputs, sourceInputs)
     sourceJni.configure {
@@ -242,32 +240,28 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                     bindingsModulePath.set("adapters")
                     emscriptenDirectory.set(layout.buildDirectory.dir("browser"))
                 }
-            """.trimIndent() + "\n")
-            customLibrary.resolve("adapters/jni/build.gradle.kts").appendText("\n" + """
-                configurations.consumable("additionalDesktopNatives") {
-                    attributes.attribute(com.github.xpenatan.jparser.gradle.bindingTarget, "$foreignTarget")
-                    outgoing.artifact(file("../../imports/${importedJni.name}")) { classifier = "$foreignTarget" }
-                }
-            """.trimIndent())
-            customLibrary.resolve("adapters/web/build.gradle.kts").writeText("""
-                plugins { `java-library` }
 
-                val wasmJar = tasks.register<Jar>("wasmJar") {
-                    dependsOn(":builder:buildNativeWeb")
+                project(":adapters:jni").configurations.consumable("additionalDesktopNatives") {
+                    attributes.attribute(com.github.xpenatan.jparser.gradle.bindingTarget, "$foreignTarget")
+                    outgoing.artifact(rootProject.file("imports/${importedJni.name}")) { classifier = "$foreignTarget" }
+                }
+
+                val wasmJar = tasks.register<Jar>("web_browser_jar") {
+                    dependsOn(":builder:web_compile_wasm")
                     archiveBaseName.set("manual-web")
                     archiveClassifier.set("browser-wasm")
-                    from(project(":builder").layout.buildDirectory.dir("browser/web_wasm/lib")) { include("manual.js", "manual.wasm") }
+                    from(layout.buildDirectory.dir("browser/web_wasm/lib")) { include("manual.js", "manual.wasm") }
                 }
-                configurations.consumable("wasmNatives") {
+                project(":adapters:web").configurations.consumable("wasmNatives") {
                     attributes.attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "wasm")
                     outgoing.artifact(wasmJar)
                 }
             """.trimIndent())
         }
     }
-    val verifyCustomLayout = externalTask(project, "verifyCustomLibraryLayout", customLibrary, ":builder:stageWeb", customLayoutInputs)
+    val verifyCustomLayout = externalTask(project, "verifyCustomLibraryLayout", customLibrary, ":builder:web_stage", customLayoutInputs)
     verifyCustomLayout.configure {
-        args("--configure-on-demand", ":game:run", ":builder:stageJni", ":adapters:ffm:desktopJar", ":builder:buildNativeWeb", ":core:jar", ":adapters:jni:jar", ":adapters:ffm:jar")
+        args("--configure-on-demand", ":game:run", ":builder:jni_stage", ":builder:jni_build", ":builder:ffm_build", ":builder:web_build")
         doLast {
             val web = customRepository.resolve("example/manual/manual-web/0.1.0")
             val webVariants = JsonParser.parseString(web.resolve("manual-web-0.1.0.module").readText())
@@ -319,9 +313,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             """.trimIndent())
         }
     }
-    val verifyTestLibLayout = externalTask(project, "verifyTestLibModuleLayout", mixedLibrary, ":bindings:TestLib-jni:jar", mixedInputs)
+    val verifyTestLibLayout = externalTask(project, "verifyTestLibModuleLayout", mixedLibrary, ":builder:jni_build", mixedInputs)
     verifyTestLibLayout.configure {
-        args(":bindings:ffm:jar", ":bindings:browser:wasmJar")
+        args(":builder:ffm_build", ":builder:web_build")
         doLast {
             check(mixedLibrary.resolve("bindings/web/build/emscripten/web_wasm/lib/testlib.wasm").isFile)
             for ((module, adapter) in mapOf("bindings/jni" to "Jni", "bindings/ffm" to "Ffm")) {
@@ -457,7 +451,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val engineBuild = verificationBuild.resolve("prebuilt")
     val configureEngine = tasks.register<Exec>("configurePrebuiltTestLibEngine") {
         val builder = project(":examples:TestLib:lib:builder")
-        dependsOn(builder.path + ":generateBindings")
+        dependsOn(builder.path + ":shared_generate_bindings")
         commandLine("cmake", "-S", builder.file("src/main/cpp/engine"), "-B", engineBuild, "-DCMAKE_BUILD_TYPE=Release",
             "-DTESTLIB_SOURCES=" + builder.file("src/main/cpp/source/TestLib").invariantSeparatorsPath,
             "-DJPARSER_INCLUDE_DIR=" + builder.layout.buildDirectory.dir("generated/jparser/abi/include").get().asFile.invariantSeparatorsPath)
@@ -475,9 +469,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val binaryInputs = libraryWorkspace("preparePrebuiltLibrary", binaryLibrary, packages = binaryRepo, prebuilt = engineSdk)
     val prebuiltInputs = tasks.register("preparePrebuiltTestLib") { dependsOn(installEngine, binaryInputs) }
     val binaryConsumer = gameWorkspace("prepareBinaryConsumer", binaryGame, binaryRepo)
-    val stageJni = externalTask(project, "stagePrebuiltTestLibJni", binaryLibrary, ":builder:stageJni", prebuiltInputs)
-    val stageShared = externalTask(project, "stagePrebuiltTestLibSharedSdk", binaryLibrary, ":builder:stageNativeShared", stageJni)
-    val stageStatic = externalTask(project, "stagePrebuiltTestLibStaticSdk", binaryLibrary, ":builder:stageNativeStatic", stageShared)
+    val stageJni = externalTask(project, "stagePrebuiltTestLibJni", binaryLibrary, ":builder:jni_stage", prebuiltInputs)
+    val stageShared = externalTask(project, "stagePrebuiltTestLibSharedSdk", binaryLibrary, ":builder:shared_stage_native_shared", stageJni)
+    val stageStatic = externalTask(project, "stagePrebuiltTestLibStaticSdk", binaryLibrary, ":builder:shared_stage_native_static", stageShared)
     val binaryJvm = externalTask(project, "verifyPrebuiltTestLibJni", binaryGame, ":platform:desktop:jni:run", stageJni, binaryConsumer)
     val binaryStaticGame = externalTask(project, "verifyPrebuiltTestLibStatic", binaryGame, cppTask + "runJNativeStatic", stageStatic, binaryConsumer)
     val binarySharedGame = externalTask(project, "verifyPrebuiltTestLibShared", binaryGame, cppTask + "runJNativeShared", stageShared, binaryConsumer)
@@ -544,7 +538,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 val log = build("after.log")
                 val firstEdit = digest(binary)
                 check(firstEdit != oldBinary && digest(adapter) == oldAdapter && adapterDigests() == oldAdapterJars)
-                for (task in listOf(":generateBindings", ":generateJNativeBindings", ":platform:desktop:cpp:compileJava")) {
+                for (task in listOf(":shared_generate_bindings", ":generateJNativeBindings", ":platform:desktop:cpp:compileJava")) {
                     check("$task UP-TO-DATE" in log) { "$task reran after a native-only edit; see $edit/after.log" }
                 }
                 extra.writeText("bool rejectDelta(int delta) { return delta == -987654320; }\n")
@@ -580,16 +574,16 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     for (mode in modes) {
         val archives = listOf("libA", "libB", "libC", "libD").flatMap { library ->
             val builder = ":examples:SharedLib:$library:builder"
-            if (mode == "Shared" || library == "libD") listOf("$builder:stageCpp", "$builder:stageNativeShared")
-            else listOf("$builder:stageCpp")
+            if (mode == "Shared" || library == "libD") listOf("$builder:cpp_stage", "$builder:shared_stage_native_shared")
+            else listOf("$builder:cpp_stage")
         }
         externalTask(project, "verifySharedLibJNative$mode", sharedNativeGame, cppTask + "runJNative$mode", sharedGameInputs, archives)
     }
     val allStaticGame = qa.resolve("cpp-classifiers")
     val allStaticInputs = gameWorkspace("prepareAllStaticGame", allStaticGame, platforms = listOf("desktop/cpp"), sample = "shared")
-    val cppPublications = listOf("libA", "libB", "libC", "libD").map { ":examples:SharedLib:$it:builder:stageCpp" }
+    val cppPublications = listOf("libA", "libB", "libC", "libD").map { ":examples:SharedLib:$it:builder:cpp_stage" }
     val mixedClassifiers = externalTask(project, "verifyPublishedCppMixedClassifiers", allStaticGame, cppTask + "runJNativeStatic",
-        allStaticInputs, cppPublications, ":examples:SharedLib:libD:builder:stageNativeShared")
+        allStaticInputs, cppPublications, ":examples:SharedLib:libD:builder:shared_stage_native_shared")
     mixedClassifiers.configure {
         doLast {
             val dist = allStaticGame.resolve("platform/desktop/cpp/build/dist/jnative-static")

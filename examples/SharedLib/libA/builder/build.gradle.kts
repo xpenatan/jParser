@@ -21,6 +21,22 @@ jParser {
         android {}
     }
 
+    jni("debug") {
+        cmake("-DCMAKE_BUILD_TYPE=Debug")
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    jni("release") {
+        cmake("-DCMAKE_BUILD_TYPE=Release")
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
     ffm {
         windows {}
         linux {}

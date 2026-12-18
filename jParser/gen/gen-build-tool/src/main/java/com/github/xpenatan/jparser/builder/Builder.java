@@ -84,11 +84,31 @@ public final class Builder {
 
     public Builder shared(Consumer<Builder> configure) { targets(); configure.accept(this); return this; }
     public Builder jni(Consumer<LibraryTargets.Jni> configure) { configure.accept(targets().jni); return this; }
+    public Builder jni(String name, Consumer<LibraryTargets.Jni> configure) {
+        configure.accept(targets().named(LibraryBackend.JNI, name, new LibraryTargets.Jni()));
+        return this;
+    }
+
     public Builder ffm(Consumer<LibraryTargets.Desktop<NativeBuildOptions>> configure) { configure.accept(targets().ffm); return this; }
+    public Builder ffm(String name, Consumer<LibraryTargets.Desktop<NativeBuildOptions>> configure) {
+        configure.accept(targets().named(LibraryBackend.FFM, name, new LibraryTargets.Desktop<>(NativeBuildOptions::new)));
+        return this;
+    }
+
     public Builder cpp(Consumer<LibraryTargets.Cpp> configure) { configure.accept(targets().cpp); return this; }
+    public Builder cpp(String name, Consumer<LibraryTargets.Cpp> configure) {
+        configure.accept(targets().named(LibraryBackend.CPP, name, new LibraryTargets.Cpp()));
+        return this;
+    }
+
     /** Generate the Java browser binding and its Emscripten Wasm library. */
     public Builder web() { return web(options -> {}); }
     public Builder web(Consumer<NativeBuildOptions> configure) { targets().web.select("web", configure); return this; }
+
+    public Builder web(String name, Consumer<NativeBuildOptions> configure) {
+        targets().named(LibraryBackend.WEB, name, new LibraryTargets.Scope<>(NativeBuildOptions::new)).select("web", configure);
+        return this;
+    }
 
     public LibraryPlan plan() {
         if (targets != null) nativeBuilds.checkTargetScopes();
@@ -147,6 +167,12 @@ public final class Builder {
 
     public Builder define(NativeVariant variant, String name, String value) {
         nativeBuilds.legacyVariant(variant, options -> options.define(name, value));
+        return this;
+    }
+
+    /** Pass CMake cache definitions to every target. */
+    public Builder cmake(String... arguments) {
+        nativeBuilds.common(options -> options.cmake(arguments));
         return this;
     }
 
@@ -391,7 +417,7 @@ public final class Builder {
     }
 
     private LibraryPlan.Request hostRequest(NativeVariant variant) {
-        var requests = plan().requests().stream().filter(r -> r.variant() == variant && !r.mobile()).toList();
+        var requests = plan().requests().stream().filter(r -> r.blockName().isEmpty() && r.variant() == variant && !r.mobile()).toList();
         if (requests.size() != 1) throw new IllegalArgumentException("No unique " + variant
                 + " request. Select a target through plan().require(...)");
         return requests.get(0);
@@ -407,7 +433,7 @@ public final class Builder {
         }
         if (targets != null) targets.options(selection, options);
         return new NativeBuild(variant, target, relative(source), binaryFor(platform, variant), features,
-                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags,
+                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags, options.cmake,
                 platform, Set.of(LibraryBackend.values()));
     }
 

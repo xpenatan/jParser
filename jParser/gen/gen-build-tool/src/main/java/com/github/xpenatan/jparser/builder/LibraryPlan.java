@@ -22,7 +22,11 @@ import java.util.stream.Collectors;
 
 /** Resolved library outputs. Planning never starts a compiler or looks for an SDK. */
 public final class LibraryPlan {
-    public record Target(LibraryBackend backend, String platform, NativeVariant variant) implements Serializable {}
+    public record Target(LibraryBackend backend, String platform, NativeVariant variant, String blockName) implements Serializable {
+        public Target(LibraryBackend backend, String platform, NativeVariant variant) {
+            this(backend, platform, variant, "");
+        }
+    }
 
     /** This is also the complete request passed to the Gradle generation task. */
     public record Bindings(File directory, LibraryDefinition definition, LibraryPublication publication, File core,
@@ -44,7 +48,7 @@ public final class LibraryPlan {
 
     /** Descriptor for one classified native JAR on a binding publication. */
     public record Payload(String name, String classifier, String artifact, String producerTask, LibraryArchive archive,
-                          boolean optional, String platform) {}
+                          boolean optional, String platform, String blockName, String baseClassifier) {}
 
     /** Only classified outputs marked by this SDK, in the same module and version, are eligible for removal. */
     public record Classifiers(String library, String version, Set<String> selected) implements Serializable {
@@ -86,28 +90,48 @@ public final class LibraryPlan {
     public List<Payload> payloads(LibraryBackend backend) {
         List<Payload> result = new ArrayList<>();
         for (var request : requests) {
-            if (!request.backends().contains(backend) || !request.variant().getConfiguration().equals("Release")) continue;
+            if (!request.backends().contains(backend)) continue;
+            if (!request.variant().getConfiguration().equals("Release")) continue;
             String classifier = request.classifier(backend);
             boolean extra = request.mobile() || request.variant() == NativeVariant.WEB_STATIC;
             String name = extra ? Character.toLowerCase(request.label().charAt(0)) + request.label().substring(1)
                     : switch (backend) {
-                        case WEB -> classifier;
+                        case WEB -> "wasm";
                         case CPP -> request.variant().getDirectoryName() + "Sdk";
                         case FFM, JNI -> "desktop";
                     };
             result.add(new Payload(name, classifier, bindings.definition().library() + "-" + backend.getDirectory(),
-                    "buildNative" + request.label(), nativeArchive(request, backend, request.install()), extra, request.platform()));
+                    request.producerTask(), nativeArchive(request, backend, request.install()), extra, request.platform(),
+                    request.blockName(), backend.nativeClassifier(request.variant(), request.platform())));
         }
         return List.copyOf(result);
     }
 
     /** One actual native compile, shared only when the complete native inputs agree. */
     public record Request(String label, String component, NativeBuild build, Set<LibraryBackend> backends,
-                          File project, File install, File work, List<String> dependencies, List<String> prerequisites) {
+                          File project, File install, File work, List<String> dependencies, List<String> prerequisites,
+                          String blockName) {
         public String platform() { return build.getPlatform(); }
         public NativeVariant variant() { return build.getVariant(); }
         public boolean mobile() { return MobileToolchain.mobile(platform()); }
-        public String classifier(LibraryBackend backend) { return backend.nativeClassifier(variant(), platform()); }
+
+        /** A native build shared across bindings has one producer, independent of declaration order. */
+        public String taskName(String action) {
+            String block = backends.size() == 1 ? backends.iterator().next().getDirectory() : "shared";
+            if (!blockName.isEmpty()) block += "_" + blockName;
+            String target = mobile() || variant() == NativeVariant.WEB_STATIC ? "_" + platform().replace('-', '_') : "";
+            String output = switch (variant()) {
+                case WEB -> "wasm";
+                case WEB_STATIC -> "static";
+                default -> variant().getDirectoryName();
+            };
+            return block + target + "_" + action + "_" + output;
+        }
+
+        public String producerTask() { return taskName("compile"); }
+        public String classifier(LibraryBackend backend) {
+            return backend.nativeClassifier(variant(), platform()) + (blockName.isEmpty() ? "" : "-" + blockName);
+        }
     }
 
     private final Bindings bindings;
@@ -149,6 +173,7 @@ public final class LibraryPlan {
         List<String> lines = new ArrayList<>();
         for (var target : targets) {
             String name = target.backend().getModuleName();
+            if (!target.blockName().isEmpty()) name += "." + target.blockName();
             if (target.backend() != LibraryBackend.WEB) name += "." + target.platform();
             lines.add("target " + name + " " + target.variant());
         }
@@ -190,7 +215,14 @@ public final class LibraryPlan {
     }
 
     public Target require(LibraryBackend backend, String platform, NativeVariant variant) {
-        var target = new Target(backend, platform, variant);
+        return require(new Target(backend, platform, variant));
+    }
+
+    public Target require(LibraryBackend backend, String name, String platform, NativeVariant variant) {
+        return require(new Target(backend, platform, variant, LibraryTargets.blockName(name)));
+    }
+
+    private Target require(Target target) {
         if (!targets.contains(target)) throw new IllegalArgumentException("Undeclared library target " + target);
         return target;
     }
@@ -199,6 +231,7 @@ public final class LibraryPlan {
         if (!targets.contains(target)) throw new IllegalArgumentException("Undeclared library target " + target);
         String os = target.variant().isWeb() ? "web" : target.platform();
         var selected = requests.stream().filter(r -> r.backends().contains(target.backend()) && r.variant() == target.variant()
+                && r.blockName().equals(target.blockName())
                 && (r.platform().equals(os) || r.platform().startsWith(os + "-"))
                 && (architecture == null || r.platform().equals(os + "-" + architecture))).toList();
         if (selected.size() != 1) throw new IllegalArgumentException("Select a supported host or architecture for " + target
@@ -224,7 +257,7 @@ public final class LibraryPlan {
     public LibraryArchive nativeArchive(Request request, LibraryBackend backend, File installed) {
         if (!requests.contains(request) || !request.backends().contains(backend))
             throw new IllegalArgumentException("Unselected native archive " + backend + "/" + request.label());
-        return artifacts().nativePackage(backend, request.variant(), installed, request.platform());
+        return artifacts().nativePackage(backend, request.variant(), installed, request.platform(), request.classifier(backend));
     }
 
     private static List<String> platforms(Target target, String host) {
@@ -236,19 +269,20 @@ public final class LibraryPlan {
         };
     }
 
-    private record Group(NativeBuild build, Set<LibraryBackend> backends) {}
+    private record Group(NativeBuild build, Set<LibraryBackend> backends, String blockName) {}
 
     private List<Request> resolve(Builder builder, File output, String host) {
         var groups = new ArrayList<Group>();
         for (var target : targets) {
             for (var platform : platforms(target, host)) {
                 var variants = new ArrayList<>(List.of(target.variant()));
-                if (platform.equals(host)) variants.add(target.variant() == NativeVariant.STATIC
+                if (target.blockName().isEmpty() && platform.equals(host)) variants.add(target.variant() == NativeVariant.STATIC
                         ? NativeVariant.STATIC_DEBUG : NativeVariant.SHARED_DEBUG);
                 for (var variant : variants) {
                     var build = builder.compileRequest(target, platform, variant);
-                    var group = groups.stream().filter(g -> g.build().sameInputs(build)).findFirst().orElse(null);
-                    if (group == null) groups.add(new Group(build, EnumSet.of(target.backend())));
+                    var group = target.blockName().isEmpty() ? groups.stream()
+                            .filter(g -> g.blockName().isEmpty() && g.build().sameInputs(build)).findFirst().orElse(null) : null;
+                    if (group == null) groups.add(new Group(build, EnumSet.of(target.backend()), target.blockName()));
                     else group.backends().add(target.backend());
                 }
             }
@@ -258,8 +292,9 @@ public final class LibraryPlan {
             var build = group.build();
             String platform = build.getPlatform();
             NativeVariant variant = build.getVariant();
-            boolean split = groups.stream().anyMatch(g -> g != group && g.build().getPlatform().equals(platform)
-                    && g.build().getVariant() == variant);
+            boolean named = !group.blockName().isEmpty();
+            boolean split = !named && groups.stream().anyMatch(g -> g != group && g.blockName().isEmpty()
+                    && g.build().getPlatform().equals(platform) && g.build().getVariant() == variant);
             String role = split && !group.backends().contains(LibraryBackend.CPP) ?
                     group.backends().iterator().next().getDirectory() : "";
             boolean mobile = !variant.isWeb() && !platform.equals(host);
@@ -267,18 +302,30 @@ public final class LibraryPlan {
             String folder = prefix + variant.getDirectoryName();
             String label = java.util.Arrays.stream(prefix.split("[-_]")).filter(s -> !s.isBlank())
                     .map(s -> s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1)).collect(Collectors.joining()) + variant.getTaskSuffix();
+            if (named) {
+                String scope = group.backends().iterator().next().getDirectory() + "_" + group.blockName();
+                folder = scope + "/" + folder;
+                label = scope + "_" + label;
+            }
             String component = variant.isWeb() ? variant.getComponent() :
                     "native-" + platform + "-" + (role.isEmpty() ? "" : role + "-") + variant.getClassifier();
             var deps = dependencies(component);
             var prerequisites = variant.isWeb() && variant.getLinkage().equals("static") ? dependencies("headers") : deps;
             var bridges = EnumSet.copyOf(group.backends());
-            if (variant.getLinkage().equals("static") && platform.equals(host)) {
+            if (!named && variant.getLinkage().equals("static") && platform.equals(host)) {
                 // Combined desktop runtimes consume the matching adapter sources from the static SDK.
-                for (var other : groups) if (other.build().getPlatform().equals(platform)) bridges.addAll(other.backends());
+                for (var other : groups) {
+                    if (other.blockName().isEmpty() && other.build().getPlatform().equals(platform))
+                        bridges.addAll(other.backends());
+                }
             }
-            File install = prefix.isEmpty() ? builder.nativeInstallDirectory(variant) : new File(output, "jParser/" + folder);
+            File install = !named && prefix.isEmpty() ? builder.nativeInstallDirectory(variant) : new File(output, "jParser/" + folder);
+            if (named && variant == NativeVariant.WEB) {
+                install = new File(builder.nativeInstallDirectory(variant).getParentFile(), folder);
+            }
             result.add(new Request(label, component, build.withBackends(bridges), Set.copyOf(group.backends()),
-                    new File(output, "cmake/" + folder), install, new File(output, "tmp/native/" + folder), deps, prerequisites));
+                    new File(output, "cmake/" + folder), install, new File(output, "tmp/native/" + folder),
+                    deps, prerequisites, group.blockName()));
         }
         return List.copyOf(result);
     }

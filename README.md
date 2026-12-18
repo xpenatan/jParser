@@ -4,7 +4,7 @@ jParser generates Java bindings for C and C++ from [WebIDL](examples/TestLib/lib
 
 ## Choose the library targets
 
-Apply `com.github.xpenatan.jParser` in the library builder. The example below shows the target selection for TestLib. The [complete builder](examples/TestLib/lib/builder/build.gradle.kts) also supplies its source paths, filters and optional prebuilt engine.
+Apply `com.github.xpenatan.jParser` in the library builder. The example below shows TestLib’s default targets. The [complete builder](examples/TestLib/lib/builder/build.gradle.kts) also declares named JNI builds, source paths, filters and an optional prebuilt engine.
 
 ```kotlin
 jParser {
@@ -47,9 +47,43 @@ jParser {
 
 An empty target block enables the target. Omit a target to skip it. `shared` sets defaults and enables nothing by itself. A local linkage choice replaces the inherited set, so these three C++ cross-compilation targets each produce just a static library. C++ defaults to static linking when neither scope specifies linkage.
 
-Use `:examples:TestLib:lib:builder:describeBindings` to see the planned targets, flags, dependencies and archives. Desktop compilation uses the host OS. Cross-compilers are needed only for tasks that build their targets.
+Use `:examples:TestLib:lib:builder:shared_describe_bindings` to see the planned targets, flags, dependencies and archives. Desktop compilation uses the host OS. Cross-compilers are needed only for tasks that build their targets.
 
 `web {}` generates a Java browser binding backed by an Emscripten Wasm library. Add compiler and linker options directly in `web`. `cpp { web { staticLibrary() } }` supplies the static SDK for a jNative browser app. You can enable either path or both.
+
+### Named builds
+
+Repeat `jni`, `ffm`, `cpp` or `web` with a name to add independent build tasks. TestLib, ManualLib and all four SharedLib builders include these blocks alongside the default `jni { ... }`.
+
+```kotlin
+jni("debug") {
+    cmake("-DCMAKE_BUILD_TYPE=Debug")
+    windows {}
+    linux {}
+    macos {}
+    android {}
+}
+
+jni("release") {
+    cmake("-DCMAKE_BUILD_TYPE=Release")
+    windows {}
+    linux {}
+    macos {}
+    android {}
+}
+```
+
+The name labels the tasks and native JARs. The `cmake` line selects the build type. Both builds share the same Java binding. Run the following commands from the checkout root to build both variants of every example library, then test each one in TestLib.
+
+```sh
+./gradlew jni_debug_build jni_release_build
+./gradlew :examples:TestLib:app:platform:desktop:jni:run -PjniVariant=debug
+./gradlew :examples:TestLib:app:platform:desktop:jni:run -PjniVariant=release
+```
+
+Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. Each launch builds its selected libraries automatically. Omit `-PjniVariant` to use the unnamed JNI block.
+
+See [native build settings](docs/architecture.md#native-build-settings) for platform overrides and the Java Builder API.
 
 ## One app, multiple bindings
 
@@ -70,10 +104,31 @@ Each C++ platform launcher calls jNative directly. The [C++ launcher](examples/T
 
 Use JDK 25 and the repository wrapper. On Windows use `.\gradlew.bat`. The published Builder SDK targets Java 17. Native builds use CMake and a C++ compiler. The library default is C++17. TestLib selects C++20 for `<=>`.
 
+To build TestLib for desktop JNI, run one task from the checkout root.
+
+```sh
+./gradlew :examples:TestLib:lib:builder:jni_build
+```
+
+The builder generates the enabled sources, compiles the common API and JNI binding, and packages the host library. Find the Java JAR and the host classifier JAR under `examples/TestLib/lib/bindings/jni/build/libs`. Each binding module applies only `java-library`. The [builder](examples/TestLib/lib/builder/build.gradle.kts) owns the build settings and tasks.
+
+Choose a task under `lib → builder → Tasks → jParser`. Cross-compilation tasks appear under `jParser targets`.
+
+| Builder task | Output |
+| --- | --- |
+| `jni_build` | JNI Java classes and default host shared library |
+| `jni_debug_build` | JNI Java classes and host library built with CMake Debug |
+| `jni_release_build` | JNI Java classes and host library built with CMake Release |
+| `ffm_build` | FFM Java classes and host shared library |
+| `cpp_build` | jNative imports and the configured host libraries |
+| `web_build` | TeaVM Java adapter and native Wasm library with its glue |
+| `cpp_web_build` | jNative imports and the static Emscripten SDK |
+| `jni_android_arm64_v8a_build` | JNI Java classes and the Android ARM64 shared library |
+| `shared_generate_bindings` | Common API and all enabled binding sources, without compilation |
+| `shared_build_with_sdk` | TestLib’s standalone Java Builder example |
+
 ```sh
 ./gradlew :build :gradle-plugin:verifyGradleLayout
-./gradlew :examples:TestLib:lib:builder:generateBindings
-./gradlew :examples:TestLib:lib:builder:buildWithSdk
 ./gradlew :verifyDesktopExamples
 ```
 
@@ -106,6 +161,8 @@ Use Android SDK 36 with platform tools and an NDK installation. Set `ANDROID_HOM
 ./gradlew :verifyAndroidExamples -PandroidAbi=x86_64
 ```
 
+The Android JNI apps also accept `-PjniVariant=debug` or `-PjniVariant=release`. For example, `./gradlew :examples:TestLib:app:platform:android:jni:checkGame -PandroidAbi=x86_64 -PjniVariant=release` runs the Release native library in a debug APK.
+
 The build checks the ELF architecture inside every JNI debug APK and statically linked C++ executable. Each ABI gets an Android product flavor such as `arm64_v8a`. Find its APK in `app/platform/android/jni/build/outputs/apk/<flavor>/debug` and its executable in `app/platform/android/cpp/build/<abi>/dist`. Verification installs the APKs, checks the current launch in logcat and runs the C++ programs through adb. The other selectable ABIs are `x86` and `armeabi-v7a`.
 
 ### iOS
@@ -123,11 +180,12 @@ The simulator runs each C++ executable through `xcrun simctl spawn`. The device 
 
 The [plugin](gradle-plugin/build.gradle.kts) registers both entry points as Kotlin classes. The unpublished [checks module](checks/build.gradle.kts) owns the test programs. `:gradle-plugin:check` enforces one `build.gradle.kts` per module, keeps scripts out of `src` and limits `gradle-plugin/src` to `main`.
 
-A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [platform workflow](.github/workflows/platforms.yml) runs the desktop matrix on Ubuntu and macOS and the iOS checks on macOS.
+A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [platform workflow](.github/workflows/platforms.yml) builds and runs all three JNI apps in Debug and Release on Ubuntu and macOS. It also runs the default desktop matrix and the iOS checks on macOS.
 
 | Task | What it checks |
 | --- | --- |
 | `:verifyExamples` | Desktop and browser launchers, Binder, classifiers and expected failure paths |
+| `:gradle-plugin:verifyJniExamples -PjniVariant=debug` | Check each selected native JAR and CMake configuration, then run all three desktop JNI apps. Use `-PjniVariant=release` for Release. |
 | `:verifyWebIdl` | Emscripten WebIDL Binder generation and compilation, then direct Node assertions |
 | `:gradle-plugin:verifyTargetSelection` | Build JNI, FFM, `web` and `cpp.web` individually and check cleanup when switching targets |
 | `:gradle-plugin:verifyStandaloneBuilder` | Run standalone apps and compare Java and Gradle plans, sources and native archives |

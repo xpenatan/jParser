@@ -135,7 +135,10 @@ public final class LibraryArtifacts {
 
     /** Packages a variant-specific install for the named target, including a prebuilt from another OS or ABI. */
     public LibraryArchive nativePackage(LibraryBackend backend, NativeVariant variant, File installed, String platform) {
-        String classifier = backend.nativeClassifier(variant, platform);
+        return nativePackage(backend, variant, installed, platform, backend.nativeClassifier(variant, platform));
+    }
+
+    LibraryArchive nativePackage(LibraryBackend backend, NativeVariant variant, File installed, String platform, String classifier) {
         return payload(backend, variant, installed, platform).classified(library + "-" + backend.getDirectory(), classifier);
     }
 

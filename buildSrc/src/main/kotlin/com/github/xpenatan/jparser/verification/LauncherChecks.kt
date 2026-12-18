@@ -14,6 +14,7 @@ import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
@@ -55,7 +56,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     val cBuild = verificationBuild.resolve("abi")
     val sdk = checkout.resolve("examples/TestLib/lib/builder/build/jParser/static")
     val configureC = tasks.register<Exec>("configureNativeCCheck") {
-        dependsOn(":examples:TestLib:lib:builder:buildNativeStatic")
+        dependsOn(":examples:TestLib:lib:builder:cpp_compile_static")
         commandLine("cmake", "-S", builds.inputs.resolve("abi"), "-B", cBuild, "-DCMAKE_BUILD_TYPE=Release", "-DSDK=" + sdk.invariantSeparatorsPath)
     }
     val buildC = tasks.register<Exec>("buildNativeCCheck") {
@@ -68,6 +69,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         commandLine("ctest", "--test-dir", cBuild, "-C", "Release", "--output-on-failure")
     }
 
+    val jniVariant = providers.gradleProperty("jniVariant").orNull
     for (sample in project(":examples").childProjects.values) {
         val platform = sample.project("app:platform")
         fun consoleCheck(launcher: Project, taskName: String, run: String) {
@@ -94,6 +96,25 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
             val launcher = platform.project(backend)
             consoleCheck(launcher, "checkGame", "run")
             consoleCheck(launcher, "checkCombinedGame", "runCombined")
+        }
+        if (jniVariant != null) {
+            platform.project("desktop:jni").tasks.named<JavaExec>("checkGame") {
+                doFirst {
+                    val runtime = classpath.files
+                    for (builder in sample.subprojects.filter { it.name == "builder" }) {
+                        val jar = builder.tasks.named<Jar>("jni_${jniVariant}_desktop_jar").get().archiveFile.get().asFile
+                        check(jar in runtime) { "Missing ${jar.name} from ${sample.name} runtime" }
+                        val sdk = builder.layout.buildDirectory.file("jParser/jni_$jniVariant/shared/sdk.properties").get().asFile
+                        val configuration = Properties().apply { sdk.inputStream().use(::load) }.getProperty("configuration")
+                        // These expectations match the explicit cmake() calls in the example builders.
+                        val expected = mapOf("debug" to "Debug", "release" to "Release")[jniVariant]
+                        check(expected == null || configuration == expected) {
+                            "${jar.name} expected CMake $expected, found $configuration"
+                        }
+                        logger.lifecycle("${sample.name} JNI ${jar.name} CMake $configuration")
+                    }
+                }
+            }
         }
         fun nativeConsoleCheck(launcher: Project, mode: String, label: String) {
             launcher.tasks.withType(Exec::class.java).matching { it.name == "runJNative$mode" }.configureEach {
@@ -285,7 +306,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         dependsOn("verifySharedLibJNativeStatic")
         val extensions = mapOf("libB" to "writer", "libC" to "reader")
         for (module in extensions.keys) {
-            dependsOn(":examples:SharedLib:$module:builder:buildNativeShared", ":examples:SharedLib:$module:builder:buildNativeStatic")
+            dependsOn(":examples:SharedLib:$module:builder:shared_compile_shared", ":examples:SharedLib:$module:builder:cpp_compile_static")
         }
         doLast {
             for ((module, id) in extensions) {
@@ -309,9 +330,9 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         group = "verification"
         description = "Compiles each example's upstream Binder glue and runs TestLib directly from JavaScript."
         val builder = project(":examples:TestLib:lib:builder")
-        dependsOn(builder.path + ":buildNativeWebStatic")
+        dependsOn(builder.path + ":cpp_web_compile_static")
         for (library in listOf("libA", "libB", "libC", "libD")) {
-            dependsOn(":examples:SharedLib:$library:builder:buildNativeWeb")
+            dependsOn(":examples:SharedLib:$library:builder:web_compile_wasm")
         }
         doLast {
             val work = verificationBuild.resolve("webidl").apply { mkdirs() }

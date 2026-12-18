@@ -35,6 +35,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
         }
     }
 
+    platformExamples("verifyJniExamples", "Run all desktop JNI apps with the selected native libraries.", "desktop:jni:checkGame")
     platformExamples("buildAndroidExamples", "Assemble and verify JNI APKs and C++ executables for the selected ABI.", "android:cpp:checkBinaries")
     platformExamples("verifyAndroidExamples", "Run all example apps on the selected adb device.", "android:cpp:checkBinaries", "android:cpp:runJNativeStatic", "android:jni:checkGame")
     platformExamples("buildIosExamples", "Link all examples for the selected iOS architecture.", "ios:cpp:buildJNativeStatic")
@@ -74,7 +75,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
             dependsOn("$cpp:runJNativeStatic", "$cpp:runJNativeShared")
         }
         for (builder in project(":examples").subprojects.filter { it.name == "builder" }) {
-            dependsOn("${builder.parent!!.path}:bindings:web:wasmJar")
+            dependsOn("${builder.path}:web_build")
         }
         dependsOn(":examples:TestLib:app:platform:desktop:ffm:verifyDistributionFailures",
             ":examples:SharedLib:app:platform:desktop:ffm:verifyWrongCoreAbiSdk")
@@ -103,12 +104,12 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
 
     tasks.register("verifyBaseMethodOverrides") {
         group = "verification"
-        dependsOn("verifyBindingsWithoutIdl", ":examples:ManualLib:lib:builder:verifyBindingHeadings")
+        dependsOn("verifyBindingsWithoutIdl", ":examples:ManualLib:lib:builder:shared_verify_binding_headings")
     }
 
     tasks.register("verifyBindingHeadings") {
         group = "verification"
-        dependsOn(":examples:TestLib:lib:builder:verifyBindingHeadings", ":examples:ManualLib:lib:builder:verifyBindingHeadings",
+        dependsOn(":examples:TestLib:lib:builder:shared_verify_binding_headings", ":examples:ManualLib:lib:builder:shared_verify_binding_headings",
             "verifyGameBindingHeadings")
     }
 
@@ -123,7 +124,8 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
         val launcher = sample.project("app:platform:android:jni")
         val cpp = sample.project("app:platform:android:cpp")
         val abi = providers.gradleProperty("androidAbi").getOrElse("x86_64")
-        val apkDirectory = launcher.layout.buildDirectory.dir("outputs/apk/${abi.replace('-', '_')}/debug")
+        val jniTarget = providers.gradleProperty("jniVariant").map { "$abi-$it" }.getOrElse(abi)
+        val apkDirectory = launcher.layout.buildDirectory.dir("outputs/apk/${jniTarget.replace('-', '_')}/debug")
         cpp.tasks.register<JavaExec>("checkBinaries") {
             group = "verification"
             dependsOn("buildJNativeStatic", launcher.path + ":assembleDebug")

@@ -76,6 +76,13 @@ class LibraryPlanTest {
         assertFalse(Files.exists(root.resolve("builder/build")));
         assertEquals(Set.of(JNI, FFM, CPP, LibraryBackend.WEB), plan.bindings().backends());
         assertEquals("wasm", plan.request(plan.require(LibraryBackend.WEB, "web", WEB), null).classifier(LibraryBackend.WEB));
+        var tasks = plan.requests().stream().map(LibraryPlan.Request::producerTask).toList();
+        assertEquals(tasks.size(), Set.copyOf(tasks).size());
+        assertTrue(tasks.containsAll(List.of("shared_compile_shared", "cpp_compile_static", "cpp_web_compile_static",
+                "jni_android_arm64_v8a_compile_shared", "cpp_ios_simulator_x86_64_compile_static", "web_compile_wasm")));
+        for (var backend : plan.bindings().backends()) {
+            for (var payload : plan.payloads(backend)) assertTrue(tasks.contains(payload.producerTask()));
+        }
         assertEquals(4, plan.requests().stream().filter(r -> r.mobile() && r.backends().contains(JNI)).count());
         assertEquals(3, plan.requests().stream().filter(r -> r.platform().startsWith("ios-")).count());
         assertEquals(Set.of(JNI, FFM, CPP), plan.requests().stream().filter(r -> r.label().equals("Shared")).findFirst().orElseThrow().backends());
@@ -84,6 +91,71 @@ class LibraryPlanTest {
         assertThrows(IllegalArgumentException.class, () -> plan.require(JNI, "ios", SHARED));
         assertThrows(IllegalArgumentException.class, () -> plan.require(CPP, "android", SHARED));
         assertThrows(UnsupportedOperationException.class, () -> plan.targets().clear());
+    }
+
+    @Test
+    void namedBlocksAreIndependentOfBuildTypeAndShareOnlyGeneratedJava() throws Exception {
+        var sdk = library().cmake("-DCOLOR=blue");
+        sdk.jni(j -> { j.windows(); j.linux(); j.macos(); });
+        sdk.jni("debug", j -> { j.windows(); j.linux(); j.macos(); });
+        sdk.jni("release", j -> {
+            j.cmake("-DCMAKE_BUILD_TYPE=Debug", "-DCOLOR=green");
+            j.shared(s -> s.define("TRACE", "1"));
+            j.windows(); j.linux(); j.macos();
+            j.android(a -> a.cmake("-DCOLOR=red", "-DCMAKE_BUILD_TYPE=RelWithDebInfo"));
+        });
+        var plan = sdk.plan();
+        String host = Builder.hostPlatform();
+        String os = host.split("-")[0];
+        var plain = plan.request(plan.require(JNI, os, SHARED), null);
+        var debug = plan.request(plan.require(JNI, "debug", os, SHARED), null);
+        var release = plan.request(plan.require(JNI, "release", os, SHARED), null);
+        var android = plan.request(plan.require(JNI, "release", "android", SHARED), "arm64-v8a");
+        assertEquals(Set.of(JNI), plan.bindings().backends());
+        assertEquals("Release", debug.build().getConfiguration());
+        assertEquals("Debug", release.build().getConfiguration());
+        assertEquals("RelWithDebInfo", android.build().getConfiguration());
+        assertEquals("red", android.build().getCmakeDefinitions().get("COLOR"));
+        assertEquals("green", release.build().getCmakeDefinitions().get("COLOR"));
+        assertEquals("blue", debug.build().getCmakeDefinitions().get("COLOR"));
+        assertEquals("jni_debug_compile_shared", debug.producerTask());
+        assertEquals("jni_release_android_arm64_v8a_compile_shared", android.producerTask());
+        assertEquals(host + "-release", release.classifier(JNI));
+        assertEquals(host, plain.classifier(JNI));
+        assertNotEquals(plain.install(), debug.install());
+        assertNotEquals(debug.work(), release.work());
+        assertNotEquals(debug.project(), release.project());
+        assertEquals(7, plan.payloads(JNI).size());
+        var generated = plan.generateBindings();
+        for (var request : List.of(debug, release)) {
+            request.build().generateCMake(sdk.getDirectory(), generated, List.of(), request.project());
+            var project = request.project().toPath();
+            var cmake = Files.readString(project.resolve("CMakeLists.txt"));
+            assertEquals(request == release, cmake.contains("TRACE=1"));
+            assertTrue(cmake.contains("set(CMAKE_BUILD_TYPE " + request.build().getConfiguration() + ")"));
+            var preset = Files.readString(project.resolve("CMakePresets.json"));
+            assertTrue(preset.contains("\"configuration\": \"" + request.build().getConfiguration() + "\""));
+            assertTrue(preset.contains("\"COLOR\": \"" + request.build().getCmakeDefinitions().get("COLOR") + "\""));
+        }
+    }
+
+    @Test
+    void normalizesNamesWithinEachBackendAndIsolatesTheirOutputs() throws Exception {
+        var sdk = library().jni("fastBuild", j -> j.android())
+                .ffm("fastBuild", f -> { f.windows(); f.linux(); f.macos(); })
+                .cpp("fast-build", c -> { c.web(); c.ios(); })
+                .web("fast build", w -> w.cmake("-DCMAKE_BUILD_TYPE=Debug"));
+        var plan = sdk.plan();
+        var tasks = plan.requests().stream().map(LibraryPlan.Request::producerTask).toList();
+        assertTrue(tasks.containsAll(List.of("jni_fast_build_android_x86_64_compile_shared",
+                "ffm_fast_build_compile_shared", "cpp_fast_build_web_compile_static", "web_fast_build_compile_wasm")));
+        assertEquals(tasks.size(), plan.requests().stream().map(LibraryPlan.Request::install).distinct().count());
+        assertThrows(IllegalArgumentException.class, () -> sdk.jni("fast_build", j -> j.android()));
+        for (String name : List.of("", " ", "../bad", "x:y")) {
+            assertThrows(IllegalArgumentException.class, () -> sdk.web(name, w -> {}));
+        }
+        assertThrows(IllegalArgumentException.class, () -> sdk.cmake("not-a-definition"));
+        assertThrows(IllegalArgumentException.class, () -> sdk.cmake("-DCMAKE_BUILD_TYPE=Debug)"));
     }
 
     @Test
@@ -162,6 +234,8 @@ class LibraryPlanTest {
         var plan = sdk.plan();
         var jni = plan.requests().stream().filter(r -> r.backends().contains(JNI) && r.variant() == SHARED).findFirst().orElseThrow();
         var ffm = plan.requests().stream().filter(r -> r.backends().contains(FFM) && r.variant() == SHARED).findFirst().orElseThrow();
+        assertEquals("jni_compile_shared", jni.producerTask());
+        assertEquals("ffm_compile_shared", ffm.producerTask());
         assertNotEquals(jni.install(), ffm.install());
         assertThrows(IllegalArgumentException.class, () -> sdk.nativeBuild(SHARED));
         assertFalse(ffm.build().getBackends().contains(JNI));
