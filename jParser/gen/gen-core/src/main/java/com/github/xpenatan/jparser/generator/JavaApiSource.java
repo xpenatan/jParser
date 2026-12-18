@@ -29,7 +29,7 @@ public final class JavaApiSource {
         if (platform && !recipe.arrayTypes().isEmpty()) PrimitiveArrays.writeJava(recipe, directory);
         for (var enumeration : recipe.enumTypes()) EnumBindings.writeJava(recipe, enumeration, directory);
         for (var callback : recipe.callbacks()) CallbackFrames.writeJava(recipe, callback, directory, platform);
-        var methods = recipe.owners().stream().flatMap(owner -> recipe.forOwner(owner).stream()).filter(Operation::exposed).toList();
+        var methods = recipe.owners().stream().flatMap(owner -> recipe.forOwner(owner).stream()).filter(Operation::exposed).flatMap(op -> op.publicForms().stream()).toList();
         if (platform && recipe.operations().stream().anyMatch(op -> op.kind() == Kind.INSTANCE || op.kind() == Kind.CREATE)) {
             write(javaFile(directory, recipe, recipe.lifetimeName()), packageLine(recipe)
                     + "interface " + recipe.lifetimeName() + " { boolean jParserAlive(); }\n");

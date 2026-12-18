@@ -607,7 +607,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     tasks.register("verifyConsumerPackaging") {
         group = "verification"
-        dependsOn(publishedJni, publishedFfm, publishedJs, publishedWasm)
+        dependsOn(publishedJni, publishedFfm, publishedJs, publishedWasm, "verifyTargetSelection")
         dependsOn("verifyIsolatedJNativeStatic", "verifyIsolatedJNativeShared", verifyCleanBindings, verifyCustomLayout, "verifyNativeC",
             ":examples:TestLib:app:platform:desktop:ffm:verifyDistributionFailures", "verifyNativeOnlyEdit", "verifyPrebuiltInputs")
     }

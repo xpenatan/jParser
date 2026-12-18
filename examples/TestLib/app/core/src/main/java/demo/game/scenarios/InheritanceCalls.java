@@ -16,6 +16,10 @@ public final class InheritanceCalls {
                 long address = api.getPointer(parent);
                 check(address != 0 && address == api.getPointer(view), "base pointer identity");
                 check(address != api.getPointer(other) && api.getPointer(null) == 0, "independent and null pointers");
+                try {
+                    child.jParserHandle("incompatible-backend");
+                    throw new RuntimeException("accepted incompatible backend");
+                } catch (IllegalArgumentException expected) {}
                 child.add(3);
                 check(child.value() == 10 && view.value() == 10, "view did not track changes");
                 check(parent.score() == 20 && view.score() == 20 && api.readScore(view) == 20, "virtual dispatch");

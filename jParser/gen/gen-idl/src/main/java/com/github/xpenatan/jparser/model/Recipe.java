@@ -59,6 +59,17 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         public boolean byValue() { return "Value".equals(passing); }
         public boolean byReference() { return "Ref".equals(passing); }
         public boolean isArray() { return javaType.endsWith("[]"); }
+        public boolean rawArray() { return "Raw".equals(passing) || "ConstRaw".equals(passing); }
+        public boolean inputOnly() { return "ConstRaw".equals(passing) || isObjectArray(); }
+        public int elementBytes() {
+            return switch (cppType) {
+                case "bool", "int8_t", "uint8_t" -> 1;
+                case "int16_t", "uint16_t" -> 2;
+                case "int32_t", "uint32_t", "float" -> 4;
+                case "int64_t", "uint64_t", "double" -> 8;
+                default -> throw new IllegalArgumentException("Not a primitive element " + cppType);
+            };
+        }
         public boolean isObjectArray() { return isArray() && cppType.endsWith("*"); }
         public String component() { return javaType.substring(0, javaType.length() - 2); }
         public NativeType element() { return NativeType.fromJava(javaType.substring(0, javaType.length() - 2)); }
@@ -115,7 +126,8 @@ public record Recipe(int schema, String library, String javaPackage, String faca
                 .filter(java.util.Objects::nonNull).distinct().toList();
     }
 
-    public record Param(String name, NativeType type, int minBytes, Ref reference, Callback callback, boolean scoped) {
+    public record Param(String name, NativeType type, int minBytes, Ref reference, Callback callback, boolean scoped, String count) {
+        public Param(String name, NativeType type, int minBytes, Ref reference, Callback callback, boolean scoped) { this(name, type, minBytes, reference, callback, scoped, null); }
         public Param(String name, NativeType type, int minBytes, Ref reference, Callback callback) { this(name, type, minBytes, reference, callback, false); }
         public Param(String name, NativeType type, int minBytes, Ref reference) { this(name, type, minBytes, reference, null); }
         public Param(String name, NativeType type) { this(name,type,0,null); }
@@ -153,6 +165,20 @@ public record Recipe(int schema, String library, String javaPackage, String faca
                          boolean exposed, Ref reference) {
             this(owner, name, nativeName, kind, result, parameters, symbol, status, source, line, blocks, external, exposed, reference, null, null);
         }
+        /** Raw primitive inputs accept arrays or a little-endian ByteBuffer slice over the same ABI. */
+        public List<Operation> publicForms() {
+            if (parameters.stream().noneMatch(p -> p.reference() != null && p.reference().rawArray() && !p.reference().isObjectArray()))
+                return List.of(this);
+            var buffers = parameters.stream().map(p -> {
+                var ref = p.reference();
+                if (ref == null || !ref.rawArray() || ref.isObjectArray()) return p;
+                var view = new Ref(ref.library(), NativeType.BUFFER.java, ref.cppType(), null, false, ref.passing());
+                return new Param(p.name(), p.type(), p.minBytes(), view, p.callback(), p.scoped(), p.count());
+            }).toList();
+            return List.of(this, new Operation(owner, name, nativeName, kind, result, buffers, symbol, status, source, line,
+                    blocks, external, exposed, reference, hookSuffix, member, bindingName));
+        }
+
         public NativeType wireResult() {
             if (kind == Kind.CREATE) return NativeType.HANDLE;
             return status ? NativeType.INT : result.wire();
@@ -266,7 +292,7 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         return List.copyOf(all);
     }
     public String apiFingerprint() {
-        String members = operations.stream().filter(Operation::exposed).map(o -> o.kind()+":"+o.key()+":"+o.status())
+        String members = operations.stream().filter(Operation::exposed).flatMap(o -> o.publicForms().stream()).map(o -> o.kind()+":"+o.key()+":"+o.status())
                 .sorted().collect(Collectors.joining("\n"));
         for (var type : enumerations) members += "\nenum:" + type.javaType() + type.enumNames();
         for (var op : operations) if (op.member() != null && op.member().kind() == MemberKind.UPCAST) members += "\n" + op.owner() + " extends " + op.member().name();

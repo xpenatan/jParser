@@ -39,6 +39,11 @@ afterEvaluate {
     val generate = tasks.register<GenerateBindings>("generateBindings") {
         group = "jParser"
         request.set(selection)
+        classifiers.set(plan.classifiers())
+        for (backend in LibraryBackend.values()) {
+            val module = binding.adapterModule(backend)
+            archiveDirectories.put(backend, module.layout.buildDirectory.dir("libs").map { it.asFile.absolutePath })
+        }
         library.idl()?.let { sources.from(builder.file(it)) }
         sources.from(builder.fileTree(library.base()) { include("**/*.java") })
         destination.set(layout.buildDirectory.dir("generated/jparser"))

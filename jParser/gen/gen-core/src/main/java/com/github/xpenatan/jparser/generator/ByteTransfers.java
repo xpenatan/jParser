@@ -87,6 +87,24 @@ public final class ByteTransfers {
         for (var p : op.wireParameters()) arguments.add(p.name());
         for (var p : op.parameters()) {
             if (p.scoped()) arguments.set(arguments.indexOf(p.name()), "__jpScoped" + p.name());
+            if (p.reference() != null && p.reference().rawArray()) {
+                var ref = p.reference();
+                String length = p.name() + ".length";
+                if (!ref.isArray()) {
+                    int width = ref.elementBytes();
+                    length = p.name() + ".remaining() / " + width;
+                    if (width > 1) {
+                        code.append("if (").append(p.name()).append(".position() % ").append(width)
+                                .append(" != 0 || ").append(p.name()).append(".remaining() % ").append(width)
+                                .append(" != 0) throw new IllegalArgumentException(\"Unaligned buffer: ").append(p.name()).append("\");\n");
+                    }
+                }
+                if (p.count() != null) {
+                    code.append("if (").append(p.count()).append(" < 0 || ").append(p.count()).append(" > ").append(length)
+                            .append(") throw new IllegalArgumentException(\"Invalid element count: ").append(p.name()).append("\");\n");
+                }
+                continue;
+            }
             if (p.reference() == null || p.reference().isArray()) continue;
             String type = p.reference().cppType();
             String accessor = r.isBase(type) ? "jParserHandleAs" + type : "jParserHandle";
@@ -98,7 +116,7 @@ public final class ByteTransfers {
             arguments.set(arguments.indexOf(p.name()),"__jp"+p.name());
             if (p.reference() != null && p.reference().isArray()) {
                 if (p.minBytes() != 0) throw new IllegalArgumentException("MinBytes requires ByteBuffer");
-            } else if (p.type()==NativeType.BUFFER) {
+            } else if (p.type()==NativeType.BUFFER && (p.reference() == null || !p.reference().inputOnly())) {
                 code.append("if (").append(p.name()).append(".isReadOnly() || ").append(p.name()).append(".remaining() < ").append(p.minBytes())
                     .append(") throw new IllegalArgumentException(\"Invalid writable slice: ").append(p.name()).append("\");\n");
             }
@@ -135,8 +153,8 @@ public final class ByteTransfers {
             body.append("if ("+failed+") throw new IllegalStateException(\""+op.owner()+"."+op.name()+" failed\");\n");
         }
         for (var p : input) if (p.type()==NativeType.BUFFER) {
+            if (p.reference() != null && p.reference().inputOnly()) continue;
             if (p.reference() != null && p.reference().isArray()) {
-                if (p.reference().isObjectArray()) continue;
                 body.append("JParserArrays.copy("+r.bindingClass()+".copyBytesOut(__jp").append(p.name()).append("), ").append(p.name()).append(");\n");
                 continue;
             }

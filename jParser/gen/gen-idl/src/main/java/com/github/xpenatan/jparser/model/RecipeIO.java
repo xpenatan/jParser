@@ -60,6 +60,7 @@ public final class RecipeIO {
                             signatures.add("callback:" + cb.javaName() + ":" + j + ":" + method.name() + method.descriptor());
                         }
                     }
+                    if (schema >= 7 && param.count() != null) signatures.add("count:" + op.symbol() + ":" + i + ":" + param.count());
                     if (param.scoped()) signatures.add("scoped-callback:" + op.symbol() + ":" + i);
                     if (param.reference() != null && param.reference().passing() != null) signatures.add("param:" + op.symbol() + ":" + i + ":" + param.reference().passing());
                     if (param.reference() != null && param.reference().nullable()) signatures.add("nullable-param:" + op.symbol() + ":" + i);

@@ -4,6 +4,9 @@ import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import com.github.xpenatan.jparser.model.LibraryDefinition;
 import java.io.File;
 import java.io.Serializable;
+import java.nio.file.Files;
+import java.util.jar.JarFile;
+import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -41,6 +44,43 @@ public final class LibraryPlan {
     /** Descriptor for one classified native JAR on a binding publication. */
     public record Payload(String name, String classifier, String artifact, String producerTask, LibraryArchive archive,
                           boolean optional, String platform) {}
+
+    /** Only classified outputs marked by this SDK, in the same module and version, are eligible for removal. */
+    public record Classifiers(String library, String version, Set<String> selected) implements Serializable {
+        public Classifiers { selected = Set.copyOf(selected); }
+
+        public void removeObsolete(Map<LibraryBackend, String> directories) {
+            directories.forEach((backend, directory) -> {
+                String artifact = library + "-" + backend.getDirectory();
+                String prefix = artifact + "-" + version + "-";
+                var archives = new File(directory).listFiles(file -> file.isFile() && file.getName().startsWith(prefix)
+                        && file.getName().endsWith(".jar") && !Files.isSymbolicLink(file.toPath()));
+                if (archives == null) return;
+                for (var archive : archives) {
+                    String name = archive.getName();
+                    String key = artifact + ":" + name.substring(prefix.length(), name.length() - 4);
+                    if (selected.contains(key)) continue;
+                    BuildFiles.io(() -> {
+                        try (var jar = new JarFile(archive)) {
+                            var manifest = jar.getManifest();
+                            if (manifest == null || !key.equals(manifest.getMainAttributes().getValue(LibraryArchive.CLASSIFIER))) return false;
+                        } catch (java.util.zip.ZipException unrelated) {
+                            return false;
+                        }
+                        return Files.deleteIfExists(archive.toPath());
+                    });
+                }
+            });
+        }
+    }
+
+    public Classifiers classifiers() {
+        var selected = new LinkedHashSet<String>();
+        for (var backend : bindings.backends()) {
+            for (var payload : payloads(backend)) selected.add(payload.artifact() + ":" + payload.classifier());
+        }
+        return new Classifiers(bindings.definition().library(), bindings.publication().version(), selected);
+    }
 
     public List<Payload> payloads(LibraryBackend backend) {
         List<Payload> result = new ArrayList<>();
@@ -108,7 +148,18 @@ public final class LibraryPlan {
 
     /** Desktop requests for this host and all declared cross-compilation requests. */
     public List<Request> requests() { return requests; }
-    public File generateBindings() { return bindings.generate(generated); }
+    public File generateBindings() {
+        var directory = bindings.generate(generated);
+        var archives = new EnumMap<LibraryBackend, String>(LibraryBackend.class);
+        bindings.roots().forEach((backend, root) -> {
+            var path = root.toPath();
+            if (path.endsWith("src/main/java")) {
+                archives.put(backend, path.getParent().getParent().getParent().resolve("build/libs").toString());
+            }
+        });
+        classifiers().removeObsolete(archives);
+        return directory;
+    }
     public LibraryArtifacts artifacts() { return artifacts(generated); }
 
     public LibraryArtifacts artifacts(File directory) {

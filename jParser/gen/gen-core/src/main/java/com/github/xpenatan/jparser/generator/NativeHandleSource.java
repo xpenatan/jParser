@@ -14,7 +14,7 @@ final class NativeHandleSource {
     }
 
     static void writeHandle(Recipe recipe, String owner, Path directory, boolean platform) throws IOException {
-        var methods = recipe.forOwner(owner);
+        var methods = recipe.forOwner(owner).stream().flatMap(op -> op.publicForms().stream()).toList();
         var upcast = recipe.upcast(owner);
         boolean base = recipe.isBase(owner);
         boolean owned = methods.stream().anyMatch(op -> op.kind() == Kind.CREATE);
@@ -108,11 +108,11 @@ final class NativeHandleSource {
     }
 
     private static void appendChecks(StringBuilder source, Recipe recipe, List<Operation> listeners) {
-            for (var listener : listeners) {
-                String slot = "__jp" + listener.hook();
-                source.append("        if (").append(slot).append(" != 0 && ").append(recipe.bindingClass()).append(".listenerCurrent(").append(slot)
-                        .append(") != 0) throw new IllegalStateException(\"Cannot close an active callback owner\");\n");
-            }
+        for (var listener : listeners) {
+            String slot = "__jp" + listener.hook();
+            source.append("        if (").append(slot).append(" != 0 && ").append(recipe.bindingClass()).append(".listenerCurrent(").append(slot)
+                    .append(") != 0) throw new IllegalStateException(\"Cannot close an active callback owner\");\n");
+        }
     }
 
     private static void appendDetach(StringBuilder source, List<Operation> listeners) {

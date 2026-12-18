@@ -12,6 +12,11 @@ public final class ScalarCalls {
         check(api.octetBits((byte) 0x81) == (byte) 0x81, "octet bits");
         check(api.signedShort((short) -32768) == -32768 && api.signedShort((short) 32767) == 32767, "signed short");
         check(api.shortBits((short) 0xfedc) == (short) 0xfedc, "unsigned short bits");
+        check(api.octetBits((byte) -1) == -1 && api.octetBits((byte) 0) == 0, "unsigned byte boundaries");
+        check(api.shortBits((short) -1) == -1 && api.shortBits((short) 0) == 0, "unsigned short boundaries");
+        check(api.signedInt(Integer.MIN_VALUE) == Integer.MIN_VALUE && api.signedInt(Integer.MAX_VALUE) == Integer.MAX_VALUE, "signed int boundaries");
+        check(api.intBits(-1) == -1 && api.intBits(0) == 0, "unsigned int boundaries");
+        check(api.longBits(-1L) == -1L && api.longBits(0L) == 0L, "unsigned long long boundaries");
         check(api.intBits(0xfedcba98) == 0xfedcba98, "unsigned 32-bit bits");
         check(api.signedLong(Long.MIN_VALUE) == Long.MIN_VALUE && api.signedLong(Long.MAX_VALUE) == Long.MAX_VALUE,
                 "signed 64-bit limits");

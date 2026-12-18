@@ -6,6 +6,7 @@ import com.github.xpenatan.jparser.idl.model.IdlEnumValue;
 import com.github.xpenatan.jparser.idl.model.IdlFile;
 import com.github.xpenatan.jparser.idl.model.IdlNode;
 import com.github.xpenatan.jparser.idl.model.IdlType;
+import com.github.xpenatan.jparser.idl.model.IdlParameter;
 import com.github.xpenatan.jparser.model.Recipe.Ref;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -100,7 +101,14 @@ final class IdlTypeResolver {
 
     private Type resolveName(IdlType type, IdlNode site) {
         String name = type.name();
-        if (type.array()) return arrayType(name, site);
+        if (type.array()) {
+            if (!(site instanceof IdlParameter))
+                throw error(site, "A raw array result has no length. Return a native container instead");
+            var element = arrayType(name, site).ref();
+            if (site.has("Ref") || site.has("Value")) throw error(site, "A raw array already passes a pointer");
+            String passing = site.has("Const") ? "ConstRaw" : "Raw";
+            return new Type(NativeType.BUFFER, new Ref(element.library(), element.javaType(), element.cppType(), null, false, passing));
+        }
         if (transferClasses.containsKey(name)) return transfer(name, site);
         if (callbackNames.contains(name)) return new Type(NativeType.LISTENER, null);
         var ref = references.get(name);

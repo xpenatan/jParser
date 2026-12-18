@@ -88,8 +88,8 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
 
     private fun bindingModule(backend: LibraryBackend, legacy: Provider<String>): Provider<String> =
         bindingsModulePath.map { parent ->
-            val path = if (backend == LibraryBackend.WEB && findLibraryModule("$parent/teavm") != null)
-                "$parent/teavm" else "$parent/${backend.directory}"
+            val preferred = "$parent/${backend.moduleName}"
+            val path = if (findLibraryModule(preferred) != null) preferred else "$parent/${backend.directory}"
             if (findLibraryModule(parent) == null && findLibraryModule(legacy.get()) != null) legacy.get() else path
         }
 

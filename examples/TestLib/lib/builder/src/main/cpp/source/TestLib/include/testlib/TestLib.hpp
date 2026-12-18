@@ -9,3 +9,4 @@
 #include "InheritanceTest.hpp"
 #include "OperatorTest.hpp"
 #include "NamedCallbacks.hpp"
+#include "FieldTest.hpp"

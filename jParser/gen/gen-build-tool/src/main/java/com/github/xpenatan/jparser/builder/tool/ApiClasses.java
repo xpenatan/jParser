@@ -28,7 +28,7 @@ public final class ApiClasses {
         for (var callback : model.callbacks()) {
             for (var method : callback.methods()) check(callback.name(), method.name(), method.descriptor());
         }
-        for (var op : model.operations()) {
+        for (var op : model.operations().stream().flatMap(method -> method.publicForms().stream()).toList()) {
             if (!op.exposed()) continue;
             String signature = op.descriptor().replace("LIntListener;", "L" + prefix + "IntListener;");
             switch (op.kind()) {

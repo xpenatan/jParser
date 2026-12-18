@@ -231,6 +231,7 @@ interface ScalarMethods {
     static octet octetBits(octet value);
     static short signedShort(short value);
     static unsigned short shortBits(unsigned short value);
+    static long signedInt(long value);
     static unsigned long intBits(unsigned long value);
     static long long signedLong(long long value);
     static unsigned long long longBits(unsigned long long value);
@@ -313,6 +314,7 @@ interface ArrayMethods {
 
 interface SampleValue {
     void SampleValue(long a, optional long b);
+    static long liveSamples();
     attribute long number;
     readonly attribute long initial;
     static attribute double scale;
@@ -499,3 +501,41 @@ interface CallbackDriver {
     long dispatchRetained([Ref] TestBase value);
     static long activeRegistrations();
 };
+
+interface FieldTest {
+    void FieldTest();
+    void FieldTest(long seed, [Const] long[] ints, [Const] float[] floats, long count);
+    readonly attribute long initial;
+    static readonly attribute long limit;
+    attribute boolean enabled;
+    attribute float ratio;
+    attribute double distance;
+    [Value] attribute NativeText title;
+    [Value] attribute SampleValue point;
+    attribute SampleValue? link;
+    attribute any opaque;
+    attribute VoidPtr wrapped;
+    [BoundsChecked] attribute byte[] bytes;
+    [BoundsChecked] attribute float[] weights;
+    [BoundsChecked] attribute boolean[] flags;
+    [BoundsChecked, Value] attribute SampleValue[] points;
+    [BoundsChecked] attribute SampleValue[]? links;
+    [Const, Ref] SampleValue reference();
+    [Const] SampleValue constPointer();
+    void mutate(long number);
+    [Const] DOMString join([Const] DOMString prefix, long value, [Const] DOMString suffix);
+    static void mixArrays([Const] long[] inputs, float[] outputs, long count);
+    static long sumPointers(SampleValue[] items, long count);
+    static void updateBytes(octet[] data, long count, octet value);
+    static void updateShorts(short[] data, long count, short value);
+    static void updateInts(long[] data, long count, long value);
+    static void updateFloats(float[] data, long count, float value);
+    static void flipFlags(boolean[] data, long count);
+};
+
+interface ValueArray {
+    void ValueArray();
+    [Operator="[]"] SampleValue pointerAt(long index);
+};
+
+ValueArray implements SampleValues;

@@ -14,6 +14,15 @@ public final class NativeBuilds {
         }
     }
 
+    void checkTargetScopes() {
+        for (var scope : scopes) {
+            if (scope.platform() == null && scope.variant() == null) continue;
+            String setting = scope.platform() == null ? scope.variant().toString() : scope.platform();
+            throw new IllegalArgumentException("Legacy nativeBuild setting for " + setting
+                    + " conflicts with explicit targets. Move its options to the matching jni, ffm, cpp or teavm block.");
+        }
+    }
+
     private final List<Scope> scopes = new ArrayList<>();
 
     void include(NativeBuilds settings) { scopes.addAll(settings.scopes); }

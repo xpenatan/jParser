@@ -44,7 +44,17 @@ public enum LibraryBackend {
     }
 
     public String getModule() {
-        return DEFAULT_BINDINGS_MODULE + "/" + directory;
+        return DEFAULT_BINDINGS_MODULE + "/" + getModuleName();
+    }
+
+    /** The module name can differ from the published artifact suffix. */
+    public String getModuleName() { return this == WEB ? "teavm" : directory; }
+
+    public File moduleUnder(File bindings) {
+        var preferred = new File(bindings, getModuleName());
+        if (this == WEB && !preferred.isDirectory() && new File(bindings, directory).isDirectory())
+            return new File(bindings, directory);
+        return preferred;
     }
 
     /** Module path relative to the library's platform directory. */
@@ -95,7 +105,7 @@ public enum LibraryBackend {
         boolean legacyPlatform = Files.isDirectory(platform.resolve(JNI.module)) || Files.isDirectory(platform.resolve(WEB.module))
                 || Files.isDirectory(platform.resolve(FFM.module).resolve("src/main/java"));
         for (var backend : values()) {
-            var module = bindings.resolve(backend == WEB && Files.isDirectory(bindings.resolve("teavm")) ? "teavm" : backend.directory);
+            var module = backend.moduleUnder(bindings.toFile()).toPath();
             if (!hasBindingModules && backend != CPP) {
                 if (legacyPlatform && Files.isDirectory(platform.resolve(backend.module))) module = platform.resolve(backend.module);
                 else if (Files.isDirectory(library.resolve(backend.module))) module = library.resolve(backend.module);

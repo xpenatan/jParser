@@ -126,7 +126,12 @@ final class CFacade {
         String object = "reinterpret_cast<" + op.owner() + "*>(static_cast<uintptr_t>(self))";
         var arguments = op.parameters().stream().map(p -> switch (p.type()) {
             case STRING -> "jp_string("+p.name()+")";
-            case BUFFER -> p.reference() != null && p.reference().isArray() ? "__array_" + p.name() : "jp_bytes("+p.name()+")";
+            case BUFFER -> {
+                if (p.reference() == null || !p.reference().isArray()) yield "jp_bytes(" + p.name() + ")";
+                String array = "__array_" + p.name();
+                if (!p.reference().rawArray()) yield array;
+                yield array + (p.reference().cppType().equals("bool") ? ".get()" : ".data()");
+            }
             case LISTENER -> (p.callback() == null ? "jp_listener" : p.callback().frame() + "::bind") + "(" + p.name() + ")";
             case POINTER -> "reinterpret_cast<void*>(static_cast<uintptr_t>(" + p.name() + "))";
             case REFERENCE -> (p.reference().passing() == null ? "" : "*") + "reinterpret_cast<"+p.reference().cppType()+"*>(static_cast<uintptr_t>("+p.name()+"))";
@@ -174,12 +179,28 @@ final class CFacade {
         };
         if (arrays.isEmpty()) return resultBody;
         var body = new StringBuilder();
-        for (var p : arrays) body.append("auto __array_").append(p.name()).append(p.reference().isObjectArray() ? " = jp_read_pointers<" : " = jp_read_array<")
-                .append(p.reference().cppType()).append(">(").append(p.name()).append(");\n");
+        for (var p : arrays) {
+            var ref = p.reference();
+            String type = ref.cppType();
+            if (ref.isObjectArray() && "ConstRaw".equals(ref.passing())) type = "const " + type;
+            String reader = ref.isObjectArray() ? "jp_read_pointers<" + type + ">" : "jp_read_array<" + type + ">";
+            if (ref.rawArray() && type.equals("bool")) reader = "jp_read_bools";
+            if (p.count() != null) {
+                String width = ref.isObjectArray() ? "sizeof(uint64_t)" : "sizeof(" + type + ")";
+                body.append("if (").append(p.count()).append(" < 0 || static_cast<size_t>(").append(p.count())
+                        .append(") > jp_bytes(").append(p.name()).append(").size() / ").append(width)
+                        .append(") throw std::out_of_range(\"Invalid array count\");\n");
+            }
+            body.append("auto __array_").append(p.name()).append(" = ").append(reader).append("(").append(p.name()).append(");\n");
+        }
         boolean returns = op.wireResult() != NativeType.VOID;
         if (returns) body.append("auto __result = ").append(resultBody.substring("return ".length()));
         else body.append(resultBody);
-        for (var p : arrays) if (!p.reference().isObjectArray()) body.append("\njp_copy_array(").append(p.name()).append(", __array_").append(p.name()).append(");");
+        for (var p : arrays) {
+            if (p.reference().inputOnly()) continue;
+            String copy = p.reference().rawArray() && p.reference().cppType().equals("bool") ? "jp_copy_bools" : "jp_copy_array";
+            body.append("\n").append(copy).append("(").append(p.name()).append(", __array_").append(p.name()).append(");");
+        }
         if (returns) body.append("\nreturn __result;");
         return body.toString();
     }

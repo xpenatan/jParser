@@ -89,7 +89,7 @@ class BuilderTest {
     @Test
     void discoversGroupedAndExistingFlatBackendModules() throws Exception {
         File builder = Files.createDirectory(directory.resolve("builder")).toFile();
-        Path web = directory.resolve("bindings/web/src/main/java");
+        Path web = directory.resolve("bindings/teavm/src/main/java");
         assertEquals(web.toFile(), LibraryBackend.sourceDirectories(builder).get(LibraryBackend.WEB));
 
         Files.createDirectories(directory.resolve("platform/desktop/ffm"));
@@ -107,6 +107,17 @@ class BuilderTest {
     }
 
     @Test
+    void preservesExistingWebModuleUntilATeaVmModuleIsPresent() throws Exception {
+        Files.createDirectories(directory.resolve("bindings/web"));
+        File root = directory.resolve("builder").toFile();
+        var legacy = Builder.library(root, "counter", "demo.counter", "Counter.hpp");
+        assertEquals(directory.resolve("bindings/web/src/main/java").toFile(), legacy.adapterSource(LibraryBackend.WEB));
+        assertEquals(directory.resolve("bindings/web/build/emscripten/web_js").toFile(), legacy.nativeInstallDirectory(NativeVariant.WEB_JS));
+        Files.createDirectories(directory.resolve("bindings/teavm"));
+        assertEquals(directory.resolve("bindings/teavm/src/main/java").toFile(), LibraryBackend.sourceDirectories(root).get(LibraryBackend.TEAVM));
+    }
+
+    @Test
     void usesSnakeCaseNativeInstallDirectoriesAndNamesNativeClassifiers() {
         var library = Builder.library(directory.resolve("builder").toFile(), "counter", "demo.counter", "Counter.hpp");
         Path installs = directory.resolve("builder/build/jParser");
@@ -115,10 +126,10 @@ class BuilderTest {
         assertEquals(installs.resolve("static_debug").toFile(), library.nativeInstallDirectory(NativeVariant.STATIC_DEBUG));
         assertEquals(installs.resolve("shared_debug").toFile(), library.nativeInstallDirectory(NativeVariant.SHARED_DEBUG));
         assertEquals(installs.resolve("web_static").toFile(), library.nativeInstallDirectory(NativeVariant.WEB_STATIC));
-        assertEquals(directory.resolve("bindings/web/build/emscripten/web_js").toFile(), library.nativeInstallDirectory(NativeVariant.WEB_JS));
-        assertEquals(directory.resolve("bindings/web/build/emscripten/web_wasm").toFile(), library.nativeInstallDirectory(NativeVariant.WEB));
+        assertEquals(directory.resolve("bindings/teavm/build/emscripten/web_js").toFile(), library.nativeInstallDirectory(NativeVariant.WEB_JS));
+        assertEquals(directory.resolve("bindings/teavm/build/emscripten/web_wasm").toFile(), library.nativeInstallDirectory(NativeVariant.WEB));
         library.bindingsDirectory(new File("../adapters"));
-        assertEquals(directory.resolve("adapters/web/build/emscripten/web_js").toFile(), library.nativeInstallDirectory(NativeVariant.WEB_JS));
+        assertEquals(directory.resolve("adapters/teavm/build/emscripten/web_js").toFile(), library.nativeInstallDirectory(NativeVariant.WEB_JS));
         library.emscriptenDirectory(new File("build/browser"));
         assertEquals(directory.resolve("builder/build/browser/web_wasm").toFile(), library.nativeInstallDirectory(NativeVariant.WEB));
         assertEquals("linux-arm64", LibraryBackend.JNI.nativeClassifier(NativeVariant.SHARED, "linux-arm64"));
@@ -163,7 +174,8 @@ class BuilderTest {
         var ios = artifacts.nativePackage(LibraryBackend.CPP, NativeVariant.STATIC, install.toFile(), "ios-arm64")
                 .write(directory.resolve("ios.jar").toFile());
         try (var archive = new java.util.jar.JarFile(ios)) {
-            assertEquals(inputs.stream().sorted().toList(), archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName()).sorted().toList());
+            assertEquals(inputs.stream().sorted().toList(), archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName())
+                    .filter(name -> !name.equals(java.util.jar.JarFile.MANIFEST_NAME)).sorted().toList());
         }
     }
 
@@ -179,7 +191,7 @@ class BuilderTest {
         var library = Builder.library(builderDir.toFile(), "counter", "demo.counter", "Counter.hpp");
         library.generate();
         Path counter = Path.of("src/main/java/demo/counter/Counters.java");
-        for (String module : List.of("core", "bindings/jni", "bindings/ffm", "bindings/web", "bindings/cpp")) {
+        for (String module : List.of("core", "bindings/jni", "bindings/ffm", "bindings/teavm", "bindings/cpp")) {
             assertTrue(Files.isRegularFile(directory.resolve(module).resolve(counter)), module);
         }
 

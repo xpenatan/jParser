@@ -6,6 +6,7 @@ import demo.testlib.TestLib;
 
 public final class MemberCalls {
     public static void verify(TestLib api) {
+        int before = api.liveSamples();
         SampleValue borrowed;
         double previousScale = api.getScale();
         try (SampleValues values = api.createSampleValues();
@@ -16,7 +17,9 @@ public final class MemberCalls {
             check(api.sumObjects(new SampleValue[]{right, null, left, right}) == 21, "object pointer array");
             check(left.adjusted() == 13 && left.adjusted(5) == 22, "optional instance method");
             check(api.multiply(4) == 12 && api.multiply(4, -5) == -20, "optional static method");
+            int baseline = api.liveSamples();
             verifyArithmetic(left, right);
+            check(api.liveSamples() == baseline, "owned arithmetic results were not released");
             values.store(1, left);
             borrowed = values.at(1);
             left.setNumber(80);
@@ -30,6 +33,7 @@ public final class MemberCalls {
         } finally {
             api.setScale(previousScale);
         }
+        check(api.liveSamples() == before, "sample values leaked");
         check(!borrowed.jParserAlive(), "object array element outlived its owner");
     }
 

@@ -12,6 +12,7 @@ final class PrimitiveArrays {
         return """
                 #include <cstring>
                 #include <type_traits>
+                #include <memory>
                 namespace {
                 template<class T> void jp_element_bytes(void* destination, const void* source) {
                     const uint16_t marker = 1;
@@ -19,6 +20,17 @@ final class PrimitiveArrays {
                     auto in = static_cast<const uint8_t*>(source);
                     if (*reinterpret_cast<const uint8_t*>(&marker)) std::memcpy(out, in, sizeof(T));
                     else for (size_t i = 0; i < sizeof(T); ++i) out[i] = in[sizeof(T) - 1 - i];
+                }
+                // std::vector<bool> has no contiguous bool* storage.
+                std::unique_ptr<bool[]> jp_read_bools(uint64_t handle) {
+                    const auto& data = jp_bytes(handle);
+                    auto values = std::make_unique<bool[]>(data.size());
+                    for (size_t i = 0; i < data.size(); ++i) values[i] = data[i] != 0;
+                    return values;
+                }
+                void jp_copy_bools(uint64_t handle, const std::unique_ptr<bool[]>& values) {
+                    auto& data = jp_bytes(handle);
+                    for (size_t i = 0; i < data.size(); ++i) data[i] = values[i] ? 1 : 0;
                 }
                 template<class T> std::vector<T> jp_read_array(uint64_t handle) {
                     const auto& data = jp_bytes(handle);
@@ -69,8 +81,10 @@ final class PrimitiveArrays {
     static void writeJava(Recipe recipe, Path dir) throws IOException {
         var source = new StringBuilder(packageLine(recipe)).append("final class JParserArrays {\n    private JParserArrays() {}\n\n");
         var types = new java.util.LinkedHashSet<NativeType>();
+        var objects = new java.util.HashSet<String>();
         for (var array : recipe.arrayTypes()) {
             if (!array.isObjectArray()) { types.add(array.element()); continue; }
+            if (!objects.add(array.javaType())) continue;
             types.add(NativeType.LONG);
             String element = array.cppType().substring(0, array.cppType().length() - 1);
             String accessor = recipe.isBase(element) ? "jParserHandleAs" + element : "jParserHandle";

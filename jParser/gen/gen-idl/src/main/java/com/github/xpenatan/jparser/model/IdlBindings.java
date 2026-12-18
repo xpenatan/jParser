@@ -8,6 +8,7 @@ import com.github.xpenatan.jparser.idl.model.IdlFile;
 import com.github.xpenatan.jparser.idl.model.IdlMethod;
 import com.github.xpenatan.jparser.idl.model.IdlNode;
 import com.github.xpenatan.jparser.idl.model.IdlParameter;
+import com.github.xpenatan.jparser.idl.model.IdlType;
 import com.github.xpenatan.jparser.model.IdlTypeResolver.Type;
 import com.github.xpenatan.jparser.model.Recipe.Kind;
 import com.github.xpenatan.jparser.model.Recipe.Param;
@@ -153,6 +154,8 @@ final class IdlBindings {
                 throw types.error(method, "Borrowed requires an object pointer result");
             if (method.parameters().stream().anyMatch(IdlParameter::optional)) throw types.error(method, "Callback parameters must be required");
             var params = parameters(method);
+            if (params.stream().anyMatch(p -> p.reference() != null && p.reference().rawArray()))
+                throw types.error(method, "Use a native array container for callback arguments");
             if (isObjectArray(result) || params.stream().anyMatch(p -> p.reference() != null && p.reference().isObjectArray()))
                 throw types.error(method, "A callback object array needs an explicit native array owner");
             if (params.stream().anyMatch(p -> p.type() == NativeType.LISTENER)) throw types.error(method, "Nested callback parameters are unsupported");
@@ -169,7 +172,7 @@ final class IdlBindings {
         var params = new ArrayList<Param>();
         var names = new HashSet<String>();
         for (var p : callable.parameters()) {
-            validateAttributes(p, Set.of("Const", "Ref", "Value", "Scoped"), Set.of("MinBytes"));
+            validateAttributes(p, Set.of("Const", "Ref", "Value", "Scoped"), Set.of("MinBytes", "Count"));
             Type type = types.resolve(p.type(), p);
             if (type.kind() == NativeType.VOID || p.name().equals("self") || !names.add(p.name()))
                 throw types.error(p, "Invalid or duplicate parameter " + p.name());
@@ -187,15 +190,24 @@ final class IdlBindings {
             var callback = callbacks.get(p.type().name());
             if (callback != null && !p.has("Scoped") && callback.methods().stream().anyMatch(m -> m.result() == NativeType.REFERENCE))
                 throw types.error(p, "A callback returning a borrowed pointer must be Scoped");
+            String count = p.value("Count");
+            if (count != null && !p.type().array()) throw types.error(p, "Count requires a raw array");
+            if (p.type().array()) {
+                String length = count == null ? "count" : count;
+                var size = callable.parameters().stream().filter(arg -> arg.name().equals(length)).findFirst().orElse(null);
+                if (size != null && !size.type().array() && !size.optional()
+                        && Set.of("long", "unsigned long").contains(size.type().name())) count = length;
+                else if (count != null) throw types.error(p, "Expected a required long parameter for Count=" + count);
+            }
             params.add(new Param(p.name(), type.kind(), minBytes, type.ref(),
-                    callback != null && callback.legacyIntListener() ? null : callback, p.has("Scoped")));
+                    callback != null && callback.legacyIntListener() ? null : callback, p.has("Scoped"), count));
         }
         return params;
     }
 
     private void addAttribute(IdlClass owner, IdlAttribute field, List<BindingDeclaration> output) {
         boolean indexed = field.type().array();
-        var fieldType = indexed ? new com.github.xpenatan.jparser.idl.model.IdlType(field.type().name(), false, field.type().nullable()) : field.type();
+        var fieldType = indexed ? new IdlType(field.type().name(), false, field.type().nullable()) : field.type();
         Type type = types.resolve(fieldType, field);
         if (isObjectArray(type)) throw types.error(field, "Return an owning native array with indexed object access");
         if (field.has("Status") || field.has("Operator") || type.kind() == NativeType.VOID || type.kind() == NativeType.LISTENER)
@@ -269,7 +281,7 @@ final class IdlBindings {
 
     private void validateAttributes(IdlNode node, Set<String> flags, Set<String> values) {
         for (var attribute : node.extendedAttributes()) {
-            if (Set.of("Skip", "SubPackage", "JavaName", "JavaType", "Scoped", "Borrowed", "MinBytes", "OwnedFactory", "Status").contains(attribute.name()) && !attribute.hint())
+            if (Set.of("Skip", "SubPackage", "JavaName", "JavaType", "Scoped", "Borrowed", "MinBytes", "Count", "OwnedFactory", "Status").contains(attribute.name()) && !attribute.hint())
                 throw types.error(node, "Use a jParser comment for " + attribute.name());
             if (!(attribute.value() == null ? flags : values).contains(attribute.name()))
                 throw types.error(node, "Unsupported attribute " + attribute.name() + " on " + node.name());

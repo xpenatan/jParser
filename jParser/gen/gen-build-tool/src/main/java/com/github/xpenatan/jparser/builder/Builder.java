@@ -88,7 +88,10 @@ public final class Builder {
     public Builder cpp(Consumer<LibraryTargets.Cpp> configure) { configure.accept(targets().cpp); return this; }
     public Builder teavm(Consumer<LibraryTargets.TeaVm> configure) { configure.accept(targets().teavm); return this; }
 
-    public LibraryPlan plan() { return new LibraryPlan(this, output, core, adapterSources(), targets); }
+    public LibraryPlan plan() {
+        if (targets != null) nativeBuilds.checkTargetScopes();
+        return new LibraryPlan(this, output, core, adapterSources(), targets);
+    }
 
     public static GameBuilder game(Collection<? extends File> apiClasspath) { return new GameBuilder(apiClasspath); }
 
@@ -155,7 +158,7 @@ public final class Builder {
         return this;
     }
 
-    /** Adds compiler arguments for C++ sources in all native variants, one argument per string. */
+    /** Sets the common C++ language level. Individual targets can override it. */
     public Builder cppStandard(int standard) {
         nativeBuilds.common(options -> options.cppStandard(standard));
         return this;
@@ -210,7 +213,7 @@ public final class Builder {
     public Builder bindingsDirectory(File value) {
         bindingsRoot = resolve(value);
         for (var backend : LibraryBackend.values()) {
-            defaultAdapters.put(backend, new File(bindingsRoot, backend.getDirectory() + "/src/main/java"));
+            defaultAdapters.put(backend, new File(backend.moduleUnder(bindingsRoot), "src/main/java"));
         }
         return this;
     }
@@ -368,7 +371,7 @@ public final class Builder {
         return external == null ? local : resolve(new File(external));
     }
 
-    public File generate() { return generate(new File(output, "generated/jparser")); }
+    public File generate() { return plan().generateBindings(); }
 
     public File generate(File destination) {
         return plan().bindings().generate(resolve(destination));
@@ -387,8 +390,10 @@ public final class Builder {
     }
 
     private LibraryPlan.Request hostRequest(NativeVariant variant) {
-        return plan().requests().stream().filter(r -> r.variant() == variant && r.label().equals(variant.getTaskSuffix()))
-                .findFirst().orElseThrow(() -> new IllegalArgumentException("No unique " + variant + " request. Select a target through plan().require(...)"));
+        var requests = plan().requests().stream().filter(r -> r.variant() == variant && !r.mobile()).toList();
+        if (requests.size() != 1) throw new IllegalArgumentException("No unique " + variant
+                + " request. Select a target through plan().require(...)");
+        return requests.get(0);
     }
 
     NativeBuild compileRequest(LibraryPlan.Target selection, String platform, NativeVariant variant) {
@@ -421,7 +426,7 @@ public final class Builder {
 
     public File nativeInstallDirectory(NativeVariant variant) {
         if (variant == NativeVariant.WEB || variant == NativeVariant.WEB_JS) {
-            File root = emscriptenDirectory == null ? new File(bindingsRoot, (new File(bindingsRoot, "teavm").isDirectory() ? "teavm" : "web") + "/build/emscripten") : emscriptenDirectory;
+            File root = emscriptenDirectory == null ? new File(LibraryBackend.WEB.moduleUnder(bindingsRoot), "build/emscripten") : emscriptenDirectory;
             return new File(root, variant.getDirectoryName());
         }
         return new File(output, "jParser/" + variant.getDirectoryName());

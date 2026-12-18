@@ -177,6 +177,39 @@ class IdlModelTest {
         }
     }
 
+    @Test
+    void distinguishesRawPointersFromVectorTransfersAndValidatesArrayMetadata() throws Exception {
+        String source = """
+                interface Arrays {
+                    static void mix([Const] long[] input, float[] output, long count);
+                    static void update(/* @jparser Count="size" */ short[] data, long size);
+                    static void change([Ref] NativeInts data);
+                };
+                """;
+        var model = recipe(source);
+        var methods = model.forOwner("Arrays");
+        var raw = methods.get(0);
+        assertEquals("([I[FI)V", raw.descriptor());
+        assertEquals("(Ljava/nio/ByteBuffer;Ljava/nio/ByteBuffer;I)V", raw.publicForms().get(1).descriptor());
+        assertEquals("count", raw.parameters().get(0).count());
+        assertTrue(raw.parameters().get(0).reference().inputOnly());
+        assertFalse(raw.parameters().get(1).reference().inputOnly());
+        assertEquals("size", methods.get(1).parameters().get(0).count());
+        assertEquals(1, methods.get(2).publicForms().size());
+        new CommonGenerator().generate(model, root);
+        String cpp = Files.readString(root.resolve("abi/src/types.cpp"));
+        assertTrue(cpp.contains("Arrays::mix(__array_input.data(), __array_output.data(), count)"));
+        assertTrue(cpp.contains("Arrays::change(__array_data)"));
+        assertFalse(cpp.contains("jp_copy_array(input"));
+        assertTrue(cpp.contains("jp_copy_array(output"));
+        for (String invalid : List.of(source.replace("long size", "double size"),
+                source.replace("short[] data", "short data"), source.replace("void mix", "long[] mix"),
+                source.replace("float[] output", "[Value] float[] output"))) {
+            assertTrue(assertThrows(IllegalArgumentException.class, () -> recipe(invalid))
+                    .getMessage().startsWith("types.idl:"));
+        }
+    }
+
     private Recipe recipe(String source) throws Exception {
         var definition = new LibraryDefinition("types", "demo.types", "Types", 1, "Types.hpp",
                 "types.idl", "base", Map.of(), Map.of(), List.of(), List.of(), "", false);

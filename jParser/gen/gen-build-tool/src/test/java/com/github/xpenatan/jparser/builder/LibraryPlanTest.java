@@ -69,6 +69,15 @@ class LibraryPlanTest {
     }
 
     @Test
+    void rejectsAmbiguousLegacyVariantOptionsInEitherOrder() throws Exception {
+        var first = library().cppFlags(WEB, "-Wall").teavm(t -> t.js());
+        var last = library().jni(j -> j.windows()).nativeBuild(n -> n.platform("windows", p -> p.cppFlags("/W4")));
+        assertTrue(assertThrows(IllegalArgumentException.class, first::plan).getMessage().contains("web"));
+        assertTrue(assertThrows(IllegalArgumentException.class, last::plan).getMessage().contains("windows"));
+        assertDoesNotThrow(() -> library().cppFlags(WEB, "-Wall").plan());
+    }
+
+    @Test
     void isolatesDifferentFlagsAndMergesScopesInOrder() throws Exception {
         var sdk = library();
         sdk.ffm(f -> { f.windows(); f.linux(); f.macos(); });
@@ -83,6 +92,7 @@ class LibraryPlanTest {
         var jni = plan.requests().stream().filter(r -> r.backends().contains(JNI) && r.variant() == SHARED).findFirst().orElseThrow();
         var ffm = plan.requests().stream().filter(r -> r.backends().contains(FFM) && r.variant() == SHARED).findFirst().orElseThrow();
         assertNotEquals(jni.install(), ffm.install());
+        assertThrows(IllegalArgumentException.class, () -> sdk.nativeBuild(SHARED));
         assertFalse(ffm.build().getBackends().contains(JNI));
         File output = plan.generateBindings();
         jni.build().generateCMake(sdk.getDirectory(), output, java.util.List.of(), jni.project());
@@ -130,5 +140,27 @@ class LibraryPlanTest {
         var cpp20 = sdk.plan().requests().get(0);
         cpp20.build().generateCMake(sdk.getDirectory(), output, java.util.List.of(), cpp20.project());
         assertTrue(Files.readString(cpp20.project().toPath().resolve("CMakeLists.txt")).contains("CMAKE_CXX_STANDARD [=[20]=]"));
+    }
+
+    @Test
+    void removesClassifiersOnlyWhenMarkedForThisLibraryAndVersion() throws Exception {
+        var js = library().teavm(t -> t.js());
+        var first = js.plan();
+        first.generateBindings();
+        var input = Files.createDirectories(root.resolve("install/lib"));
+        Files.writeString(input.resolve("counter.js"), "test");
+        var jars = Files.createDirectories(root.resolve("bindings/teavm/build/libs"));
+        var jar = jars.resolve("counter-web-local-js.jar");
+        var unmarked = jars.resolve("counter-web-local-private.jar");
+        var other = jars.resolve("counter-web-previous-js.jar");
+        first.nativeArchive(first.require(TEAVM, "js", WEB_JS), input.getParent().toFile()).write(jar.toFile());
+        Files.copy(jar, other);
+        Files.writeString(unmarked, "handwritten");
+        first.generateBindings();
+        assertTrue(Files.isRegularFile(jar));
+        library().teavm(t -> t.wasm()).generate();
+        assertFalse(Files.exists(jar));
+        assertTrue(Files.isRegularFile(other));
+        assertEquals("handwritten", Files.readString(unmarked));
     }
 }

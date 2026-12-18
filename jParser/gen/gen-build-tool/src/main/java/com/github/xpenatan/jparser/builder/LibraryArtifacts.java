@@ -136,7 +136,11 @@ public final class LibraryArtifacts {
 
     /** Packages a variant-specific install for the named target, including a prebuilt from another OS or ABI. */
     public LibraryArchive nativePackage(LibraryBackend backend, NativeVariant variant, File installed, String platform) {
-        backend.nativeClassifier(variant, platform);
+        String classifier = backend.nativeClassifier(variant, platform);
+        return payload(backend, variant, installed, platform).classified(library + "-" + backend.getDirectory(), classifier);
+    }
+
+    private LibraryArchive payload(LibraryBackend backend, NativeVariant variant, File installed, String platform) {
         if (backend == LibraryBackend.WEB) return webResources(variant, installed);
         if (variant.getLinkage().equals("static")) return nativeSdk(installed);
         boolean windows = platform.startsWith("windows-");

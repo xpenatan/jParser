@@ -39,8 +39,18 @@ final class OperationResolver {
     static List<Operation> resolve(LibraryDefinition definition, List<BindingDeclarations.Method> methods) {
         var resolver = new OperationResolver(definition, methods);
         var operations = new ArrayList<Operation>();
+        var publicKeys = new HashSet<String>();
         for (var method : methods) {
-            operations.add(resolver.resolveMethod(method));
+            var op = resolver.resolveMethod(method);
+            operations.add(op);
+            if (!op.exposed()) continue;
+            for (var form : op.publicForms()) {
+                String name = form.kind() == Kind.STATIC ? definition.facade() : form.owner();
+                String key = name + "." + form.name() + form.parameters().stream().map(Recipe.Param::descriptor)
+                        .collect(Collectors.joining("", "(", ")"));
+                if (!publicKeys.add(key)) throw new IllegalArgumentException(op.source() + ":" + op.line()
+                        + ": Ambiguous Java signature " + key + ". Use a distinct JavaName.");
+            }
         }
         if (!resolver.symbolOverrides.isEmpty() || !resolver.nativeNames.isEmpty()) {
             throw new IllegalArgumentException("Unknown binding method: " + resolver.symbolOverrides.keySet() + " " + resolver.nativeNames.keySet());

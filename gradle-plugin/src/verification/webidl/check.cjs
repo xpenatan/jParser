@@ -65,8 +65,90 @@ function checkNamedCallbacks(m, child) {
     console.log("Emscripten Binder 12 virtuals, 5 manual callbacks, defaults, provider and recovery pass");
 }
 
+function checkFields(m) {
+    const fields = new m.FieldTest();
+    const mixed = new m.FieldTest(7, [3, 5, 99], [2, -1, 8], 2);
+    const value = new m.SampleValue(19, 0);
+    const array = new m.ValueArray();
+    const text = new m.NativeText();
+    const memory = m._malloc(32);
+    assert.ok(memory);
+    try {
+        assert.equal(fields.initial, 0);
+        assert.equal(mixed.initial, 8);
+        assert.equal(fields.limit, 2);
+        assert.equal(fields.set_initial, undefined);
+        assert.equal(fields.set_limit, undefined);
+        fields.enabled = false;
+        fields.ratio = -0.25;
+        fields.distance = 1.0000000000000002;
+        assert.deepEqual([fields.enabled, fields.ratio, fields.distance], [false, -0.25, 1.0000000000000002]);
+        for (const byte of Buffer.from("a\0β")) text.append(byte);
+        fields.title = text;
+        assert.equal(fields.title.size(), 4);
+        assert.equal(fields.join("a\0b", -2, "β"), "a-2β");
+        fields.point = value;
+        fields.link = value;
+        fields.opaque = m.getPointer(value);
+        fields.wrapped = m.wrapPointer(fields.opaque, m.VoidPtr);
+        assert.equal(typeof fields.opaque, "number");
+        assert.ok(fields.wrapped instanceof m.VoidPtr);
+        assert.equal(m.getPointer(fields.wrapped), fields.opaque);
+        value.number = 20;
+        assert.equal(fields.point.number, 19);
+        assert.equal(fields.link.number, 20);
+        fields.link = m.NULL;
+        assert.equal(m.getPointer(fields.link), 0);
+        fields.mutate(42);
+        assert.ok(fields.enabled);
+        assert.equal(fields.reference().number, 42);
+        assert.ok(m.compare(fields.constPointer(), fields.reference()));
+        fields.set_bytes(0, -128);
+        fields.set_weights(1, -2.5);
+        fields.set_flags(1, true);
+        assert.deepEqual([fields.get_bytes(0), fields.get_weights(1), fields.get_flags(1)], [-128, -2.5, true]);
+        fields.set_points(1, value);
+        fields.set_links(0, value);
+        value.number = 33;
+        assert.equal(fields.get_points(1).number, 20);
+        assert.ok(m.compare(fields.get_links(0), value));
+        assert.equal(m.getPointer(fields.get_links(1)), 0);
+        for (const index of [-1, 2]) {
+            assert.throws(() => fields.get_links(index));
+            assert.throws(() => fields.set_points(index, value));
+        }
+        assert.equal(fields.get_points(1).number, 20);
+        array.pointerAt(1).number = 93;
+        assert.equal(array.at(1).number, 93);
+
+        const i = memory / 4;
+        m.HEAP32.set([m.getPointer(value), 0, m.getPointer(value)], i);
+        assert.equal(fields.sumPointers(memory, 3), 66);
+        m.HEAPF32.set([2, -1, 8], i);
+        fields.mixArrays([3, 5, 99], memory, 2);
+        assert.deepEqual([...m.HEAPF32.subarray(i, i + 3)], [5, 4, 8]);
+        fields.updateBytes(memory, 16, 17);
+        fields.updateShorts(memory + 2, 2, 0x1234);
+        assert.equal(m.HEAP16[memory / 2 + 1], 0x1234);
+        assert.equal(m.HEAP8[memory + 6], 17);
+        fields.updateInts(memory + 4, 1, 0x11223344);
+        assert.equal(m.HEAP32[i + 1], 0x11223344);
+        fields.updateFloats(memory + 4, 2, 1.5);
+        assert.equal(m.HEAPF32[i + 2], 1.5);
+        assert.equal(m.HEAP8[memory + 12], 17);
+        m.HEAP8.set([1, 0, 0], memory);
+        fields.flipFlags(memory, 2);
+        assert.deepEqual([...m.HEAP8.subarray(memory, memory + 3)], [0, 1, 0]);
+        console.log("Emscripten Binder fields, mixed constructors, pointers and raw buffers pass");
+    } finally {
+        m._free(memory);
+        for (const object of [fields, mixed, array, value, text]) m.destroy(object);
+    }
+}
+
 async function check() {
     const module = await createModule();
+    checkFields(module);
     assert.deepEqual([module.TEST_DEFAULT, module.TEST_FIRST, module.TEST_SECOND, module.e_val,
         module.testEnum, module.e_namespace_val], [1, 2, 4, 34, 35, 78]);
     const enums = new module.EnumTest(module.Disabled);
@@ -191,9 +273,38 @@ async function check() {
         module.destroy(text);
         module.destroy(prefix);
     }
+    const scalar = module.ScalarMethods.prototype;
+    assert.equal(scalar.signedByte(-128), -128);
+    assert.equal(scalar.octetBits(255), 255);
+    assert.equal(scalar.signedShort(-32768), -32768);
+    assert.equal(scalar.shortBits(65535), 65535);
+    assert.equal(scalar.signedInt(-2147483648), -2147483648);
+    assert.equal(scalar.intBits(0xffffffff) >>> 0, 0xffffffff);
+    assert.equal(scalar.signedLong(-0x8000000000000000n), -0x8000000000000000n);
+    assert.equal(BigInt.asUintN(64, scalar.longBits(0xffffffffffffffffn)), 0xffffffffffffffffn);
+    assert.equal(scalar.select(8), 7);
+    assert.equal(scalar.selectDouble(8), 8.25);
+
     const item = new module.SampleValue(35);
     const items = new module.NativeObjects_SampleValue();
     try {
+        const other = new module.SampleValue(2, 0);
+        // Binder reuses [Value] result storage on the next call.
+        const copy = new module.SampleValue(item.plus(other).number, 0);
+        try {
+            other.number = 3;
+            assert.equal(item.plus(other).number, 45);
+            assert.equal(copy.number, 44);
+            assert.equal(item.adjusted(), 38);
+            assert.equal(item.adjusted(8), 50);
+            assert.equal(item.multiply(4), 12);
+            assert.equal(item.multiply(4, 5), 20);
+            assert.ok(module.compare(item.addInPlace(other), item));
+            item.number = 42;
+        } finally {
+            module.destroy(copy);
+            module.destroy(other);
+        }
         items.append(item);
         assert.equal(module.SampleValues.prototype.sumObjects(items), 42);
     } finally {

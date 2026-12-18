@@ -7,6 +7,7 @@ struct ScalarMethods {
     static uint8_t octetBits(uint8_t value) { return value; }
     static int16_t signedShort(int16_t value) { return value; }
     static uint16_t shortBits(uint16_t value) { return value; }
+    static int32_t signedInt(int32_t value) { return value; }
     static uint32_t intBits(uint32_t value) { return value; }
     static int64_t signedLong(int64_t value) { return value; }
     static uint64_t longBits(uint64_t value) { return value; }

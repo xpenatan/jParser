@@ -6,11 +6,15 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.MapProperty
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import org.gradle.api.tasks.*
 
 @org.gradle.work.DisableCachingByDefault(because = "Module source sets contain both handwritten and generated Java")
 abstract class GenerateBindings : DefaultTask() {
     @get:Input abstract val request: Property<LibraryPlan.Bindings>
+    @get:Input abstract val classifiers: Property<LibraryPlan.Classifiers>
+    @get:Input abstract val archiveDirectories: MapProperty<LibraryBackend, String>
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
     @get:OutputDirectory abstract val destination: DirectoryProperty
 
@@ -27,5 +31,6 @@ abstract class GenerateBindings : DefaultTask() {
     @TaskAction
     fun generate() {
         request.get().generate(destination.get().asFile)
+        classifiers.get().removeObsolete(archiveDirectories.get())
     }
 }

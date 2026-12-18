@@ -195,5 +195,6 @@ class VerificationBuilds(private val plugin: Project) {
     fun registerChecks() {
         plugin.registerLauncherChecks(this)
         plugin.registerConsumerChecks(this)
+        plugin.registerTargetSelectionChecks(this)
     }
 }

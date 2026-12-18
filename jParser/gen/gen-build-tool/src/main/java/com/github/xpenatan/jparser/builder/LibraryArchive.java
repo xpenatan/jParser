@@ -30,6 +30,14 @@ public final class LibraryArchive {
     public List<ArchiveInput> getInputs() { return inputs; }
     public Map<String, String> getManifestAttributes() { return manifestAttributes; }
 
+    static final String CLASSIFIER = "JParser-Classifier";
+
+    LibraryArchive classified(String artifact, String classifier) {
+        var manifest = new TreeMap<>(manifestAttributes);
+        manifest.put(CLASSIFIER, artifact + ":" + classifier);
+        return new LibraryArchive(inputs, manifest);
+    }
+
     /** Accept identical overlay headers, and reject ambiguous contents in either publication path. */
     public static boolean includeEntry(Map<String, File> files, String path, File file) {
         File previous = files.putIfAbsent(path, file);

@@ -61,7 +61,10 @@ public final class StandaloneAdapters {
                     try (JarFile archive = new JarFile(runtime)) {
                         String prefix = "testlib.";
                         var expected = variant == NativeVariant.WEB ? List.of(prefix + "js", prefix + "wasm") : List.of(prefix + "js");
-                        if (!archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName()).sorted().toList().equals(expected)) {
+                        String marker = archive.getManifest().getMainAttributes().getValue("JParser-Classifier");
+                        if (!("testlib-web:" + classifier).equals(marker)
+                                || !archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName())
+                                .filter(name -> !name.equals(JarFile.MANIFEST_NAME)).sorted().toList().equals(expected)) {
                             throw new AssertionError("Incorrect native payload in " + runtime);
                         }
                     }
