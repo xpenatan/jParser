@@ -11,12 +11,13 @@ dependencies {
     add(nativeBuilder.implementationConfigurationName, project(":examples:tools:jnative"))
 }
 
+val abi = providers.gradleProperty("androidAbi").orElse("x86_64")
 jParser {
     sourceSet.set("main")
-    nativeTarget.set(providers.gradleProperty("androidAbi").orElse("x86_64").map { "android-$it" })
+    nativeTarget.set(abi.map { "android-$it" })
 }
 
-val work = layout.buildDirectory.dir(jParser.nativeTarget)
+val work = layout.buildDirectory.dir(abi)
 val buildJNativeStatic = tasks.register<JavaExec>("buildJNativeStatic") {
     group = "application"
     val app = sourceSets.main.get().runtimeClasspath

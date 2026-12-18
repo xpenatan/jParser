@@ -107,7 +107,7 @@ Use Android SDK 36 with platform tools and an NDK installation. Set `ANDROID_HOM
 ./gradlew :verifyAndroidExamples -PandroidAbi=x86_64
 ```
 
-The build checks the ELF architecture inside every JNI debug APK and statically linked C++ executable. Each ABI gets an Android product flavor such as `arm64_v8a`. Find its APK in `app/platform/android/jni/build/outputs/apk/<flavor>/debug` and its executable in `app/platform/android/cpp/build/android-<abi>/dist`. Verification installs the APKs, checks the current launch in logcat and runs the C++ programs through adb. The other selectable ABIs are `x86` and `armeabi-v7a`.
+The build checks the ELF architecture inside every JNI debug APK and statically linked C++ executable. Each ABI gets an Android product flavor such as `arm64_v8a`. Find its APK in `app/platform/android/jni/build/outputs/apk/<flavor>/debug` and its executable in `app/platform/android/cpp/build/<abi>/dist`. Verification installs the APKs, checks the current launch in logcat and runs the C++ programs through adb. The other selectable ABIs are `x86` and `armeabi-v7a`.
 
 ### iOS
 

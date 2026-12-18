@@ -254,7 +254,7 @@ for (sample in exampleGames) {
         dependsOn("buildJNativeStatic", launcher.path + ":assembleDebug")
         classpath = verification.runtimeClasspath
         mainClass.set("demo.tools.AndroidBinaryCheck")
-        args(sample.name, abi, cpp.layout.buildDirectory.file("android-$abi/artifact.txt").get().asFile, apkDirectory.get().asFile)
+        args(sample.name, abi, cpp.layout.buildDirectory.file("$abi/artifact.txt").get().asFile, apkDirectory.get().asFile)
     }
     launcher.tasks.register<JavaExec>("checkGame") {
         group = "verification"

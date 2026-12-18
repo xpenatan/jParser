@@ -50,12 +50,14 @@ jobs:
           java-version: '25'
           distribution: corretto
           cache: gradle
+      - name: Build the simulator apps before booting iOS
+        run: bash ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-simulator-$(uname -m) :buildIosExamples
       - name: Run TestLib, ManualLib and SharedLib on an iPhone simulator
         run: |
           SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -er 'first(.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone")) | .udid)')
           export SIMULATOR_UDID
-          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
           trap 'xcrun simctl shutdown "$SIMULATOR_UDID"' EXIT
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
           bash ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-simulator-$(uname -m) :verifyIosExamples
       - name: Link the x86-64 simulator apps
         if: success() || failure()

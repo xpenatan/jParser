@@ -19,7 +19,7 @@ fun nativeApplication(linkage: String) {
     val mode = linkage.lowercase()
     val target = project.name
     val executable = if (jParser.hostPlatform.startsWith("windows")) "$target.exe" else target
-    val work = layout.buildDirectory.dir("jnative/$mode")
+    val work = layout.buildDirectory.dir(mode)
     val dist = layout.buildDirectory.dir("dist/jnative-$mode")
     val compile = tasks.register<JavaExec>("buildJNative$linkage") {
         group = "application"

@@ -271,7 +271,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 val binary = base.resolve(if (windows) "shared/bin" else "shared/lib").resolve(System.mapLibraryName(id))
                 check(System.mapLibraryName("corelib") in imports(binary)) { "$id must import corelib" }
             }
-            val maps = fileTree(sharedNativeGame.resolve("platform/desktop/cpp/build/jnative/static")) {
+            val maps = fileTree(sharedNativeGame.resolve("platform/desktop/cpp/build/static")) {
                 include("**/shared-game.map", "**/cpp.map")
             }
             val getter = Regex("""(?:0x[0-9a-fA-F]+|[0-9a-fA-F]+:[0-9a-fA-F]+)\s+(?:[^\s]+\s+)*?_?jp_corelib_v1_get(?:\s|$)""")
