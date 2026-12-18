@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /** Native inputs and build steps for one library variant. */
@@ -71,6 +72,13 @@ public final class NativeBuild implements Serializable {
                 && prebuilt.equals(other.prebuilt) && sourcePath.equals(other.sourcePath) && features.equals(other.features)
                 && additionalSources.equals(other.additionalSources) && includes.equals(other.includes)
                 && excludes.equals(other.excludes) && flags.equals(other.flags);
+    }
+
+    String describe() {
+        return platform + " " + variant + " bridges=" + backends.stream().sorted().toList()
+                + " target=" + cmakeTarget + " source=" + sourcePath + " additional=" + additionalSources
+                + " include=" + includes + " exclude=" + excludes + " flags=" + flags.stream().map(flag -> flag.kind() + "=" + flag.value()).toList()
+                + " features=" + new TreeMap<>(features) + " prebuilt=" + new TreeMap<>(prebuilt);
     }
 
     public String getPlatform() { return platform; }

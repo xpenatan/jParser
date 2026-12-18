@@ -26,13 +26,13 @@ A library author describes the native API in WebIDL, in Java methods under `base
 | What you work on | 1.x | 2.0 |
 |---|---|---|
 | The tool | Generators under `jParser/gen/gen-*`, runtimes under `jParser/runtime` and a Gradle plugin | `gen-jnative` generates a Java binding and native import header for the jNative compiler. The library builder generates per-library imports. The game builder assembles them with a loader for the linked libraries. |
-| The library builder | TestLib uses a Java `BuildLib` in `lib/builder`. jBox2D uses a `jParser { ... }` block in its builder’s Gradle file | TestLib’s Java `BuildLib` uses `Builder.library(...)`. Its Gradle `jParser { ... }` block configures the same SDK. The new API has its own method signatures |
+| The library builder | TestLib uses a Java `BuildLib` in `lib/builder`. jBox2D uses a `jParser { ... }` block in its builder’s Gradle file | TestLib’s Java `BuildLib` uses `Builder.library(...)`. Its Gradle `jParser { ... }` block configures the same SDK. The Java and Gradle declarations share a target model. |
 | The binding inputs | WebIDL, handwritten target blocks in base Java, or both | WebIDL and base Java can be combined. Native bodies select C, C++ or JavaScript. The builder discovers `src/main/cpp/<libName>.idl` when present and reads `../base/src/main/java` |
 | Native compilation | Java build targets collect source files and pass `cppFlags` and `linkerFlags` directly to the toolchain | The Java Builder writes a per-variant CMake project from the selected source roots, filters, macros and flags. It can export the project on its own or compile and package the SDK. A library can also supply an upstream CMake target. |
 | Common Java classes | The generator writes into the core module’s `src/main/java` | The Builder and Gradle plugin write the common API directly into the core module’s `src/main/java`. Gradle compiles that directory into the library’s core JAR. |
-| Target Java classes | JNI, FFM and TeaVM web generate Java adapters | The example modules own JNI and FFM sources. The optional TeaVM adapter builds separately from the Emscripten modules. |
-| Library target projects | A shared Java core plus platform modules with library-prefixed names | Each library owns its platform classifiers in `bindings/{jni,ffm,web,cpp}`. Maven artifact IDs carry the library name. |
-| The game | `app/core` holds portable code. Each project under `app/platforms` selects its binding | Launchers use the singular `app/platform` directory. Desktop JNI and FFM run in the terminal. Each web example loads Emscripten output from handwritten JavaScript and reports its result in the browser console. |
+| Target Java classes | JNI, FFM and TeaVM web generate Java adapters | The example modules own JNI and FFM sources. The TeaVM adapter builds separately from the Emscripten libraries. C++ imports stay in the library's `cpp` module. |
+| Library target projects | A shared Java core plus platform modules with library-prefixed names | Each library owns its platform classifiers in `bindings/{jni,ffm,cpp,teavm}`. Maven artifact IDs carry the library name. |
+| The game | `app/core` holds portable code. Each project under `app/platforms` selects its binding | Launchers use the singular `app/platform` directory. Desktop JNI and FFM run in the terminal. Browser and mobile launchers run the same Java API checks. |
 | Publication | Libraries publish the ready-made target bindings they support | JVM and browser bindings stay with the library. The builder also publishes a recipe and selected native SDKs for jNative |
 
 The layout follows two existing authoring styles. TestLib now demonstrates both the Java SDK and the Kotlin DSL. The 2.0 WebIDL reader implements the subset exercised below. A 1.x binding using additional IDL syntax or build options needs a compatibility check. [1.x TestLib](https://github.com/xpenatan/jParser/tree/f8553dab60409885ec082231abb75c95a56284f9/examples/TestLib) · [2.0 Builder API](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/Builder.java)
@@ -106,43 +106,81 @@ All generator modules, including `gen-build` and `gen-build-tool`, are implement
 
 Use `com.github.xpenatan.jParser:gen-build-tool:<commit>-SNAPSHOT` on the classpath of the program that builds the library or game. The SDK runs on Java 17 or later. Compiling a generated FFM adapter requires JDK 22 or later. CMake and a host compiler build native variants. The web variant also uses Emscripten. [SDK module](../jParser/gen/gen-build-tool/build.gradle.kts)
 
-**Library author.** Run this Java code in TestLib’s `lib/builder` directory. Paths passed to `Builder` resolve against that directory. TestLib explicitly selects `src/main/cpp/TestLib.idl`. The default location for optional base Java methods is `../base/src/main/java`. The SDK accepts the same symbol mappings, target headings, native prerequisites and prebuilt inputs as the Kotlin DSL.
+**Library author.** Run [TestLib's Java builder](../examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) from `lib/builder`. Use `null` for `engine` to build from source, or supply an installation with `include/`, `lib/` and, on Windows, `bin/`. Paths resolve against the builder directory. Handwritten Java input defaults to `../base/src/main/java`.
 
 ```java
-Builder testlib = Builder.library(new File("."), "testlib", "demo.testlib", "testlib/TestLib.hpp")
-        .facadeName("TestLib")
-        .idlFile(new File("src/main/cpp/TestLib.idl"))
-        .publication("example.testlib", "core", "0.1.0")
-        .cppSource(new File("src/main/cpp/source/TestLib"))
-        .nativeBuild(builds -> {
-            builds.common(options -> {
-                options.addCppSource(new File("src/main/cpp/source/extensions"));
-                options.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
-                options.cppExclude("**/benchmarks/**");
-                options.define("TESTLIB_ENABLE_VALIDATION", "1");
-            });
-            builds.platform("web", options -> options.cppFlags("-Wall"));
-            builds.variant(NativeVariant.WEB, options -> options.linkerFlags("-sASSERTIONS=1"));
-        })
-        .buildDirectory(new File("build/standalone"));
+File engine = null;
+var library = Builder.library(new File("."), "testlib", "demo.testlib", "testlib/TestLib.hpp")
+        .publication("example.testlib", "core", "0.1.0");
 
-File installed = testlib.buildNative(NativeVariant.STATIC);
-LibraryArtifacts artifacts = testlib.artifacts();
-File apiClasses = artifacts.compileApi(new File("build/standalone/classes/api"));
-artifacts.api(List.of(apiClasses)).write(new File("build/standalone/core.jar"));
-artifacts.recipe().write(new File("build/standalone/testlib-recipe.jar"));
+library.shared(s -> {
+    s.facadeName("TestLib");
+    s.idlFile(new File("src/main/cpp/TestLib.idl"));
+    s.prebuiltSdk(engine, "testlib_engine");
+    s.cppStandard(20);
+    s.cppSource(new File("src/main/cpp/source/TestLib"));
+    s.addCppSource(new File("src/main/cpp/source/extensions"));
+    s.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
+    s.cppExclude("**/benchmarks/**");
+    s.define("TESTLIB_ENABLE_VALIDATION", "1");
+});
+
+library.jni(jni -> {
+    jni.windows();
+    jni.linux();
+    jni.macos();
+    jni.android();
+});
+
+library.ffm(ffm -> {
+    ffm.windows();
+    ffm.linux();
+    ffm.macos();
+});
+
+library.cpp(cpp -> {
+    cpp.shared(s -> {
+        s.staticLibrary();
+        s.sharedLibrary();
+    });
+    cpp.windows();
+    cpp.linux();
+    cpp.macos();
+    cpp.android(t -> t.staticLibrary());
+    cpp.ios(t -> t.staticLibrary());
+    cpp.web(t -> {
+        t.staticLibrary();
+        t.cppFlags("-Wall");
+    });
+});
+
+library.teavm(teavm -> {
+    teavm.shared(s -> s.cppFlags("-Wall"));
+    teavm.js();
+    teavm.wasm(t -> t.linkerFlags("-sASSERTIONS=1"));
+});
+
+var plan = library.buildDirectory(new File("build/standalone")).plan();
+var target = plan.require(LibraryBackend.CPP, Builder.hostPlatform().split("-")[0], NativeVariant.STATIC);
+File generated = plan.generateBindings();
+File installed = plan.buildNative(target, generated, List.of());
+LibraryArtifacts artifacts = plan.artifacts();
 String classifier = LibraryBackend.CPP.nativeClassifier(NativeVariant.STATIC, Builder.hostPlatform());
-artifacts.nativePackage(LibraryBackend.CPP, NativeVariant.STATIC, installed)
+plan.nativeArchive(target, installed)
         .write(new File("build/standalone/testlib-cpp-0.1.0-" + classifier + ".jar"));
 ```
 
-`generate()` writes the portable API and marker, C ABI, recipe and sources for the JNI, FFM, web and C++ bindings. It verifies their heading bindings. `artifacts.sources(backend)` packages the generated Java and native sources for inspection. `LibraryBindings.verify(generated, sourceJars)` checks the archived sources and their heading bindings. `buildNative(variant)` also runs generation and compiles the selected native variant. For multiple variants, a build tool can generate once and run each `nativeBuild(variant).build(...)` against that output. Each variant has its own CMake work directory. Use dedicated output directories because a successful build replaces the previous contents. [TestLib Java entry point](../examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) · [Builder](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/Builder.java)
+[LibraryPlan](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/LibraryPlan.java) separates selection from execution. `plan.targets()` contains 15 platform or format blocks and 18 selections for this library. `plan.requests()` expands them into host, mobile and Emscripten builds. Two bindings can share a native build when all native inputs agree. Different settings get separate work and installation directories. `plan.describe()` lists the inputs, target choices and output classifiers without invoking a compiler.
+
+Call `plan.request(target, "arm64-v8a")` for an Android target or `plan.request(target, "simulator-arm64")` for an iOS simulator target. Pass that request, the generated directory and resolved prerequisites to `plan.buildNative(...)`. Multiple requests can reuse one generation. `plan.payloads(backend)` describes the classifier JARs. `artifacts.sources(backend)` packages the generated sources. `LibraryBindings.verify(generated, sourceJars)` checks their binding headings.
+
+The following convenience operations apply when a variant identifies a single native build. Use `library` from the preceding example.
 
 | Library output | Direct SDK call |
 |---|---|
-| Configured CMake project for a native variant | `File project = testlib.generateCMake(NativeVariant.STATIC);` returns the CMake source directory after writing bindings and project files. The overload accepting dependency SDK archives takes the same inputs as `buildNative`. |
+| Configured CMake project for a native variant | `library.generateCMake(NativeVariant.STATIC)` writes the bindings and returns the CMake source directory. An overload accepts dependency SDK archives. |
 | JNI or FFM adapter | Compile the Java bindings with `compileAdapter(...)` and package their classes with `adapter(backend, classes)`. Build the host library with `NativeVariant.SHARED`. Write `nativePackage(backend, NativeVariant.SHARED, installed)` to the JAR named with `backend.nativeClassifier(NativeVariant.SHARED, platform)`. |
-| TeaVM web adapter | Compile `LibraryBackend.WEB` with `loader-web` and the TeaVM JSO dependencies. `adapter(WEB, classes)` packages the Java classes. Build `NativeVariant.WEB` and package the JS/Wasm separately with `webResources(installed)`. TeaVM then compiles the game. |
+| TeaVM Java adapter | Compile `LibraryBackend.TEAVM` with `loader-web` and TeaVM JSO. Package the adapter classes and the selected loaders. Use `WEB_JS` for the JavaScript classifier or `WEB` for Wasm and its JS glue. |
 | jNative library inputs | Supply the portable API and the target’s C++ static classifier for a static executable. The classifier provides both the recipe and the native link inputs. Shared builds use the recipe and full shared SDK. For a native prerequisite, declare `nativeDependency(...)` and pass its resolved SDK archives to `buildNative(variant, dependencies)`. For `WEB`, pass its headers archives. |
 | Upstream prebuilt | Register `prebuilt(platform, variant, binary, headers, importLibrary)` on the Builder before building. The Windows shared variant can take an import library alongside the DLL. |
 
@@ -209,10 +247,10 @@ examples/TestLib/lib/
   bindings/
     jni/src/main/java/             JNI implementation
     ffm/src/main/java/             FFM implementation
-    web/src/main/java/             optional Java web adapter
+    teavm/src/main/java/           TeaVM Java adapter
     cpp/src/main/java/             jNative imports
-    web/build/emscripten/web_js/lib/         testlib.js
-    web/build/emscripten/web_wasm/lib/       testlib.js and testlib.wasm
+    teavm/build/emscripten/web_js/lib/         testlib.js
+    teavm/build/emscripten/web_wasm/lib/       testlib.js and testlib.wasm
 ```
 
 These module roles apply to TestLib, ManualLib and each library in SharedLib. For example, `libA/bindings/ffm` and `libB/bindings/ffm` produce `corelib-ffm` and `writer-ffm` respectively.
@@ -223,7 +261,7 @@ These module roles apply to TestLib, ManualLib and each library in SharedLib. Fo
 | `builder` | The library author configures the native source or prebuilt inputs, Java package and prerequisites here. Its tasks generate bindings and publish the API, adapters, recipe, headers and native SDKs. |
 | `core` | Publishes compile-only declarations for the `TestLib` facade and types such as `MethodTest`. The marker in this JAR and in each platform JAR lets the game plugin discover the binding recipe. |
 | `bindings/jni`, `bindings/ffm` | Compile the generated JNI and FFM implementations independently. [ManualLib example](#manuallib-jni-modules) |
-| `bindings/web` | Publishes the Emscripten JS and Wasm classifiers and the optional Java adapter. |
+| `bindings/teavm` | Publishes the Emscripten JS and Wasm classifiers and the optional Java adapter. |
 | `bindings/cpp` | Packages the jNative imports, their C++ header and the classified host static archive and shared library. |
 
 ### Customizing the default layout
@@ -232,9 +270,10 @@ The example tree is the jParser 2.0 convention for a new project. Register the m
 
 ```kotlin
 include(":lib:base", ":lib:builder", ":lib:core")
-include(":lib:bindings:jni", ":lib:bindings:ffm", ":lib:bindings:web", ":lib:bindings:cpp")
+include(":lib:bindings:jni", ":lib:bindings:ffm", ":lib:bindings:teavm", ":lib:bindings:cpp")
 include(":app:core", ":app:platform:desktop:jni", ":app:platform:desktop:ffm", ":app:platform:desktop:cpp")
-include(":app:platform:web:js", ":app:platform:web:wasm")
+include(":app:platform:web:js", ":app:platform:web:wasm", ":app:platform:web:cpp")
+include(":app:platform:android:jni", ":app:platform:android:cpp", ":app:platform:ios:cpp")
 ```
 
 To keep the default Gradle paths and move files on disk, set `projectDir` in your settings after including the projects. For example, `project(":app:platform:desktop:jni").projectDir = file("launchers/jvm")` moves the JNI launcher to `launchers/jvm` while keeping its existing task path. When moving an entire tree, map each registered project in that tree. Likewise, `project(":lib:base").projectDir = file("inputs")` makes the library plugin read handwritten bindings from `inputs/src/main/java`.
@@ -244,7 +283,7 @@ To use different Gradle project names, register those paths in settings. For a b
 ```kotlin
 jParser {
     bindingsModulePath.set("adapters")
-    moduleWebSuffix.set("browser")
+    moduleTeaVmSuffix.set("browser")
 }
 ```
 
@@ -255,7 +294,7 @@ builder.bindingsDirectory(new File("../adapters"))
        .adapterSource(LibraryBackend.WEB, new File("../browser/src/main/java"));
 ```
 
-A per-backend override takes precedence over its parent setting. Gradle provides `moduleJNISuffix`, `moduleFFMSuffix`, `moduleCppSuffix`, `moduleWebSuffix` and `moduleCoreSuffix`. In Java, use `baseSource(File)` and `coreSource(File)` to change the handwritten input and compile-only API directories. The Gradle plugin also accepts `baseSourceDir` for an explicit input directory.
+A per-backend override takes precedence over its parent setting. Gradle provides `moduleJNISuffix`, `moduleFFMSuffix`, `moduleCppSuffix`, `moduleTeaVmSuffix` (also `moduleWebSuffix`) and `moduleCoreSuffix`. In Java, use `baseSource(File)` and `coreSource(File)` to change the handwritten input and compile-only API directories. The Gradle plugin also accepts `baseSourceDir` for an explicit input directory.
 
 Each binding module sets `archiveClassifier` and the native file inputs on its own Gradle `Jar` tasks. Its consumable configurations expose those JARs to local projects. The producer includes the same configurations in the Maven publication. The plugin follows `bindings/<backend>` for Java sources and native packages. Set `emscriptenDirectory` in Gradle or `emscriptenDirectory(File)` in Java to relocate the two web installs. [TestLib builder](../examples/TestLib/lib/builder/build.gradle.kts)
 
@@ -265,7 +304,7 @@ A library can also apply the plugin in one Gradle project. In that layout `:gene
 
 ### The example game
 
-Each example owns its Java binding checks in `app/core`. `TestLibApp`, `ManualLibApp` and `SharedLibApp` expose `run()` and `runAsync()` for synchronous and callback-based loading. Desktop JNI and FFM return the check result as the process exit status. Each browser app owns a handwritten `main.js` that loads the Emscripten module and reports its result in the console.
+Each example owns its checks in `app/core`. `TestLibApp`, `ManualLibApp` and `SharedLibApp` load their libraries before testing the portable Java API. Desktop and mobile native launchers report their result on the console, Android JNI reports to logcat and browser launchers report to the JavaScript console. The verification tasks reject errors and missing success markers.
 
 ```text
 examples/TestLib/app/
@@ -279,9 +318,15 @@ examples/TestLib/app/
       ffm/         build.gradle.kts and FfmMain.java
       jni/         build.gradle.kts and JniMain.java
       cpp/         build.gradle.kts and CppMain.java
+    android/
+      jni/         Android application and MainActivity.java
+      cpp/         static executable run through adb
+    ios/
+      cpp/         simulator or device executable
     web/
-      js/          build.gradle.kts
-      wasm/        build.gradle.kts
+      js/          TeaVM JavaScript application
+      wasm/        TeaVM Wasm GC application
+      cpp/         jNative with Emscripten
 ```
 
 | Game module | What it does in TestLib |
@@ -290,8 +335,12 @@ examples/TestLib/app/
 | `app/platform/desktop/jni` | Starts `TestLibApp` with the JNI binding and native runtime JAR on the classpath. |
 | `app/platform/desktop/ffm` | Starts the same application with the FFM module’s `TestLib`. |
 | `app/platform/desktop/cpp` | Builds and runs `CppMain` with jNative and the static or shared TestLib SDK. |
-| `app/platform/web/js` | `main.js` instantiates the Emscripten JavaScript library and checks a native export. |
-| `app/platform/web/wasm` | `main.js` instantiates the library through the Emscripten glue, which fetches the native `.wasm`. |
+| `app/platform/android/jni` | Builds a debug APK with the selected JNI runtime and runs the activity on the selected device. |
+| `app/platform/android/cpp` | Links the Android static SDK into a command-line app for the selected ABI. |
+| `app/platform/ios/cpp` | Runs an iPhone simulator executable or links the device executable. |
+| `app/platform/web/js` | Compiles the Java checks with TeaVM to JavaScript and loads the Emscripten JS library. |
+| `app/platform/web/wasm` | Loads the TeaVM Wasm GC app and the native Emscripten Wasm binary through their JavaScript runtimes. |
+| `app/platform/web/cpp` | Uses jNative and Emscripten to link the C++ SDK into the browser app. |
 
 The checkout resolves the game core’s Maven dependency to the local library project. A standalone game can resolve the same coordinate from Maven. [Game dependencies](../examples/TestLib/app/core/build.gradle.kts) · [JNI launcher](../examples/TestLib/app/platform/desktop/jni/src/main/java/demo/game/JniMain.java) · [FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
 
@@ -306,18 +355,23 @@ Each example has separate JNI, FFM and C++ launcher modules. They depend on the 
 | `SharedLib/libA` | `corelib` owns the native `State` and hosts the web extensions. |
 | `SharedLib/libB` | `writer` depends on A and writes to its state. |
 | `SharedLib/libC` | `reader` also depends on A. Reading B’s value through C checks that both extensions share one native core. |
-| `SharedLib/libD` | `label` has independent state. The native launcher keeps it shared even when other libraries link statically. |
+| `SharedLib/libD` | `label` has independent state. The default desktop launcher keeps it shared even when other libraries link statically. |
 
-Run `:gradle-plugin:verifyTestLib` to run the Java binding checks on JNI and FFM and validate a native export on both web targets. On desktop the game core loads TestLib and passes the ready facade to `Game.verify`. The native code supplies the values and invokes the registered Java callbacks. [WebIDL declarations](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) · [Shared game entry point](../examples/TestLib/app/core/src/main/java/demo/game/Game.java)
+The [TestLib IDL](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) uses the Emscripten Binder dialect. [Game.verify](../examples/TestLib/app/core/src/main/java/demo/game/Game.java) exercises the generated APIs. Run `:verifyDesktopExamples`, `:verifyBrowserExamples`, `:verifyAndroidExamples` and `:verifyIosExamples` on their respective hosts. The direct [Node assertions](../gradle-plugin/src/verification/webidl/check.cjs) test the upstream Binder separately from the Java adapters.
 
-| Binding | What the game checks |
-|---|---|
-| Constructors, static and instance methods | Overloaded and optional arguments, signed and unsigned bit patterns, mixed numeric signatures, 64-bit precision and overloads whose native handle representations coincide. [Scalar calls](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/ScalarCalls.java) · [Object calls](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/ObjectCalls.java) |
-| Strings, buffers and primitive arrays | UTF-8 with embedded NUL, writable buffer slices, read-only and undersized buffers, array copy-back, returned arrays and empty arrays. [Transfers](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/TransferCalls.java) · [Arrays](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/ArrayCalls.java) |
-| Native objects and members | Nullable and opaque pointers, pointer identity, object-pointer array inputs, instance, static and read-only attributes, value copies, const references, borrowed results and all four arithmetic operators, their compound assignments and indexed access. [Object calls](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/ObjectCalls.java) · [Member calls](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/MemberCalls.java) |
-| Enums | All three Java constants map to their signed, nonconsecutive C++ values and back. The game passes enums through a constructor, attribute, instance and static methods, and a callback. It checks that an undeclared native value raises an error and the next valid call succeeds. [Enum scenarios](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/EnumCalls.java) |
-| Typed callbacks | Native-to-Java calls with zero, one or multiple arguments, scalar, enum, pointer, string, buffer and array results, and borrowed object arguments. Nested invocation, exceptions and recovery exercise the callback lifetime. [Typed callbacks](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/TypedCallbacks.java) |
-| Retention and failure | Replacement and removal of listeners, independent registrations, worker delivery on desktop, native errors, integer overflow and use after close. [Listener lifecycle](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/CallbackCalls.java) · [Handle checks](../examples/TestLib/app/core/src/main/java/demo/game/HandleContracts.java) |
+| TestLib feature | Observable checks |
+| --- | --- |
+| [Scalars](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/ScalarCalls.java) and [overloads](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/ObjectCalls.java) | Signed and unsigned bit patterns through 64 bits, floating-point values, mixed arguments, named constructors and omitted defaults. Distinct IDL names plus `[BindTo]` handle same-arity overloads. |
+| [Strings and transfers](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/TransferCalls.java) | UTF-8, C-string termination, embedded zero bytes in length-aware strings, read-only and undersized buffer checks. |
+| [Arrays](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/ArrayCalls.java) and [raw buffers](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/RawArrayCalls.java) | Typed object containers, null pointer elements, multiple array arguments, contiguous booleans, counts and writable byte, short, int and float data. Heap and direct buffer slices preserve position and limit. |
+| [Fields](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/FieldCalls.java) and [members](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/MemberCalls.java) | Static, instance and read-only attributes, nullable pointers, `any` and `VoidPtr`, const references, value copies, indexed reads and writes, and `[BoundsChecked]` failures. |
+| [Inheritance](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/InheritanceCalls.java) | A derived instance and its borrowed base view share an address and virtual dispatch. Closing the owner invalidates views. Repeated `dispose()` and `close()` destroy the derived and base objects exactly once. |
+| [Enums](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/EnumCalls.java) | Global, nested, scoped and namespace-qualified constants, signed sparse values, Java renaming, ignored declarations, callbacks and recovery after invalid values. |
+| [Operators](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/OperatorCalls.java) | All 31 operator spellings exercised with Emscripten 7.0.3, including indexing, compound assignment, shifts, logic, inherited operations, qualified types and three-way comparison in C++20. |
+| [Named callbacks](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/NamedCallbacks.java) | Twelve virtual methods on a single implementation, five manual methods, native defaults and a partial override, retained registrations, borrowed provider results, exception delivery and recovery. |
+| [Typed callbacks](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/TypedCallbacks.java) and [listeners](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/CallbackCalls.java) | Scalar, enum, pointer, string, buffer and array results, nested dispatch, replacement, unregistration, worker delivery where available and expiry of borrowed arguments. |
+
+Use `Derived implements Base;` for ordinary inheritance. The reader also normalizes the 1.x colon syntax for the upstream Binder. Use `[Prefix]` to qualify a C++ type, `[NoDelete]` for borrowed or static-only interfaces, and `[JSImplementation]` for native virtual callbacks. The generator keeps jParser-specific metadata in comments, including `/* @jparser JavaName="select" */` and `/* @jparser Scoped */`. The parser reports ambiguous overloads and unsupported callback ownership before native compilation.
 
 **Emscripten WebIDL compatibility.** The upstream Binder takes one input IDL and one output basename. The Builder reads the library’s IDL to generate Java and the native ABI. It appends the SDK transfer interfaces the library uses to a build copy at `build/generated/jparser/webidl/library.idl`. Web and web-static builds pass this single file to `webidl_binder.py` and compile the resulting C++ glue against the SDK and library headers. TeaVM uses the jParser adapter. Run `:verifyWebIdl` to execute the upstream JavaScript glue with TestLib’s native library in Node. [Binder integration check](../gradle-plugin/src/verification/webidl/check.cjs) · [Emscripten WebIDL Binder](https://emscripten.org/docs/porting/connecting_cpp_and_javascript/WebIDL-Binder.html)
 
@@ -333,9 +387,9 @@ The Java Builder and Gradle plugin supply the following interfaces. [SDK WebIDL]
 |---|---|
 | `NativeText`, `NativeBytes`, `NativeWide` | `String`, `ByteBuffer`, `long` (unsigned 64-bit bit pattern), respectively |
 | `NativeBools`, `NativeOctets`, `NativeShorts`, `NativeInts`, `NativeLongs`, `NativeFloats`, `NativeDoubles` | `boolean[]`, `byte[]`, `short[]`, `int[]`, `long[]`, `float[]`, `double[]`, respectively |
-| `NativeObjects` | An array of the library's configured object type. TestLib uses `javaType("NativeObjects", "SampleValue[]")`, corresponding to `jparser::NativeObjects<SampleValue>` or `std::vector<SampleValue*>` in C++. |
+| `NativeObjects_SampleValue` | `SampleValue[]`, backed by `jparser::NativeObjects<SampleValue>` or `std::vector<SampleValue*>`. The SDK emits the IDL declaration and C++ alias for each referenced element type. |
 
-Libraries that already declare a transfer interface keep their declaration and C++ type. For a locally declared `NativeObjects`, the reader can still infer the element from `at(index)`. For a library-specific interface name, configure its Java Builder with `builder.javaType("EngineText", "DOMString")`. The Gradle DSL accepts the same mapping. An explicit `JavaType` comment takes precedence over the Builder setting, and the Builder setting takes precedence over the default. [TestLib declarations](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl)
+Use a typed name such as `NativeObjects_SampleValue` when passing a native container. The element comes from the IDL. A locally declared container can also supply the element through its typed `at(index)` method. The reader rejects ambiguous untyped containers. Raw `SampleValue[]` in the IDL describes a native pointer array with a count. Primitive raw array overloads accept aligned little-endian `ByteBuffer` slices and validate the remaining range before entering C++. [TestLib declarations](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl)
 
 For a functional callback, declare the native base and an Emscripten `JSImplementation` with one `invoke` method. The array callback in TestLib uses these declarations:
 
@@ -376,34 +430,65 @@ plugins {
 }
 
 jParser {
-    mavenGroup.set("example.testlib")
-    libName.set("testlib")
-    facadeName.set("TestLib")
-    idlFile.set(layout.projectDirectory.file("src/main/cpp/TestLib.idl"))
-    cppSourcePath(file("src/main/cpp/source/TestLib"))
-    packageName.set("demo.testlib")
-    nativeHeader.set("testlib/TestLib.hpp")
+    shared {
+        mavenGroup.set("example.testlib")
+        libName.set("testlib")
+        packageName.set("demo.testlib")
+        facadeName.set("TestLib")
+        idlFile.set(file("src/main/cpp/TestLib.idl"))
+        nativeHeader.set("testlib/TestLib.hpp")
+        prebuiltSdk(providers.gradleProperty("testlibEngine"), "testlib_engine")
 
-    nativeBuild {
-        common {
-            addCppSource(file("src/main/cpp/source/extensions"))
-            cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc")
-            cppExclude("**/benchmarks/**")
-            define("TESTLIB_ENABLE_VALIDATION", "1")
+        cppStandard(20)
+        cppSourcePath("src/main/cpp/source/TestLib")
+        addCppSource("src/main/cpp/source/extensions")
+        cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc")
+        cppExclude("**/benchmarks/**")
+        define("TESTLIB_ENABLE_VALIDATION", "1")
+    }
+
+    jni {
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    ffm {
+        windows {}
+        linux {}
+        macos {}
+    }
+
+    cpp {
+        shared {
+            staticLibrary()
+            sharedLibrary()
         }
-        platform("web") {
+
+        windows {}
+        linux {}
+        macos {}
+
+        android { staticLibrary() }
+        ios { staticLibrary() }
+        web {
+            staticLibrary()
             cppFlags("-Wall")
         }
-        variant(NativeVariant.WEB) {
-            linkerFlags("-sASSERTIONS=1")
-        }
+    }
+
+    teavm {
+        shared { cppFlags("-Wall") }
+        js {}
+        wasm { linkerFlags("-sASSERTIONS=1") }
     }
 }
 ```
 
 The Builder writes compile-only declarations such as `MethodTest.java` and `TestLib.java` to `lib/core/src/main/java/demo/testlib/`. The game core uses `compileOnlyApi` so downstream modules can compile against those signatures and resolve recipes. Gradle resolves the core module from the project layout. The standalone Builder defaults to `../core/src/main/java` relative to the builder directory and accepts an explicit `coreSource(File)`.
 
-Each JNI, FFM and TeaVM web module supplies concrete classes under the same public names. Their methods call static bindings in `demo.testlib.natives.TestLibNatives`. The C++ binding module generates jNative imports under the same names. Enable `obfuscateBindings(true)` on the Java Builder or in the Gradle extension for deterministic opaque holder and operation names. The public Java API and explicitly bound external symbols keep their names. The standalone SDK defaults to `bindings/<backend>/src/main/java` and accepts `adapterSource(LibraryBackend, File)` for a custom source root. The native browser launchers use the Emscripten files directly. The generator marks the Java files it owns, removes obsolete generated classes and preserves handwritten classes in the same package. Running `clean` on a module removes Java files marked as generated for that library. Cleaning the builder covers its core and all four binding source roots. The next build regenerates them.
+Each JNI, FFM and TeaVM web module supplies concrete classes under the same public names. Their methods call static bindings in `demo.testlib.natives.TestLibNatives`. The C++ binding module generates jNative imports under the same names. Enable `obfuscateBindings(true)` on the Java Builder or in the Gradle extension for deterministic opaque holder and operation names. The public Java API and explicitly bound external symbols keep their names. The standalone SDK defaults to `bindings/<backend>/src/main/java` and accepts `adapterSource(LibraryBackend, File)` for a custom source root. The TeaVM apps load the corresponding Emscripten library. The generator marks the Java files it owns, removes obsolete generated classes and preserves handwritten classes in the same package. Running `clean` on a module removes Java files marked as generated for that library. Cleaning the builder covers its core and all four binding source roots. The next build regenerates them.
 
 The C facade, JNI and FFM C++ glue, web loader, recipe and discovery marker are build products under `lib/builder/build/generated/jparser/`. jParser also writes its CMake project under the build directory.
 
@@ -417,32 +502,35 @@ When only the primary directory is configured and it contains a `CMakeLists.txt`
 
 ### Native build settings
 
-Each build collects settings from matching `nativeBuild` blocks in declaration order. Put shared defaults first. Compiler and linker arguments accumulate, and the last matching definition of a macro wins. Each block accepts `define`, `cFlags`, `cppFlags`, `linkerFlags`, `addCppSource`, `cppInclude` and `cppExclude`. Pass one toolchain argument per string. A static archive has no link step of its own. A web-static SDK carries its selected linker flags into the final game link.
+The [TestLib Gradle builder](../examples/TestLib/lib/builder/build.gradle.kts) delegates to the SDK. The SDK resolves scopes from the library’s `shared` block to the binding’s `shared` block to a named target, independent of block order. Only a named platform or TeaVM format selects an output. A local C++ linkage declaration replaces the entire inherited set. If neither scope specifies linkage, the SDK builds a static library.
 
-| Block inside `nativeBuild` | Applies to |
-|---|---|
-| `common { ... }` | Every native build |
-| `platform("linux") { ... }` | All desktop Linux builds. Other families are `windows` and `macos`. An exact ID such as `macos-aarch64` selects one architecture. |
-| `platform("web") { ... }` | All Emscripten builds, including a web build run on a Windows, Linux or macOS host |
-| `variant(NativeVariant.WEB) { ... }` | The Wasm runtime. Use `WEB_JS` for native JavaScript and `WEB_STATIC` for the Emscripten archive. Desktop variants are `STATIC`, `SHARED`, `STATIC_DEBUG` and `SHARED_DEBUG`. |
-| `platform("windows", NativeVariant.SHARED_DEBUG) { ... }` | Only the Windows shared debug build |
+| Scope | Enabled by TestLib |
+| --- | --- |
+| `jni` | Windows, Linux, macOS, and Android shared libraries |
+| `ffm` | Windows, Linux, and macOS shared libraries |
+| `cpp` | Both linkages on desktop, static on Android, iOS and web |
+| `teavm` | One Java adapter and the selected `js` and `wasm` Emscripten formats |
 
-The desktop tasks build for the current host. A platform block selects configuration when that target is built. For example, `platform("linux") { cppFlags("-Wextra") }` applies to a Linux native build. The Java Builder exposes the same selectors through `nativeBuild(builds -> { ... })`. Existing top-level flag calls keep their behavior, including the original `cppFlags(NativeVariant.WEB, ...)` overload applying to all web variants.
+Each scope accepts `define`, `cFlags`, `cppFlags`, `linkerFlags`, `cppStandard`, `addCppSource`, `cppInclude` and `cppExclude`. Pass one toolchain argument per string. Flags accumulate from outer to inner scope. The most specific definition or C++ language standard wins. Static SDKs can carry linker flags for the final application. TestLib requires C++20 for its three-way comparison.
 
-**Generate CMake without compiling.** Call `testlib.generateCMake(NativeVariant.STATIC)` from Java or run the named Gradle task below. Gradle writes `examples/TestLib/lib/builder/build/cmake/static/CMakeLists.txt` and `CMakePresets.json`. Java writes `cmake/<variant>/` under the Builder's configured output directory. The project references native sources and generated bindings in the current checkout. Regenerate it after moving the checkout or changing the Builder settings.
+Run `:examples:TestLib:lib:builder:describeBindings` to see the plan for the current host. The original flat API remains available to existing projects. Move legacy platform and variant options into their binding blocks when switching to explicit targets. The SDK rejects ambiguous combinations and unsupported linkages such as `cpp.web.sharedLibrary()`.
+
+
+
+**Generate CMake without compiling.** Call `library.generateCMake(NativeVariant.STATIC)` from Java or run the named Gradle task below. Gradle writes `examples/TestLib/lib/builder/build/cmake/static/CMakeLists.txt` and `CMakePresets.json`. Java writes `cmake/<variant>/` under the Builder's configured output directory. The project references native sources and generated bindings in the current checkout. Regenerate it after moving the checkout or changing the Builder settings.
 
 ```powershell
 .\gradlew.bat :examples:TestLib:lib:builder:generateCMakeStatic
 ```
 
-The other task suffixes are `StaticDebug`, `Shared`, `SharedDebug`, `Web`, `WebJs` and `WebStatic`. The Java generation step writes files without invoking CMake or a native compiler. For a dependent library, pass its prerequisite SDK archives to `generateCMake(variant, archives)`. For `WEB_JS`, supply the prerequisites’ `<library>-native-web-static` archives. Gradle resolves those inputs for you. When a prerequisite comes from a local source project, Gradle can build that prerequisite to obtain its archive. To compile the exported library later, open the returned directory in a CMake IDE or run the two commands below from that directory with CMake 3.21 or later. Use an activated Emscripten shell for the web preset.
+Other task suffixes include `StaticDebug`, `Shared`, `SharedDebug`, `Web`, `WebJs`, `WebJsStatic` and `WebStatic`. The Java generation step writes files without invoking CMake or a native compiler. For a dependent library, pass its prerequisite SDK archives to `generateCMake(variant, archives)`. For `WEB_JS`, supply the prerequisites’ `<library>-native-web-js-static` archives. The separate `<library>-native-web-static` archive is built with the flags required by jNative. Gradle resolves those inputs for you. When a prerequisite comes from a local source project, Gradle can build that prerequisite to obtain its archive. To compile the exported library later, open the returned directory in a CMake IDE or run the two commands below from that directory with CMake 3.21 or later. Use an activated Emscripten shell for the web preset.
 
 ```shell
 cmake --preset library
 cmake --build --preset library
 ```
 
-To have jParser build and package the native SDK, use `testlib.buildNative(NativeVariant.STATIC)` or `:examples:TestLib:lib:builder:buildNativeStatic`. Both use the generated CMake configuration and assemble the SDK under `jParser/<variant>/` in the Builder output directory.
+To have jParser build and package the native SDK, use `library.buildNative(NativeVariant.STATIC)` or `:examples:TestLib:lib:builder:buildNativeStatic`. Both use the generated CMake configuration and assemble the SDK under `jParser/<variant>/` in the Builder output directory.
 
 The game code is the same across all four targets.
 
@@ -453,15 +541,15 @@ try (MethodTest value = api.createMethodTest(40)) {
 }
 ```
 
-The desktop launchers call `TestLibApp.run()`, which loads `testlib` and verifies the bindings on the calling thread. Both web launchers call `await jp_testlib()` and check that the native multiplication of 6 by 7 returns 42. [TestLib application](../examples/TestLib/app/core/src/main/java/demo/game/TestLibApp.java) · [FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
+All launchers wait for the library to load before calling the portable checks. The [Java example entry point](../examples/TestLib/app/core/src/main/java/demo/game/TestLibApp.java) reports the result or propagates the failure to its launcher.
 
 Java applications use `com.github.xpenatan.jparser.loader.JParserLibraryLoader`. Native `load(name)` completes after the named binding is ready or throws the load error. Native `loadAsync(name, ready, failed)` invokes one callback on a worker thread. The game constructs its facade after loading. Android JNI opens the packaged shared library by name. iOS JNI checks the symbols linked into the application. The optional TeaVM Java adapter uses `loadAsync`, which completes on the browser event loop. Calling `load(name)` on web throws `UnsupportedOperationException`. Mobile packaging is deferred. [Android JNI library loading](https://developer.android.com/ndk/guides/jni-tips#native-libraries) · [RoboVM iOS platform identifiers](https://github.com/MobiVM/robovm/blob/master/compiler/vm/rt/robovm/java_lang_System.c)
 
 ## Build and run commands
 
-`:verifyExamples` runs the three examples on desktop JNI, FFM, jNative with static and shared linking, browser JavaScript and browser WebAssembly. For FFM failure checks the integration suite starts TestLib or SharedLib in a fresh JVM with a copy of its native SDK, then checks the exit status and diagnostic. Missing binaries and ABI mismatches reach the same game entry point that runs with a healthy SDK. JUnit covers the Java Builder SDK in `:jParser:gen:gen-build-tool:test`. [TestLib FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java) · [SharedLib FFM launcher](../examples/SharedLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
+`:verifyExamples` runs the three examples on desktop and in Chromium. The integration suite also starts FFM in a fresh JVM with an incomplete or incompatible SDK, checks the exit status and diagnostic, and tests a missing native library in the browser. JUnit covers the Java Builder SDK in `:jParser:gen:gen-build-tool:test`.
 
-The named task `:examples:TestLib:lib:builder:buildWithSdk` runs the Java `BuildLib` entry point. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK, builds and runs TestLib using plain Java entry points, and compares the generated library and game files with the plugin outputs.
+`:examples:TestLib:lib:builder:buildWithSdk` runs the Java `BuildLib` entry point. Pass `-PtestlibEngine=<installation>` for a prebuilt desktop engine, or supply the installation path as the first argument to `BuildLib.main`. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK and runs the Java entry points without Kotlin on the classpath. It compares the resolved targets, native inputs, archive entries, manifests and generated source trees with the Gradle build. `:gradle-plugin:verifyPrebuiltInputs` also runs the standalone builder using just TestLib's IDL and the prebuilt engine installation.
 
 Run each command from the checkout root. The builder generates TestLib’s bindings. The core and target modules package them. The builder’s `stageLibrary` task stages the Maven publications.
 
@@ -471,8 +559,8 @@ Run each command from the checkout root. The builder generates TestLib’s bindi
 .\gradlew.bat :examples:TestLib:lib:bindings:jni:jar
 .\gradlew.bat :examples:TestLib:lib:bindings:jni:desktopJar
 .\gradlew.bat :examples:TestLib:lib:bindings:ffm:desktopJar
-.\gradlew.bat :examples:TestLib:lib:bindings:web:wasmJar
-.\gradlew.bat :examples:TestLib:lib:bindings:web:jsJar
+.\gradlew.bat :examples:TestLib:lib:bindings:teavm:wasmJar
+.\gradlew.bat :examples:TestLib:lib:bindings:teavm:jsJar
 .\gradlew.bat :examples:TestLib:lib:builder:stageLibrary
 ```
 
@@ -580,7 +668,15 @@ The library builds the FFM adapter for Java 22 or later. It loads the shared lib
 
 ### Browser JavaScript and WebAssembly
 
-In `web/js`, Emscripten emits `testlib.js` with `-sWASM=0`. In `web/wasm`, Emscripten emits `testlib.wasm` and the JavaScript glue that loads it. The two launchers take the same `index.html` and `main.js` from `app/core/src/main/resources`. The page waits for module initialization, checks the native multiply export and prints `pass` or `fail` in the console. [TestLib browser entry point](../examples/TestLib/app/core/src/main/resources/main.js)
+In `web/js`, TeaVM emits `application.js` and Emscripten emits `testlib.js` with `-sWASM=0`. The JS check disables WebAssembly. In `web/wasm`, the browser fetches TeaVM’s `application.wasm` and Emscripten’s `testlib.wasm` with their respective JS runtimes. Both launchers share [index.html and main.js](../examples/TestLib/app/core/src/main/resources). They run the Java checks through the generated adapter. Adding `?smoke` exercises a direct JavaScript call separately.
+
+The `web/cpp` launcher passes `nativeTarget.set("web")` to the consumer, then gives the static SDK and imports to the app’s jNative compiler. This path uses Emscripten threads and native Wasm exceptions. Serve the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The [browser check](../gradle-plugin/src/verification/java/demo/tools/BrowserCheck.java) configures those headers and verifies both a successful run and failure with the native binary missing.
+
+### Android and iOS
+
+The Android JNI launchers use the Android application plugin and select the `android-<abi>` classifier. [AndroidCheck](../gradle-plugin/src/verification/java/demo/tools/AndroidCheck.java) checks the APK contents before installation, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/tools/jnative/src/main/java/demo/tools/RunNativeApp.java).
+
+iOS uses the C++ static SDK. The simulator launches each executable with `xcrun simctl spawn`. The device target links an unsigned program with the iPhone SDK. See [the mobile commands](../README.md#android) and [CI workflow](../.github/workflows/platforms.yml).
 
 ### jNative
 
@@ -593,6 +689,7 @@ In `web/js`, Emscripten emits `testlib.js` with `-sWASM=0`. In `web/wasm`, Emscr
 | `generateJNativeBindings` | `build/generated/jparser/jnative/` | Compile `java/`, pass the headers in `native/` to `nativeFile` and each line of `exports.txt` to `exportClass`. The list is empty for libraries without callbacks. |
 | `prepareJNativeStaticSdk` | `build/jparser/static/` | Use `generator.txt` and `jparser.cmake` to link the SDK archives. |
 | `prepareJNativeSharedSdk` | `build/jparser/shared/` | Use the same generator and CMake inputs, and distribute the contents of `runtime/` beside the executable. |
+| `prepareJNativeWebStaticSdk` | `build/jparser/web_static/` | Supply the Emscripten archive and required final-link flags to the app’s jNative build. |
 
 The SDK tasks depend on binding generation. They also support `StaticDebug` and `SharedDebug`. For mixed links, include the prepared `runtime/` directory's contents even when the default is static.
 

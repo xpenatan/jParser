@@ -44,6 +44,11 @@ public final class RawArrayCalls {
         api.updateFloats(buffer, 2, 1.5f);
         check(bytes[4] == 0 && bytes[5] == 0 && bytes[6] == -64 && bytes[7] == 63 && bytes[11] == 63 && bytes[12] == 17, "float slice");
         check(buffer.position() == 4 && buffer.limit() == 12, "buffer range");
+        ByteBuffer direct = ByteBuffer.allocateDirect(12);
+        direct.position(4);
+        api.updateInts(direct, 2, 0x11223344);
+        check(direct.get(3) == 0 && direct.get(4) == 0x44 && direct.get(11) == 0x11
+                && direct.position() == 4 && direct.limit() == 12, "direct buffer copy-back");
         ByteBuffer input = ByteBuffer.wrap(new byte[]{1, 0, 0, 0, 2, 0, 0, 0}).asReadOnlyBuffer();
         api.mixArrays(input, buffer, 2);
         check(bytes[6] == 32 && bytes[7] == 64 && bytes[10] == 96 && bytes[11] == 64, "readonly input and writable output");

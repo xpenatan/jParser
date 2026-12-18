@@ -11,6 +11,7 @@ import java.io.File;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -23,6 +24,10 @@ public final class StandaloneAdapters {
     public static void main(String[] args) throws Exception {
         File output = new File("build/standalone");
         Builder library = BuildLib.configure(output);
+        var plan = library.plan();
+        long platforms = plan.targets().stream().map(t -> t.backend() + "." + t.platform()).distinct().count();
+        if (platforms != 15 || plan.targets().size() != 18) throw new AssertionError(plan.targets());
+        Files.write(output.toPath().resolve("plan.txt"), plan.describe());
         File shared = library.buildNative(NativeVariant.SHARED);
         LibraryArtifacts artifacts = library.artifacts();
         File desktopRuntime = artifacts.desktopRuntime(shared).write(new File(output, "testlib-runtime.jar"));

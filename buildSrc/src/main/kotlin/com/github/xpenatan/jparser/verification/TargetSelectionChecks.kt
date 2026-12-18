@@ -1,5 +1,6 @@
 package com.github.xpenatan.jparser.verification
 
+import com.github.xpenatan.jparser.builder.Builder
 import org.gradle.api.Project
 import java.util.jar.JarFile
 
@@ -76,6 +77,17 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             check(bindings.resolve("teavm/build/libs").listFiles().orEmpty().none {
                 it.name == "manual-web-0.1.0-js.jar" || it.name == "manual-web-0.1.0-wasm.jar"
             })
+
+            val sdk = Builder.library(directory.resolve("builder"), "manual", "demo.manual", "math/math.h")
+                .cpp { it.web { options -> options.sharedLibrary() } }
+            val invalid = runCatching { sdk.plan() }.exceptionOrNull()
+            check(invalid is IllegalArgumentException && "cpp.web" in invalid.message.orEmpty())
+            directory.resolve("builder/build.gradle.kts").writeText(shared + "    cpp { web { sharedLibrary() } }\n}\n")
+            val error = runCatching { command(directory, gradleCommand(":builder:describeBindings")) }.exceptionOrNull()
+            check(error is IllegalStateException && invalid.message!! in error.message.orEmpty()) {
+                "Gradle did not report the SDK error '${invalid.message}'. Received $error"
+            }
+            logger.lifecycle("Invalid cpp.web selection reported the same error through Gradle and Java")
         }
     }
 }

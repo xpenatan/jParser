@@ -68,4 +68,5 @@ tasks.register<JavaExec>("buildWithSdk") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("demo.testlib.build.BuildLib")
     workingDir(projectDir)
+    args(providers.gradleProperty("testlibEngine").map { listOf(it) }.orElse(emptyList()).get())
 }

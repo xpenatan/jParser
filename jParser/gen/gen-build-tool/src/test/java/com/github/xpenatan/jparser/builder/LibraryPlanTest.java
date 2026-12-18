@@ -46,6 +46,11 @@ class LibraryPlanTest {
         sdk.teavm(t -> { t.js(); t.wasm(); });
         var plan = sdk.plan();
         assertEquals(18, plan.targets().size());
+        assertEquals(15, plan.targets().stream().map(t -> t.backend() + "." + t.platform()).distinct().count());
+        assertEquals(plan.describe(), sdk.plan().describe());
+        assertTrue(plan.describe().contains("target teavm.js WEB_JS"));
+        assertTrue(plan.describe().stream().anyMatch(line -> line.startsWith("archive counter-cpp:web-static ")));
+        assertFalse(Files.exists(root.resolve("builder/build")));
         assertEquals(Set.of(JNI, FFM, CPP, TEAVM), plan.bindings().backends());
         assertEquals(Set.of("js", "wasm"), plan.bindings().webFormats());
         assertEquals(4, plan.requests().stream().filter(r -> r.mobile() && r.backends().contains(JNI)).count());

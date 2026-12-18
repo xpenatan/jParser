@@ -36,6 +36,12 @@ afterEvaluate {
     val core = binding.libraryModule(binding.moduleCoreSuffix.get())
     val coreJava = core.layout.projectDirectory.dir("src/main/java")
     val adapterRoots = selection.sources()
+    tasks.register("describeBindings") {
+        group = "jParser"
+        description = "Show the SDK's selected targets, native inputs and classified outputs."
+        val lines = plan.describe()
+        doLast { lines.forEach { logger.lifecycle(it) } }
+    }
     val generate = tasks.register<GenerateBindings>("generateBindings") {
         group = "jParser"
         request.set(selection)

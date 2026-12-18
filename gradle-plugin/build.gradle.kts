@@ -1,6 +1,7 @@
 import com.github.xpenatan.jparser.gradle.JParserExtension
 import com.github.xpenatan.jparser.verification.VerificationBuilds
 import java.nio.file.Files
+import java.util.jar.JarFile
 import org.apache.tools.ant.filters.ReplaceTokens
 import org.gradle.api.attributes.Usage
 
@@ -274,7 +275,32 @@ val standaloneLibrary = tasks.register<JavaExec>("buildStandaloneLibrary") {
     workingDir(standalone)
     classpath = standaloneSdk.runtimeClasspath
     mainClass.set("demo.testlib.build.BuildLib")
+    doFirst { standalone.resolve("../bindings/teavm").mkdirs() }
 }
+
+val prebuiltBuilder = checks.qa.resolve("prebuilt/standalone/lib/builder")
+val prebuiltInput = tasks.register<Sync>("prepareStandalonePrebuilt") {
+    from(rootProject.file("examples/TestLib/lib/builder/src/main/cpp")) { include("TestLib.idl") }
+    into(prebuiltBuilder.resolve("src/main/cpp"))
+}
+val standalonePrebuilt = tasks.register<JavaExec>("verifyStandalonePrebuilt") {
+    group = "verification"
+    dependsOn(prebuiltInput, "installPrebuiltTestLibEngine", ":prepareSnapshot")
+    workingDir(prebuiltBuilder)
+    classpath = standaloneSdk.runtimeClasspath
+    mainClass.set("demo.testlib.build.BuildLib")
+    args(checks.qa.resolve("prebuilt/engine-sdk"))
+    doLast {
+        val output = prebuiltBuilder.resolve("build/standalone")
+        val sdk = output.listFiles().orEmpty().single { it.name.startsWith("testlib-cpp-") && it.name.endsWith("-static.jar") }
+        JarFile(sdk).use { jar ->
+            check(jar.getEntry("include/testlib/TestLib.hpp") != null)
+            check(jar.entries().asSequence().any { it.name.contains("testlib_engine_static") })
+        }
+        logger.lifecycle("Standalone TestLib prebuilt SDK pass")
+    }
+}
+tasks.named("verifyPrebuiltInputs") { dependsOn(standalonePrebuilt) }
 val standaloneAdapters = tasks.register<JavaExec>("checkStandaloneAdapters") {
     dependsOn(standaloneLibrary)
     workingDir(standalone)
@@ -298,8 +324,27 @@ tasks.register("verifyStandaloneBuilder") {
     group = "verification"
     description = "Runs TestLib with the published Builder SDK and compares its library and game bindings with Gradle."
     val library = project(":examples:TestLib:lib:builder")
-    dependsOn(standaloneGame, library.path + ":generateBindings", "verifyPublishedGamePlugin")
+    val archives = listOf("jni:desktopJar", "ffm:desktopJar", "cpp:staticSdkJar", "teavm:jsJar", "teavm:wasmJar")
+        .map { ":examples:TestLib:lib:bindings:$it" }
+    dependsOn(standaloneGame, library.path + ":generateBindings", "verifyPublishedGamePlugin", archives)
     doLast {
+        val output = standalone.resolve("build/standalone")
+        val expectedPlan = library.extensions.getByType<JParserExtension>().sdk().plan().describe()
+        val actualPlan = output.resolve("plan.txt").readLines()
+        check(expectedPlan == actualPlan) {
+            "Different library plans. Gradle only ${expectedPlan - actualPlan}. Java only ${actualPlan - expectedPlan}"
+        }
+        logger.lifecycle("Matched Gradle and Java library plans for 15 targets and 18 selections")
+        fun archive(file: File) = JarFile(file).use { jar ->
+            val entries = jar.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.sorted().toList()
+            entries to jar.manifest.mainAttributes
+        }
+        for (path in archives) {
+            val pluginJar = (tasks.getByPath(path) as Jar).archiveFile.get().asFile
+            val sdkJar = output.resolve(pluginJar.name)
+            check(archive(pluginJar) == archive(sdkJar)) { "Different archive entries or manifest for $pluginJar and $sdkJar" }
+            logger.lifecycle("Matched JAR entries and manifest in ${pluginJar.name}")
+        }
         fun compare(first: File, second: File) {
             fun files(root: File) = root.walkTopDown().filter(File::isFile).associateBy { it.relativeTo(root).invariantSeparatorsPath }
             val expected = files(first)
@@ -313,7 +358,7 @@ tasks.register("verifyStandaloneBuilder") {
         compare(library.layout.buildDirectory.dir("generated/jparser").get().asFile, standalone.resolve("build/standalone/generated/jparser"))
         for (module in listOf("core", "bindings/jni", "bindings/ffm", "bindings/teavm", "bindings/cpp")) {
             val sources = "../$module/src/main/java"
-            compare(library.projectDir.resolve(sources), standalone.resolve(sources.replace("bindings/teavm/", "bindings/web/")))
+            compare(library.projectDir.resolve(sources), standalone.resolve(sources))
         }
         compare(checks.publishedGame.resolve("platform/desktop/cpp/build/generated/jparser/jnative"), standalone.resolve("build/game/bindings"))
     }

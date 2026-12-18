@@ -11,7 +11,7 @@ import java.util.List;
 public final class BuildLib {
     public static void main(String[] args) {
         File output = new File("build/standalone");
-        Builder testlib = configure(output);
+        Builder testlib = configure(output, args.length == 0 ? null : new File(args[0]));
         var plan = testlib.plan();
         var target = plan.require(LibraryBackend.CPP, Builder.hostPlatform().split("-")[0], NativeVariant.STATIC);
         File installed = plan.buildNative(target, plan.generateBindings(), List.of());
@@ -26,12 +26,17 @@ public final class BuildLib {
     }
 
     public static Builder configure(File output) {
+        return configure(output, null);
+    }
+
+    public static Builder configure(File output, File engine) {
         var library = Builder.library(new File("."), "testlib", "demo.testlib", "testlib/TestLib.hpp")
                 .publication("example.testlib", "core", "0.1.0");
 
         library.shared(s -> {
             s.facadeName("TestLib");
             s.idlFile(new File("src/main/cpp/TestLib.idl"));
+            s.prebuiltSdk(engine, "testlib_engine");
             s.cppStandard(20);
             s.cppSource(new File("src/main/cpp/source/TestLib"));
             s.addCppSource(new File("src/main/cpp/source/extensions"));

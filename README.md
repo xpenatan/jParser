@@ -1,34 +1,84 @@
 # jParser 2.0
 
-jParser generates Java bindings for C and C++ libraries from WebIDL, Java source, or both. Use the Gradle plugin or call the Java Builder SDK directly. Both use the same generators and native build tools.
+jParser generates Java bindings for C and C++ from [WebIDL](examples/TestLib/lib/builder/src/main/cpp/TestLib.idl), handwritten Java declarations, or both. The [Gradle plugin](examples/TestLib/lib/builder/build.gradle.kts) calls the same [Java Builder SDK](examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) you can run directly.
 
-Use `jParser { }` in both the [library builder](examples/TestLib/lib/builder/build.gradle.kts) and the [application launcher](examples/TestLib/app/platform/desktop/jni/build.gradle.kts). Apply `com.github.xpenatan.jParser` in the builder module and `com.github.xpenatan.jParser.consumer` in the launcher module.
+## Choose the library targets
 
-The [TestLib example](examples/TestLib) starts with [WebIDL](examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) and a [library build script](examples/TestLib/lib/builder/build.gradle.kts). The game compiles against the generated API in `lib/core`. The JVM launchers select the JNI or Foreign Function & Memory (FFM) binding. The C++ launcher builds an executable with jNative.
+Apply `com.github.xpenatan.jParser` in the library builder. The example below shows the target selection for TestLib. The [complete builder](examples/TestLib/lib/builder/build.gradle.kts) also supplies its source paths, filters and optional prebuilt engine.
 
-## One app with JNI, FFM and C++ targets
+```kotlin
+jParser {
+    shared {
+        mavenGroup.set("example.testlib")
+        libName.set("testlib")
+        packageName.set("demo.testlib")
+        facadeName.set("TestLib")
+        idlFile.set(file("src/main/cpp/TestLib.idl"))
+        nativeHeader.set("testlib/TestLib.hpp")
+        cppStandard(20)
+    }
 
-TestLib compiles its [app core](examples/TestLib/app/core/build.gradle.kts) once against the portable API. The [JNI](examples/TestLib/app/platform/desktop/jni/build.gradle.kts), [FFM](examples/TestLib/app/platform/desktop/ffm/build.gradle.kts) and [C++](examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) launchers each select one implementation. Each launcher is a regular Gradle module with a Java entry point and one `build.gradle.kts`.
+    jni {
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+    ffm {
+        windows {}
+        linux {}
+        macos {}
+    }
+    cpp {
+        shared {
+            staticLibrary()
+            sharedLibrary()
+        }
+        windows {}
+        linux {}
+        macos {}
+        android { staticLibrary() }
+        ios { staticLibrary() }
+        web { staticLibrary() }
+    }
+    teavm {
+        js {}
+        wasm {}
+    }
+}
+```
 
-| Target | What jParser supplies | What the app runs |
+An empty target block enables the target. Omit a target to skip it. `shared` sets defaults and enables nothing by itself. A local linkage choice replaces the inherited set, so these three C++ cross-compilation targets each produce just a static library. C++ defaults to static linking when neither scope specifies linkage.
+
+Use `:examples:TestLib:lib:builder:describeBindings` to see the planned targets, flags, dependencies and archives. Desktop compilation uses the host OS. Cross-compilers are needed only for tasks that build their targets.
+
+## One app, multiple bindings
+
+[TestLib](examples/TestLib), [ManualLib](examples/ManualLib) and [SharedLib](examples/SharedLib) each run their own portable Java checks from `app/core`. Every launcher has one `build.gradle.kts`. The application chooses the entry point and compiler. The `com.github.xpenatan.jParser.consumer` plugin supplies binding and SDK inputs.
+
+| Binding | Library output | Example launchers |
 | --- | --- | --- |
-| JNI or FFM | The selected Java binding and host native library | The app's JVM launcher |
-| C++ with static linking | Generated imports, callback exports, headers and static SDK | An executable linked by the app's jNative build |
-| C++ with shared linking | The same bindings, shared SDK and runtime libraries | The jNative executable with the required shared libraries |
+| JNI | Java adapter and shared library | Windows, Linux, macOS and Android APK |
+| FFM | Java 22+ adapter and shared library | Windows, Linux and macOS |
+| C++ desktop | jNative imports, headers, link metadata and static or shared SDK | Windows, Linux and macOS, with both linkage modes |
+| C++ mobile | Static SDK for the selected architecture | Android executable and iOS simulator executable, plus a device build |
+| C++ web | Emscripten static archive and final-link inputs | jNative builds a browser executable with Emscripten |
+| TeaVM | Java adapter plus JavaScript or Wasm and its JS glue | TeaVM JavaScript and Wasm GC apps in Chromium |
 
-For C++, the consumer plugin provides `generateJNativeBindings`, `prepareJNativeStaticSdk` and `prepareJNativeSharedSdk`. These tasks work without an application entry point. The app passes [CppMain](examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/CppMain.java) to the [Java build tool shared by the examples](examples/tools/jnative/src/main/java/demo/tools/BuildNativeApp.java), which calls jNative. See [the binding and SDK outputs](docs/architecture.md#jnative) for integration details.
+The [C++ launcher](examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) passes its main class and prepared SDK to the [app's jNative build](examples/tools/jnative/src/main/java/demo/tools/BuildNativeApp.java). Static linking embeds the selected library. Shared linking distributes the library next to the executable. SharedLib mixes both by default. Pass `-PallStatic` to link its four libraries statically.
 
-## Build
+## Build and run
 
-Use JDK 25 and the Gradle wrapper from the repository root. On Windows, replace `./gradlew` with `.\gradlew.bat`. The published SDK targets Java 17. Compiling FFM bindings requires JDK 22 or newer.
-
-To build the SDK and Gradle plugins and run the SDK tests, use the root `:build` task.
+Use JDK 25 and the repository wrapper. On Windows use `.\gradlew.bat`. The published Builder SDK targets Java 17. Native builds use CMake and a C++ compiler. The library default is C++17. TestLib selects C++20 for `<=>`.
 
 ```sh
 ./gradlew :build :gradle-plugin:verifyGradleLayout
+./gradlew :examples:TestLib:lib:builder:generateBindings
+./gradlew :examples:TestLib:lib:builder:buildWithSdk
+./gradlew :verifyDesktopExamples
 ```
 
-To run TestLib on the desktop, install CMake and a C++17 compiler, then choose a launcher. Each command generates the bindings, builds the native library and runs the game. A successful run prints `pass`.
+Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bindings/{jni,ffm,cpp,teavm}` modules. Edit the original inputs. Generation and cleanup preserve handwritten files. To run an individual desktop launcher, substitute the desired example name in these commands.
 
 ```sh
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run
@@ -37,37 +87,53 @@ To run TestLib on the desktop, install CMake and a C++17 compiler, then choose a
 ./gradlew :examples:TestLib:app:platform:desktop:cpp:runJNativeShared
 ```
 
-The C++ examples use Java stack traces and omit native diagnostics archives in release builds. The launcher puts the executable and any shared libraries in its own `build/dist/jnative-static` or `build/dist/jnative-shared` directory. The same commands work with `ManualLib` and `SharedLib`. SharedLib demonstrates a mixed link by default. Pass `-PallStatic` to its `runJNativeStatic` task to link all four libraries statically.
+### Browser
 
-To inspect the generated Java sources without compiling native code, run `./gradlew :examples:TestLib:lib:builder:generateBindings`. The generator writes to `src/main/java` in `lib/core` and `lib/bindings/{jni,ffm,cpp,web}`. Edit the original inputs. The `clean` task removes generated Java files and keeps handwritten sources.
-
-## Web examples
-
-Activate the Emscripten SDK in the build shell. The web build uses `EMSDK`, Emscripten's WebIDL Binder, Python, Node.js and Make. On Windows, use MinGW Make. Start one server at a time.
+Activate the Emscripten SDK with its WebIDL Binder, Python, Node.js and Make. Use MinGW Make on Windows. Set `JPARSER_BROWSER` to a Chromium executable or run `./gradlew :gradle-plugin:installChromium`.
 
 ```sh
-./gradlew :examples:TestLib:app:platform:web:js:run
-./gradlew :examples:TestLib:app:platform:web:wasm:run
+./gradlew :verifyWebIdl :verifyBrowserExamples
+./gradlew :examples:TestLib:app:platform:web:cpp:checkGame
 ```
 
-Open [localhost:8000](http://127.0.0.1:8000/) and check the browser console for `pass` or `fail`. Both targets use the same [HTML and JavaScript entry point](examples/TestLib/app/core/src/main/resources). The JS target loads Emscripten's JavaScript output. The Wasm target loads its JavaScript glue and WebAssembly binary.
+For interactive TeaVM runs, start `:examples:TestLib:app:platform:web:js:run` or `:examples:TestLib:app:platform:web:wasm:run` and open [localhost:8000](http://127.0.0.1:8000/). Both use [the app's browser entry point](examples/TestLib/app/core/src/main/resources). The browser checks exercise the Java app, a separate direct JavaScript call, and a missing-library failure. The C++ browser check serves the threaded executable with cross-origin isolation.
+
+### Android
+
+Use Android SDK 36 with platform tools and an NDK installation. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` and select a running device with `ANDROID_SERIAL` when more than one is connected. Match `androidAbi` to the device. The default is `x86_64`.
+
+```sh
+./gradlew :buildAndroidExamples -PandroidAbi=arm64-v8a
+./gradlew :verifyAndroidExamples -PandroidAbi=x86_64
+```
+
+The build produces JNI debug APKs and statically linked C++ executables. Verification installs the APKs, checks the current launch in logcat and runs the C++ programs through adb. The other selectable ABIs are `x86` and `armeabi-v7a`.
+
+### iOS
+
+On macOS with Xcode, boot an iPhone simulator. Set `SIMULATOR_UDID` to its identifier if necessary. Use `ios-simulator-arm64` on Apple Silicon or `ios-simulator-x86_64` on Intel.
+
+```sh
+./gradlew :verifyIosExamples -PiosTarget=ios-simulator-arm64
+./gradlew :buildIosExamples -PiosTarget=ios-arm64
+```
+
+The simulator runs each C++ executable through `xcrun simctl spawn`. The device task links an unsigned executable against the iPhone SDK. Installing a signed app on a physical device is a separate step.
 
 ## Verify the checkout
 
-The example suite runs [TestLib](examples/TestLib), [ManualLib](examples/ManualLib) and [SharedLib](examples/SharedLib) on JNI, FFM, jNative (static and shared), JavaScript and WebAssembly. It needs the desktop and web tools above. Install Chromium once with `./gradlew :gradle-plugin:installChromium` or set `JPARSER_BROWSER` to an existing Chromium executable.
-
-Use `build` without a leading colon to build every module, including the examples.
-
-```sh
-./gradlew clean
-./gradlew build :verifyExamples
-```
+A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [platform workflow](.github/workflows/platforms.yml) runs the desktop matrix on Ubuntu and macOS and the iOS checks on macOS.
 
 | Task | What it checks |
 | --- | --- |
-| `:verifyWebIdl` | Compiles the Emscripten Binder output and runs a TestLib smoke test in Node.js. |
-| `:gradle-plugin:verifySnapshotConsumer` | Resolves the locally staged SDK and plugin markers and builds an independent consumer. |
-| `:verifyJParser2` | Runs the example suite, standalone Java Builder, packaging checks and jNative C++ executables with static and shared linking. |
+| `:verifyExamples` | Desktop and browser launchers, Binder, classifiers and expected failure paths |
+| `:verifyWebIdl` | Emscripten WebIDL Binder generation and compilation, then direct Node assertions |
+| `:gradle-plugin:verifyTargetSelection` | Switch a consumer between individual adapters and web formats and check cleanup |
+| `:gradle-plugin:verifyStandaloneBuilder` | Compare Java and Gradle plans, sources and native archives, then run standalone apps |
+| `:gradle-plugin:verifyPrebuiltInputs` | Build and consume TestLib with a prebuilt engine |
+| `:verifyJParser2` | Full desktop and browser regression suite, including published consumers and combined native libraries |
+
+Run the mobile tasks separately with the toolchain and device options above.
 
 ## Snapshots
 

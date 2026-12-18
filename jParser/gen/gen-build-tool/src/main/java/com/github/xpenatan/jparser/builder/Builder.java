@@ -279,7 +279,7 @@ public final class Builder {
         return this;
     }
 
-    /** Sets a Binder interface's Java transfer mapping, for example javaType("NativeObjects", "Item[]"). */
+    /** Overrides a legacy transfer interface. Typed NativeObjects_&lt;element&gt; containers resolve from the IDL. */
     public Builder javaType(String interfaceName, String transferType) {
         javaTypes.put(interfaceName, transferType);
         return this;

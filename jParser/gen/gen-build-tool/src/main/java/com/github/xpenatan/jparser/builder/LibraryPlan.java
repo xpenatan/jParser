@@ -1,12 +1,11 @@
 package com.github.xpenatan.jparser.builder;
 
+import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import com.github.xpenatan.jparser.model.LibraryDefinition;
 import java.io.File;
 import java.io.Serializable;
 import java.nio.file.Files;
-import java.util.jar.JarFile;
-import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
@@ -16,6 +15,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.jar.JarFile;
 import java.util.stream.Collectors;
 
 /** Resolved library outputs. Planning never starts a compiler or looks for an SDK. */
@@ -148,6 +149,31 @@ public final class LibraryPlan {
 
     /** Desktop requests for this host and all declared cross-compilation requests. */
     public List<Request> requests() { return requests; }
+
+    /** Human-readable, reproducible inventory of selections, native inputs and classified outputs. */
+    public List<String> describe() {
+        List<String> lines = new ArrayList<>();
+        for (var target : targets) {
+            lines.add("target " + target.backend().getModuleName() + "." + target.platform() + " " + target.variant());
+        }
+        for (var request : requests) {
+            lines.add("build " + request.label() + " " + request.build().describe() + " component=" + request.component()
+                    + " dependencies=" + request.dependencies() + " prerequisites=" + request.prerequisites());
+        }
+        for (var backend : bindings.backends()) {
+            for (var payload : payloads(backend)) {
+                var archive = payload.archive();
+                lines.add("archive " + payload.artifact() + ":" + payload.classifier() + " from=" + payload.producerTask()
+                        + " optional=" + payload.optional() + " manifest=" + new TreeMap<>(archive.getManifestAttributes())
+                        + " inputs=" + archive.getInputs().stream().map(input -> {
+                            var prefix = input.prefix().isEmpty() ? "" : input.prefix() + "/";
+                            return prefix + (input.fileName() == null ? input.source().getName() : input.fileName());
+                        }).sorted().toList());
+            }
+        }
+        return lines.stream().sorted().toList();
+    }
+
     public File generateBindings() {
         var directory = bindings.generate(generated);
         var archives = new EnumMap<LibraryBackend, String>(LibraryBackend.class);

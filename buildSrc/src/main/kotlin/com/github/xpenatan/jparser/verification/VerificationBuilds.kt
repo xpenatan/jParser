@@ -57,6 +57,8 @@ class VerificationBuilds(private val plugin: Project) {
             mainClass.set("demo.tools.BrowserCheck")
             args(target, directory)
             environment("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1")
+            val label = if (owner == plugin) name else owner.path.substringAfter(":examples:").substringBefore(':')
+            doLast { logger.lifecycle("$label web:$target pass") }
         }
 
     val catalog = checkout.resolve("gradle/libs.versions.toml")

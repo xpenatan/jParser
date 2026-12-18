@@ -57,6 +57,18 @@ jobs:
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
           trap 'xcrun simctl shutdown "$SIMULATOR_UDID"' EXIT
           bash ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-simulator-$(uname -m) :verifyIosExamples
+      - name: Link the x86-64 simulator apps
+        if: success() || failure()
+        run: bash ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-simulator-x86_64 :buildIosExamples
       - name: Link the ARM64 apps against the iPhone device SDK
         if: success() || failure()
         run: bash ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-arm64 :buildIosExamples
+      - name: Check the architecture of each iOS executable
+        run: |
+          for example in TestLib ManualLib SharedLib; do
+            for target in ios-simulator-arm64 ios-simulator-x86_64 ios-arm64; do
+              artifact=$(cat "examples/$example/app/platform/ios/cpp/build/$target/artifact.txt")
+              xcrun lipo -verify_arch "${target##*-}" "$artifact"
+              file "$artifact"
+            done
+          done
