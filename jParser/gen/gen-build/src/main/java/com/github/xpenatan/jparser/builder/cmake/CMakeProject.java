@@ -31,7 +31,7 @@ public final class CMakeProject {
         });
         preamble.append("set(CMAKE_BUILD_TYPE ").append(configuration).append(")\n");
         preamble.append("set(CMAKE_CONFIGURATION_TYPES ").append(configuration).append(")\n");
-        if (settings.containsKey("JP_WEB_JS")) {
+        if (settings.containsKey("JP_WEB_EXPORTS")) {
             preamble.append("""
                     if(NOT CMAKE_TOOLCHAIN_FILE)
                         set(CMAKE_TOOLCHAIN_FILE "$ENV{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")

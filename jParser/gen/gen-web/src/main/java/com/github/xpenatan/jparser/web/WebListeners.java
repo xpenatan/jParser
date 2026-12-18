@@ -21,9 +21,8 @@ final class WebListeners {
                     public static void releaseListener(long handle) { release(module(), Long.toString(handle)); }
 
                 """);
-        // The value follows the context, which takes one i64 argument in Wasm or two i32 arguments in wasm2js.
         WebBytes.method(java,"String register(JSObject module, Handler handler)","handler","""
-                var ptr = module.addFunction(function() { return handler(arguments[arguments.length - 1]); }, 'iji');
+                var ptr = module.addFunction(function(context, value) { return handler(value); }, 'iji');
                 var handle = @create(ptr,BigInt(ptr));
                 if (handle === 0n) module.removeFunction(ptr);
                 return handle.toString();""".replace("@",p));

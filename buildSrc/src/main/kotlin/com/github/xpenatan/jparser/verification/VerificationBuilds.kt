@@ -45,8 +45,7 @@ class VerificationBuilds(private val plugin: Project) {
     })
 
     val tools = plugin.evaluationDependsOn(":checks")
-    val sources = tools.extensions.getByType<SourceSetContainer>()
-    val toolClasspath = sources.getByName("main").runtimeClasspath
+    val toolClasspath = tools.extensions.getByType<SourceSetContainer>().getByName("main").runtimeClasspath
     val inputs = tools.file("src/main")
     val verificationBuild = tools.layout.buildDirectory.dir("native").get().asFile
     val publishedGame = qa.resolve("published/game")

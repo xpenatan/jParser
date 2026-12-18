@@ -42,8 +42,5 @@ jParser {
         web { staticLibrary() }
     }
 
-    teavm {
-        js {}
-        wasm {}
-    }
+    web {}
 }

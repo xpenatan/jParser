@@ -1,6 +1,8 @@
 package com.github.xpenatan.jparser.verification
 
 import org.gradle.api.Project
+import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.kotlin.dsl.getByType
 
 internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
     val verifyLayout = tasks.register("verifyGradleLayout") {
@@ -12,6 +14,10 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
         val allowedBuildFiles = leaves.map { it.projectDir.resolve("build.gradle.kts") }.toSet() +
             rootProject.buildFile + rootProject.file("buildSrc/build.gradle.kts")
         val pluginSources = projectDir.resolve("src")
+        val checks = project(":checks")
+        val foreignRoots = checks.extensions.getByType<SourceSetContainer>()
+            .flatMap { it.java.srcDirs }
+            .filterNot { it.canonicalFile.startsWith(checks.projectDir.canonicalFile) }
         val buildDirectories = rootProject.subprojects.map { it.projectDir.relativeTo(rootDir).invariantSeparatorsPath + "/build/**" }
         val scripts = rootProject.fileTree(rootDir) {
             include("**/*.gradle.kts", "**/src/**/*.kts", "**/*.gradle", "**/*.groovy", "**/*.gvy", "**/*.gy", "**/*.gsh", "**/libs.versions.toml",
@@ -19,7 +25,7 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
             exclude(buildDirectories)
             exclude("build/**", "buildSrc/build/**", "**/.gradle/**", "**/.kotlin/**", "**/.git/**", "**/.idea/**")
         }
-        val libraryModules = listOf("base", "builder", "core", "bindings:jni", "bindings:ffm", "bindings:teavm", "bindings:cpp")
+        val libraryModules = listOf("base", "builder", "core", "bindings:jni", "bindings:ffm", "bindings:web", "bindings:cpp")
         val libraryPaths = project(":examples").subprojects.filter { it.name == "builder" }.flatMap { builder ->
             libraryModules.map { "${builder.parent!!.path}:$it" }
         }
@@ -54,13 +60,14 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
         inputs.files(scripts, required.values, exampleTests, misplacedAppJava, kotlinApplicationSources)
         inputs.property("repeatedExampleNames", repeatedNames)
         doLast {
+            check(foreignRoots.isEmpty()) { ":checks must own its Java source roots. Found $foreignRoots" }
             val pluginRoots = pluginSources.listFiles().orEmpty().map { it.name }
             check(pluginRoots == listOf("main") && pluginSources.resolve("main").isDirectory) {
                 "gradle-plugin/src must contain only main. Found ${pluginRoots.sorted()}"
             }
             val misplacedSources = parentSourceDirectories.filter { it.isDirectory }
             check(misplacedSources.isEmpty()) { "Only leaf modules may contain a src directory. Found ${misplacedSources.joinToString()}" }
-            check(libraryPlatforms.none { it.exists() }) { "Library platform directories belong to the old layout: ${libraryPlatforms.filter { it.exists() }}" }
+            check(libraryPlatforms.none { it.exists() }) { "Use app/platform for launchers and bindings for library adapters. Unexpected directories: ${libraryPlatforms.filter { it.exists() }}" }
             check(misplacedAppJava.isEmpty) {
                 "Keep all app Java sources in src/main/java. Found ${misplacedAppJava.files}"
             }

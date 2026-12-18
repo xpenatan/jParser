@@ -17,8 +17,6 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.Map;
-import java.util.Set;
-import com.github.xpenatan.jparser.web.WebGenerator;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.zip.ZipFile;
@@ -40,7 +38,7 @@ public final class LibraryBindings {
         var sources = new EnumMap<LibraryBackend, File>(LibraryBackend.class);
         sources.putAll(adapters);
         sources.putIfAbsent(LibraryBackend.CPP, LibraryBackend.sourceDirectories(directory).get(LibraryBackend.CPP));
-        return generate(new LibraryPlan.Bindings(directory, definition, publication, core, sources, sources.keySet(), Set.of("js", "wasm")), destination);
+        return generate(new LibraryPlan.Bindings(directory, definition, publication, core, sources, sources.keySet()), destination);
     }
 
     static File generate(LibraryPlan.Bindings request, File destination) {
@@ -76,7 +74,7 @@ public final class LibraryBindings {
                         String sdkHeader = binder.cppAliases().isEmpty() ? "" : "#include <jparser/NativeTypes.hpp>\n";
                         Files.writeString(input.resolve("check.cpp"), sdkHeader + includes + binder.cppAliases() + "#include \"binder.cpp\"\n");
                     }
-                    generateOutputs(recipe, request.publication(), core, sources, request.webFormats(), temporary, stage);
+                    generateOutputs(recipe, request.publication(), core, sources, temporary, stage);
                     for (var entry : request.roots().entrySet()) {
                         var backend = entry.getKey();
                         if (!sources.containsKey(backend) && new File(destination, "api/" + backend.getDirectory() + "-sources.sha256").isFile()) {
@@ -87,7 +85,7 @@ public final class LibraryBindings {
     }
 
     private static void generateOutputs(Recipe recipe, LibraryPublication publication, File core, Map<LibraryBackend, ? extends File> adapters,
-                                        Set<String> formats, File temporary, File stage) throws IOException {
+                                        File temporary, File stage) throws IOException {
         var generated = new File(temporary, "core");
         new CommonGenerator().generate(recipe, stage.toPath(), generated.toPath());
         var installs = new ArrayList<ModuleJavaSources.Installation>();
@@ -96,8 +94,7 @@ public final class LibraryBindings {
         for (var backend : adapters.keySet()) {
             String role = backend.getDirectory();
             var output = temporary.toPath().resolve(role);
-            if (backend.getGenerator() instanceof WebGenerator web) web.generate(recipe, output, formats);
-            else backend.getGenerator().generate(recipe, output);
+            backend.getGenerator().generate(recipe, output);
             BindingVerifier.verify(recipe, backend.getHeading(), output, header);
             var nativeDir = Files.createDirectories(stage.toPath().resolve(role));
             try (var children = Files.list(output)) {
@@ -110,7 +107,7 @@ public final class LibraryBindings {
         Path resources = stage.toPath().resolve("api/resources");
         var marker = resources.resolve(LibraryArtifacts.MARKERS + "/" + recipe.library() + ".properties");
         Files.createDirectories(marker.getParent());
-        var reference = publication.reference(recipe.library()).withWebMemory(recipe.webMain(), recipe.webHost());
+        var reference = publication.reference(recipe.library());
         String facade = recipe.javaPackage() + "." + recipe.facade();
         String dependencies = recipe.dependencies().stream().map(Recipe.Dependency::library).collect(Collectors.joining(","));
         Files.writeString(marker, """
@@ -122,10 +119,9 @@ public final class LibraryBindings {
                 recipe=%s
                 abi=%s
                 dependencies=%s
-                sharedWebMemory=%s
                 apiFingerprint=%s
                 """.formatted(reference.library(), facade, reference.group(), reference.version(), publication.apiArtifact(), reference.recipeArtifact(),
-                recipe.abiFingerprint(), dependencies, reference.sharedWebMemory(), recipe.apiFingerprint()));
+                recipe.abiFingerprint(), dependencies, recipe.apiFingerprint()));
         Path keepRules = resources.resolve("META-INF/proguard/jparser-" + recipe.library() + ".pro");
         Files.createDirectories(keepRules.getParent());
         Files.writeString(keepRules, "-keep,allowoptimization class " + facade + " { public <init>(); }\n");

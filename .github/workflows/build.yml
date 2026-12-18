@@ -2,9 +2,9 @@ name: Build
 
 on:
   push:
-    branches: [master, '2.0']
+    branches: [master]
   pull_request:
-    branches: [master, '2.0']
+    branches: [master]
   workflow_dispatch:
     inputs:
       publish_snapshot:
@@ -35,7 +35,7 @@ jobs:
       - name: Publish the verified commit snapshot
         if: >-
           github.event_name == 'workflow_dispatch' && inputs.publish_snapshot &&
-          (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/2.0')
+          github.ref == 'refs/heads/master'
         env:
           CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME || secrets.CENTRAL_USERNAME }}
           CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD || secrets.CENTRAL_PASSWORD }}

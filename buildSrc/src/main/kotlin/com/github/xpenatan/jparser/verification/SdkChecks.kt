@@ -8,20 +8,33 @@ import org.gradle.api.Project
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.bundling.Jar
+import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.register
 import org.gradle.process.CommandLineArgumentProvider
 
 internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
-    val standaloneSdk = checks.sources.getByName("sdk")
     val runtimes = checks.tools.configurations
-    val standaloneRuntime = runtimes.getByName(standaloneSdk.runtimeClasspathConfigurationName)
+    val standaloneRuntime = runtimes.getByName("sdkRuntime")
     val nativeRuntime = runtimes.getByName("nativeRuntime")
     val jvmRuntime = runtimes.getByName("jvmRuntime")
     val webRuntime = runtimes.getByName("webRuntime")
     val standalone = checks.qa.resolve("standalone-testlib/lib/builder")
+    val sample = project(":examples:TestLib")
+
+    // Compile just the two build programs with the standalone checks against the staged SDK.
+    val compileStandalone = tasks.register<JavaCompile>("compileStandaloneBuilder") {
+        dependsOn(":prepareSnapshot")
+        source(checks.inputs.resolve("sdk"))
+        source(sample.file("lib/builder/src/main/java/demo/testlib/build/BuildLib.java"))
+        source(sample.file("app/platform/desktop/cpp/src/main/java/demo/game/BuildTestLibApp.java"))
+        classpath = standaloneRuntime
+        destinationDirectory.set(checks.qa.resolve("standalone-testlib/classes"))
+        options.release.set(25)
+        options.encoding = "UTF-8"
+    }
+    val standaloneClasspath = files(compileStandalone.flatMap { it.destinationDirectory }, standaloneRuntime)
     val standaloneInputs = tasks.register<Sync>("prepareStandaloneBuilder") {
-        val sample = project(":examples:TestLib")
         from(sample.file("lib/builder/src/main/cpp")) { into("src/main/cpp") }
         from(sample.file("app/core/src/main/java")) { into("game-src/core") }
         for (backend in listOf("jni", "ffm", "cpp")) {
@@ -35,11 +48,11 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
         preserve { include("build/**") }
     }
     val standaloneLibrary = tasks.register<JavaExec>("buildStandaloneLibrary") {
-        dependsOn(standaloneInputs, ":prepareSnapshot")
+        dependsOn(standaloneInputs)
         workingDir(standalone)
-        classpath = standaloneSdk.runtimeClasspath
+        classpath = standaloneClasspath
         mainClass.set("demo.testlib.build.BuildLib")
-        doFirst { standalone.resolve("../bindings/teavm").mkdirs() }
+        doFirst { standalone.resolve("../bindings/web").mkdirs() }
     }
 
     val prebuiltBuilder = checks.qa.resolve("prebuilt/standalone/lib/builder")
@@ -49,9 +62,9 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
     }
     val standalonePrebuilt = tasks.register<JavaExec>("verifyStandalonePrebuilt") {
         group = "verification"
-        dependsOn(prebuiltInput, "installPrebuiltTestLibEngine", ":prepareSnapshot")
+        dependsOn(prebuiltInput, "installPrebuiltTestLibEngine")
         workingDir(prebuiltBuilder)
-        classpath = standaloneSdk.runtimeClasspath
+        classpath = standaloneClasspath
         mainClass.set("demo.testlib.build.BuildLib")
         args(checks.qa.resolve("prebuilt/engine-sdk"))
         doLast {
@@ -68,14 +81,14 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
     val standaloneAdapters = tasks.register<JavaExec>("checkStandaloneAdapters") {
         dependsOn(standaloneLibrary)
         workingDir(standalone)
-        classpath = standaloneSdk.runtimeClasspath
+        classpath = standaloneClasspath
         mainClass.set("demo.game.StandaloneAdapters")
         argumentProviders.add(CommandLineArgumentProvider { listOf(jvmRuntime.asPath, webRuntime.asPath, nativeRuntime.asPath) })
     }
     val standaloneGame = tasks.register<JavaExec>("runStandaloneBuilderGame") {
         dependsOn(standaloneAdapters)
         workingDir(standalone)
-        classpath = standaloneSdk.runtimeClasspath
+        classpath = standaloneClasspath
         mainClass.set("demo.game.StandaloneGame")
         argumentProviders.add(CommandLineArgumentProvider { listOf(nativeRuntime.asPath) })
         val runtime = standaloneRuntime.incoming.resolutionResult
@@ -88,17 +101,20 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
         group = "verification"
         description = "Runs TestLib with the published Builder SDK and compares its library and game bindings with Gradle."
         val library = project(":examples:TestLib:lib:builder")
-        val archives = listOf("jni:desktopJar", "ffm:desktopJar", "cpp:staticSdkJar", "teavm:jsJar", "teavm:wasmJar")
+        val archives = listOf("jni:desktopJar", "ffm:desktopJar", "cpp:staticSdkJar", "web:wasmJar")
             .map { ":examples:TestLib:lib:bindings:$it" }
         dependsOn(standaloneGame, library.path + ":generateBindings", "verifyPublishedGamePlugin", archives)
         doLast {
             val output = standalone.resolve("build/standalone")
-            val expectedPlan = library.extensions.getByType<JParserExtension>().sdk().plan().describe()
+            val plan = library.extensions.getByType<JParserExtension>().sdk().plan()
+            val expectedPlan = plan.describe()
             val actualPlan = output.resolve("plan.txt").readLines()
             check(expectedPlan == actualPlan) {
                 "Different library plans. Gradle only ${expectedPlan - actualPlan}. Java only ${actualPlan - expectedPlan}"
             }
-            logger.lifecycle("Matched Gradle and Java library plans for 15 targets and 18 selections")
+            val selections = plan.targets()
+            val targets = selections.distinctBy { it.backend() to it.platform() }
+            logger.lifecycle("Matched Gradle and Java library plans for ${targets.size} targets and ${selections.size} selections")
             fun archive(file: File) = JarFile(file).use { jar ->
                 val entries = jar.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.sorted().toList()
                 entries to jar.manifest.mainAttributes
@@ -120,7 +136,7 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
                 logger.lifecycle("Matched ${expected.size} generated files in $second")
             }
             compare(library.layout.buildDirectory.dir("generated/jparser").get().asFile, standalone.resolve("build/standalone/generated/jparser"))
-            for (module in listOf("core", "bindings/jni", "bindings/ffm", "bindings/teavm", "bindings/cpp")) {
+            for (module in listOf("core", "bindings/jni", "bindings/ffm", "bindings/web", "bindings/cpp")) {
                 val sources = "../$module/src/main/java"
                 compare(library.projectDir.resolve(sources), standalone.resolve(sources))
             }

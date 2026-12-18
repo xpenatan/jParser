@@ -47,7 +47,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
     val backends = selection.sources().keys
     val additionalTargets = providers.gradleProperty("jParserPublishTargets").orNull.orEmpty().split(',').map { it.trim() }
     val id = library.library()
-    val reference = sdk.publication.reference(id).withWebMemory(library.webMain(), library.webHost())
+    val reference = sdk.publication.reference(id)
     val publicationGroup = sdk.publication.group
     val apiArtifact = sdk.publication.apiArtifact
     val version = sdk.publication.version
@@ -348,7 +348,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         if (owner != builder) tasks.named("clean") { dependsOn(cleanSources) }
     }
 
-    // Keep the standalone, class-free desktop runtime coordinate for existing consumers.
+    // Publish the desktop runtime separately from the Java binding classes.
     for (mode in listOf(NativeVariant.SHARED, NativeVariant.SHARED_DEBUG)) {
         val debug = mode == NativeVariant.SHARED_DEBUG
         val name = if (debug) "runtimeDesktopDebug" else "runtimeDesktop"
@@ -384,10 +384,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
     }
     if (LibraryBackend.JNI in backends) stage("Jni", listOf("api", "jni", "runtimeDesktop", "nativeShared"))
     if (LibraryBackend.FFM in backends) stage("Ffm", listOf("api", "ffm", "runtimeDesktop", "nativeShared"))
-    val webPublications = listOf("api", "web") + if (reference.sharedWebMemory()) listOf("nativeWebJsStatic") else emptyList()
-    if ("wasm" in selection.webFormats()) stage("Web", webPublications + "headers")
-    if ("js" in selection.webFormats()) stage("WebJs", webPublications)
-    stage("TeaVm", webPublications)
+    if (LibraryBackend.WEB in backends) stage("Web", listOf("api", "web", "headers"))
     stage("Cpp", listOf("api", "recipe", "cpp"))
     val release = listOf("api", "recipe", "headers", "nativeStatic", "nativeShared")
     stage("NativeReleaseSdk", release)

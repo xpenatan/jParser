@@ -19,7 +19,7 @@ function script(file) {
 async function main() {
     await jpLoad();
     if (location.search === "?smoke") return smokeTest();
-    if (jpFormat === "js") {
+    if (document.documentElement.dataset.app === "js") {
         await script("application.js");
         launchApp([]);
     } else {

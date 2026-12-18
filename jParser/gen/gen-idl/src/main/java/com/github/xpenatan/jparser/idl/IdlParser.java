@@ -73,7 +73,7 @@ public final class IdlParser {
         var bases = new LinkedHashMap<String, String>();
         var origins = new LinkedHashMap<String, Token>();
         var binder = new StringBuilder(text);
-        var legacy = new StringBuilder();
+        var inheritance = new StringBuilder();
         while (!peek("<end>")) {
             Token start = current();
             var attributes = extendedAttributes();
@@ -96,11 +96,11 @@ public final class IdlParser {
                     String base = identifier();
                     if (bases.putIfAbsent(name, base) != null) throw error("Conflicting parents for " + name);
                     origins.put(name, colon);
-                    // Preserve the source offsets used by diagnostics while normalizing old 1.x syntax.
+                    // Keep source offsets intact when rewriting colon inheritance as an implements declaration.
                     for (int i = colon.start(); i < tokens.get(index - 1).end(); i++) {
                         if (binder.charAt(i) != '\n') binder.setCharAt(i, ' ');
                     }
-                    legacy.append("\n").append(name).append(" implements ").append(base).append(";\n");
+                    inheritance.append("\n").append(name).append(" implements ").append(base).append(";\n");
                 }
                 expect("{");
                 var members = new ArrayList<IdlMember>();
@@ -120,7 +120,7 @@ public final class IdlParser {
                 if (!visited.add(type)) throw new IllegalArgumentException(where + "Inheritance cycle at " + type);
             }
         }
-        return new IdlFile(source, text, declarations, bases, binder.append(legacy).toString());
+        return new IdlFile(source, text, declarations, bases, binder.append(inheritance).toString());
     }
 
     private IdlEnum enumeration(Token start, List<IdlExtendedAttribute> attributes) {

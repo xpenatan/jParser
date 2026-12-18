@@ -9,28 +9,23 @@ import org.gradle.api.attributes.Usage
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.DuplicatesStrategy
-import org.gradle.api.file.FileCollection
-import org.gradle.api.provider.Property
 import org.gradle.api.tasks.*
 import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
-import org.gradle.work.DisableCachingByDefault
 import java.io.File
 
-@DisableCachingByDefault(because = "Shared JavaScript memory groups use the installed Emscripten toolchain")
+@CacheableTask
 abstract class PrepareWebAssets : DefaultTask() {
-    @get:Input abstract val format: Property<String>
     @get:Classpath abstract val bindings: ConfigurableFileCollection
     @get:Classpath abstract val runtimes: ConfigurableFileCollection
-    @get:Classpath abstract val sharedJs: ConfigurableFileCollection
     @get:OutputDirectory abstract val destination: DirectoryProperty
 
     @TaskAction fun prepare() {
-        Builder.game(bindings.files).prepareWeb(format.get(), runtimes.files, sharedJs.files, destination.get().asFile)
+        Builder.game(bindings.files).prepareWeb(runtimes.files, destination.get().asFile)
     }
 }
 
-internal fun Project.registerWebApplication(runtime: Configuration, sources: File, target: String, jsSdks: FileCollection) {
+internal fun Project.registerWebApplication(runtime: Configuration, sources: File) {
     val directory = layout.buildDirectory.dir("dist/run")
     val assets = configurations.create("jparserWebRuntimes") {
         isCanBeConsumed = false
@@ -38,15 +33,13 @@ internal fun Project.registerWebApplication(runtime: Configuration, sources: Fil
         attributes {
             attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
             attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
-            attribute(bindingTarget, target)
+            attribute(bindingTarget, "wasm")
         }
     }
     val libraries = tasks.register<PrepareWebAssets>("prepareWebAssets") {
         group = "jParser"
-        format.set(target)
         bindings.from(runtime)
         runtimes.from(assets)
-        sharedJs.from(jsSdks)
         destination.set(layout.buildDirectory.dir("jparser/web"))
     }
     val assembleWeb = tasks.register<Sync>("assembleWeb") {

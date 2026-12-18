@@ -108,7 +108,6 @@ public final class LibraryArtifacts {
     public LibraryArchive webResources(NativeVariant variant, File installed) {
         var js = new File(installed, "lib/" + library + ".js");
         var javascript = new ArchiveInput(js);
-        if (variant == NativeVariant.WEB_JS) return new LibraryArchive(List.of(javascript));
         if (variant != NativeVariant.WEB) throw new IllegalArgumentException("Expected a web runtime variant, got " + variant);
         var wasm = new ArchiveInput(new File(installed, "lib/" + library + ".wasm"));
         // Wasm side modules use their host's JavaScript glue.

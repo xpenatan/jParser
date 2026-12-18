@@ -26,7 +26,7 @@ public final class StandaloneAdapters {
         Builder library = BuildLib.configure(output);
         var plan = library.plan();
         long platforms = plan.targets().stream().map(t -> t.backend() + "." + t.platform()).distinct().count();
-        if (platforms != 15 || plan.targets().size() != 18) throw new AssertionError(plan.targets());
+        if (platforms != 14 || plan.targets().size() != 17) throw new AssertionError(plan.targets());
         Files.write(output.toPath().resolve("plan.txt"), plan.describe());
         File shared = library.buildNative(NativeVariant.SHARED);
         LibraryArtifacts artifacts = library.artifacts();
@@ -53,25 +53,21 @@ public final class StandaloneAdapters {
                 }
             } else if (browser) {
                 try (JarFile classesJar = new JarFile(jar)) {
-                    for (String mode : List.of("js", "wasm")) {
-                        if (classesJar.getEntry(LibraryArtifacts.WEB_ASSETS + "/loaders/" + mode + "/testlib.loader.js") == null) {
-                            throw new AssertionError("Missing " + mode + " registration in the web adapter");
-                        }
+                    String loaders = LibraryArtifacts.WEB_ASSETS + "/loaders/";
+                    if (classesJar.getEntry(loaders + "wasm/testlib.loader.js") == null
+                            || classesJar.getEntry(loaders + "js/testlib.loader.js") != null) {
+                        throw new AssertionError("Expected only a Wasm loader in the web adapter");
                     }
                 }
-                for (var variant : List.of(NativeVariant.WEB, NativeVariant.WEB_JS)) {
-                    File installed = library.buildNative(variant);
-                    String classifier = backend.nativeClassifier(variant, Builder.hostPlatform());
-                    File runtime = artifacts.nativePackage(backend, variant, installed).write(new File(output, "testlib-web-0.1.0-" + classifier + ".jar"));
-                    try (JarFile archive = new JarFile(runtime)) {
-                        String prefix = "testlib.";
-                        var expected = variant == NativeVariant.WEB ? List.of(prefix + "js", prefix + "wasm") : List.of(prefix + "js");
-                        String marker = archive.getManifest().getMainAttributes().getValue("JParser-Classifier");
-                        if (!("testlib-web:" + classifier).equals(marker)
-                                || !archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName())
-                                .filter(name -> !name.equals(JarFile.MANIFEST_NAME)).sorted().toList().equals(expected)) {
-                            throw new AssertionError("Incorrect native payload in " + runtime);
-                        }
+                File installed = library.buildNative(NativeVariant.WEB);
+                File runtime = artifacts.nativePackage(backend, NativeVariant.WEB, installed)
+                        .write(new File(output, "testlib-web-0.1.0-wasm.jar"));
+                try (JarFile archive = new JarFile(runtime)) {
+                    String marker = archive.getManifest().getMainAttributes().getValue("JParser-Classifier");
+                    if (!"testlib-web:wasm".equals(marker)
+                            || !archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName())
+                            .filter(name -> !name.equals(JarFile.MANIFEST_NAME)).sorted().toList().equals(List.of("testlib.js", "testlib.wasm"))) {
+                        throw new AssertionError("Incorrect native payload in " + runtime);
                     }
                 }
             } else {

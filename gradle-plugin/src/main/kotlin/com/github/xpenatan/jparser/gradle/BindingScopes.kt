@@ -22,10 +22,3 @@ class CppScope internal constructor(private val targets: LibraryTargets.Cpp) : D
     fun ios(configure: @JParserDsl LinkOptions.() -> Unit = {}) = targets.ios(configure)
     fun web(configure: @JParserDsl LinkOptions.() -> Unit = {}) = targets.web(configure)
 }
-
-@JParserDsl
-class TeaVmScope internal constructor(private val targets: LibraryTargets.TeaVm) {
-    fun shared(configure: @JParserDsl NativeBuildOptions.() -> Unit) = targets.shared(configure)
-    fun js(configure: @JParserDsl NativeBuildOptions.() -> Unit = {}) = targets.js(configure)
-    fun wasm(configure: @JParserDsl NativeBuildOptions.() -> Unit = {}) = targets.wasm(configure)
-}

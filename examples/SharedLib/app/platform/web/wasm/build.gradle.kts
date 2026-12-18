@@ -6,7 +6,6 @@ plugins {
 val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
 
 jParser {
-    nativeTarget.set("wasm")
     webApplication(file("../../../core/src/main/resources"))
 }
 
@@ -26,6 +25,7 @@ teavm {
 }
 
 tasks.withType<Sync>().matching { it.name == "assembleWeb" }.configureEach {
+    filesMatching("index.html") { expand("app" to "wasm") }
     from(tasks.named("generateWasmGC"))
     dependsOn("copyWasmGCRuntime")
 }

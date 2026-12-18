@@ -86,7 +86,9 @@ public final class Builder {
     public Builder jni(Consumer<LibraryTargets.Jni> configure) { configure.accept(targets().jni); return this; }
     public Builder ffm(Consumer<LibraryTargets.Desktop<NativeBuildOptions>> configure) { configure.accept(targets().ffm); return this; }
     public Builder cpp(Consumer<LibraryTargets.Cpp> configure) { configure.accept(targets().cpp); return this; }
-    public Builder teavm(Consumer<LibraryTargets.TeaVm> configure) { configure.accept(targets().teavm); return this; }
+    /** Generate the Java browser binding and its Emscripten Wasm library. */
+    public Builder web() { return web(options -> {}); }
+    public Builder web(Consumer<NativeBuildOptions> configure) { targets().web.select("web", configure); return this; }
 
     public LibraryPlan plan() {
         if (targets != null) nativeBuilds.checkTargetScopes();
@@ -218,7 +220,7 @@ public final class Builder {
         return this;
     }
 
-    /** Selects the legacy platform-based adapter layout. */
+    /** Sets the root directory for platform-specific adapters. */
     public Builder platformDirectory(File value) {
         File root = resolve(value);
         for (var backend : LibraryBackend.values()) defaultAdapters.put(backend, backend.sourceUnder(root));
@@ -279,7 +281,7 @@ public final class Builder {
         return this;
     }
 
-    /** Overrides a legacy transfer interface. Typed NativeObjects_&lt;element&gt; containers resolve from the IDL. */
+    /** Sets the Java type for a transfer interface. Typed NativeObjects_&lt;element&gt; containers resolve from the IDL. */
     public Builder javaType(String interfaceName, String transferType) {
         javaTypes.put(interfaceName, transferType);
         return this;
@@ -360,7 +362,6 @@ public final class Builder {
     public File publicHeaders() {
         var local = new File(source, "include");
         String external = binaryFor("web", NativeVariant.WEB).get("include");
-        if (external == null) external = binaryFor("web", NativeVariant.WEB_JS).get("include");
         if (external == null) external = binaryFor("web", NativeVariant.WEB_STATIC).get("include");
         if (external == null && !local.isDirectory()) {
             for (var variant : List.of(NativeVariant.SHARED, NativeVariant.STATIC, NativeVariant.SHARED_DEBUG, NativeVariant.STATIC_DEBUG)) {
@@ -418,14 +419,14 @@ public final class Builder {
                 new File(output, "cmake/" + variant.getDirectoryName()));
     }
 
-    /** Parent of the web_js and web_wasm native installs. */
+    /** Parent of the WebAssembly native install. */
     public Builder emscriptenDirectory(File value) {
         emscriptenDirectory = resolve(value);
         return this;
     }
 
     public File nativeInstallDirectory(NativeVariant variant) {
-        if (variant == NativeVariant.WEB || variant == NativeVariant.WEB_JS) {
+        if (variant == NativeVariant.WEB) {
             File root = emscriptenDirectory == null ? new File(LibraryBackend.WEB.moduleUnder(bindingsRoot), "build/emscripten") : emscriptenDirectory;
             return new File(root, variant.getDirectoryName());
         }

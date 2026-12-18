@@ -4,11 +4,11 @@ import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
-import com.microsoft.playwright.Route;
 import com.sun.net.httpserver.SimpleFileServer;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 final class BrowserCheck {
@@ -31,7 +31,6 @@ final class BrowserCheck {
     }
 
     private static void run(String pageUrl, String target) {
-        boolean javascript = target.equals("js");
         var launch = new BrowserType.LaunchOptions().setHeadless(true);
         String binary = System.getenv("JPARSER_BROWSER");
         if (binary != null) {
@@ -40,44 +39,35 @@ final class BrowserCheck {
         try (Playwright playwright = Playwright.create();
              Browser browser = playwright.chromium().launch(launch)) {
             try (Page game = browser.newPage()) {
-                if (javascript) disableWebAssembly(game);
-                var fetchedWasm = new ArrayList<String>();
+                var fetched = new HashSet<String>();
                 game.onResponse(response -> {
-                    if (response.ok() && response.url().endsWith(".wasm")) fetchedWasm.add(response.url());
+                    String url = response.url();
+                    if (response.ok()) fetched.add(url.substring(url.lastIndexOf('/') + 1));
                 });
                 check(game, pageUrl, true);
-                if (javascript && !Boolean.TRUE.equals(game.evaluate("typeof WebAssembly === 'undefined'"))) {
-                    throw new AssertionError("The JavaScript check requires WebAssembly to be disabled");
+                if (fetched.stream().noneMatch(name -> name.endsWith(".wasm") && !name.equals("application.wasm"))) {
+                    throw new AssertionError("No Emscripten Wasm binary loaded for " + target + " among " + fetched);
                 }
-                if (!javascript && fetchedWasm.stream().noneMatch(url -> !url.endsWith("/application.wasm"))) {
-                    throw new AssertionError("No Emscripten Wasm binary loaded");
-                }
-                if (target.equals("wasm") && fetchedWasm.stream().noneMatch(url -> url.endsWith("/application.wasm"))) {
-                    throw new AssertionError("TeaVM Wasm GC app was not loaded");
+                if (target.equals("js") != fetched.contains("application.js") ||
+                        target.equals("wasm") != fetched.contains("application.wasm")) {
+                    throw new AssertionError("Unexpected TeaVM application for " + target + " among " + fetched);
                 }
             }
             if (!target.equals("cpp")) {
                 try (Page smoke = browser.newPage()) {
-                    if (javascript) disableWebAssembly(smoke);
                     check(smoke, pageUrl + "?smoke", true);
                 }
             }
             try (Page broken = browser.newPage()) {
-                if (javascript) disableWebAssembly(broken);
                 // Keep the handwritten entry point and withhold its native payload.
-                broken.route(javascript ? "**/*.js" : "**/*.wasm", route -> {
+                broken.route("**/*.wasm", route -> {
                     String url = route.request().url();
-                    if (url.matches(".*/(main|jparser|application)\\.(js|wasm)")) route.resume();
+                    if (url.endsWith("/application.wasm")) route.resume();
                     else route.abort();
                 });
                 check(broken, pageUrl, false);
             }
         }
-    }
-
-    private static void disableWebAssembly(Page page) {
-        page.addInitScript("Object.defineProperty(globalThis, 'WebAssembly', {value: undefined, configurable: false, writable: false})");
-        page.route("**/*.wasm", Route::abort);
     }
 
     private static void check(Page page, String url, boolean expectPass) {

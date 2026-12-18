@@ -22,7 +22,7 @@ public final class LibraryTargets {
         public void sharedLibrary() { linkage.add(SHARED); }
     }
 
-    public abstract static class Scope<T extends NativeBuildOptions> {
+    public static class Scope<T extends NativeBuildOptions> {
         private final Supplier<T> options;
         final T defaults;
         final Map<String, T> targets = new LinkedHashMap<>();
@@ -66,19 +66,11 @@ public final class LibraryTargets {
         public void web(Consumer<LinkOptions> configure) { select("web", configure); }
     }
 
-    public static final class TeaVm extends Scope<NativeBuildOptions> {
-        TeaVm() { super(NativeBuildOptions::new); }
-        public void js() { js(t -> {}); }
-        public void wasm() { wasm(t -> {}); }
-        public void js(Consumer<NativeBuildOptions> configure) { select("js", configure); }
-        public void wasm(Consumer<NativeBuildOptions> configure) { select("wasm", configure); }
-    }
-
     static final class Selection {
         final Jni jni = new Jni();
         final Desktop<NativeBuildOptions> ffm = new Desktop<>(NativeBuildOptions::new);
         final Cpp cpp = new Cpp();
-        final TeaVm teavm = new TeaVm();
+        final Scope<NativeBuildOptions> web = new Scope<>(NativeBuildOptions::new);
 
         List<LibraryPlan.Target> resolve() {
             List<LibraryPlan.Target> result = new ArrayList<>();
@@ -93,8 +85,7 @@ public final class LibraryTargets {
                     result.add(new LibraryPlan.Target(LibraryBackend.CPP, os, os.equals("web") ? WEB_STATIC : variant));
                 }
             });
-            teavm.targets.keySet().forEach(format -> result.add(new LibraryPlan.Target(LibraryBackend.TEAVM, format,
-                    NativeVariant.webRuntime(format))));
+            if (!web.targets.isEmpty()) result.add(new LibraryPlan.Target(LibraryBackend.WEB, "web", WEB));
             return List.copyOf(result);
         }
 
@@ -103,7 +94,7 @@ public final class LibraryTargets {
                 case JNI -> jni;
                 case FFM -> ffm;
                 case CPP -> cpp;
-                case WEB -> teavm;
+                case WEB -> web;
             };
             common.append(scope.defaults);
             common.append(scope.targets.get(target.platform()));

@@ -34,7 +34,7 @@ internal fun Project.cppBindingComponents(apis: Configuration, useStatic: (Strin
             for (component in apis.incoming.resolutionResult.allComponents) {
                 for (variant in component.variants) {
                     if (variant.attributes.getAttribute(bindingTarget) != bindingsOnly) continue
-                    // Older published bindings identify the backend in the Maven artifact ID.
+                    // The Maven artifact ID can identify the backend when the variant has no library attribute.
                     val module = (component.id as? ModuleComponentIdentifier)?.module
                     val name = variant.attributes.getAttribute(cppLibrary)
                         ?: module?.takeIf { it.endsWith("-cpp") }?.removeSuffix("-cpp") ?: continue

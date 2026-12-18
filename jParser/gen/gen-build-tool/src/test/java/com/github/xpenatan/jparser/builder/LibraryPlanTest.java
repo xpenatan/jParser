@@ -1,7 +1,9 @@
 package com.github.xpenatan.jparser.builder;
 
 import com.github.xpenatan.jparser.builder.game.GameBuilder;
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import java.io.File;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -14,7 +16,6 @@ import static com.github.xpenatan.jparser.builder.NativeVariant.*;
 import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.JNI;
 import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.FFM;
 import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.CPP;
-import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.TEAVM;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LibraryPlanTest {
@@ -65,16 +66,16 @@ class LibraryPlanTest {
         });
         sdk.jni(j -> { j.windows(); j.linux(); j.macos(); j.android(); });
         sdk.ffm(f -> { f.windows(); f.linux(); f.macos(); });
-        sdk.teavm(t -> { t.js(); t.wasm(); });
+        sdk.web();
         var plan = sdk.plan();
-        assertEquals(18, plan.targets().size());
-        assertEquals(15, plan.targets().stream().map(t -> t.backend() + "." + t.platform()).distinct().count());
+        assertEquals(17, plan.targets().size());
+        assertEquals(14, plan.targets().stream().map(t -> t.backend() + "." + t.platform()).distinct().count());
         assertEquals(plan.describe(), sdk.plan().describe());
-        assertTrue(plan.describe().contains("target teavm.js WEB_JS"));
+        assertTrue(plan.describe().contains("target web WEB"));
         assertTrue(plan.describe().stream().anyMatch(line -> line.startsWith("archive counter-cpp:web-static ")));
         assertFalse(Files.exists(root.resolve("builder/build")));
-        assertEquals(Set.of(JNI, FFM, CPP, TEAVM), plan.bindings().backends());
-        assertEquals(Set.of("js", "wasm"), plan.bindings().webFormats());
+        assertEquals(Set.of(JNI, FFM, CPP, LibraryBackend.WEB), plan.bindings().backends());
+        assertEquals("wasm", plan.request(plan.require(LibraryBackend.WEB, "web", WEB), null).classifier(LibraryBackend.WEB));
         assertEquals(4, plan.requests().stream().filter(r -> r.mobile() && r.backends().contains(JNI)).count());
         assertEquals(3, plan.requests().stream().filter(r -> r.platform().startsWith("ios-")).count());
         assertEquals(Set.of(JNI, FFM, CPP), plan.requests().stream().filter(r -> r.label().equals("Shared")).findFirst().orElseThrow().backends());
@@ -100,9 +101,32 @@ class LibraryPlanTest {
         assertThrows(IllegalArgumentException.class, () -> GameBuilder.cppVariants("web", Map.of("math", "unknown")));
         for (String invalid : List.of("android-x64", "ios-x86_64", "js", "wasm"))
             assertThrows(IllegalArgumentException.class, () -> GameBuilder.cppVariants(invalid, Map.of()));
-        assertEquals(WEB_JS, NativeVariant.webRuntime("js"));
-        assertEquals(WEB, NativeVariant.webRuntime("wasm"));
-        assertThrows(IllegalArgumentException.class, () -> NativeVariant.webRuntime("web"));
+        assertThrows(IllegalArgumentException.class, () -> NativeVariant.forClassifier("web-js"));
+        assertThrows(IllegalArgumentException.class, () -> NativeVariant.forClassifier("web-js-static"));
+    }
+
+    @Test
+    void webAndCppWebSelectIndependentWasmBuilds() throws Exception {
+        var library = library().shared(s -> s.cppFlags("-Wall"));
+        assertTrue(library.plan().requests().isEmpty());
+        library.web(w -> w.cppFlags("-DADAPTER")).web();
+        var web = library.plan();
+        assertEquals(List.of(WEB), web.requests().stream().map(LibraryPlan.Request::variant).toList());
+        assertTrue(web.payloads(CPP).isEmpty());
+        assertEquals(List.of("wasm"), web.payloads(LibraryBackend.WEB).stream().map(LibraryPlan.Payload::classifier).toList());
+
+        var cpp = library().cpp(c -> c.web()).plan();
+        assertEquals(List.of(WEB_STATIC), cpp.requests().stream().map(LibraryPlan.Request::variant).toList());
+        assertTrue(cpp.payloads(LibraryBackend.WEB).isEmpty());
+
+        var both = library.cpp(c -> c.web(w -> w.cppFlags("-DGAME"))).plan();
+        assertEquals(2, both.requests().size());
+        for (var request : both.requests()) {
+            String flags = request.build().describe();
+            assertTrue(flags.contains("-Wall"));
+            assertEquals(request.variant() == WEB, flags.contains("-DADAPTER"));
+            assertEquals(request.variant() == WEB_STATIC, flags.contains("-DGAME"));
+        }
     }
 
     @Test
@@ -117,7 +141,7 @@ class LibraryPlanTest {
 
     @Test
     void rejectsAmbiguousLegacyVariantOptionsInEitherOrder() throws Exception {
-        var first = library().cppFlags(WEB, "-Wall").teavm(t -> t.js());
+        var first = library().cppFlags(WEB, "-Wall").web();
         var last = library().jni(j -> j.windows()).nativeBuild(n -> n.platform("windows", p -> p.cppFlags("/W4")));
         assertTrue(assertThrows(IllegalArgumentException.class, first::plan).getMessage().contains("web"));
         assertTrue(assertThrows(IllegalArgumentException.class, last::plan).getMessage().contains("windows"));
@@ -149,21 +173,17 @@ class LibraryPlanTest {
     }
 
     @Test
-    void removesOnlyOwnedAdapterFilesAndGeneratesOnlyRequestedLoaders() throws Exception {
+    void removesOnlyOwnedAdapterFilesAndGeneratesOnlyTheWasmLoader() throws Exception {
         var sdk = library().jni(j -> j.windows());
         var output = sdk.generate().toPath();
         assertTrue(Files.isDirectory(output.resolve("jni")));
         for (String folder : new String[]{"cpp", "ffm", "web"}) assertFalse(Files.exists(output.resolve(folder)));
         Path handwritten = sdk.adapterSource(JNI).toPath().resolve("User.java");
         Files.writeString(handwritten, "// user");
-        var js = library().teavm(t -> t.js());
-        js.generate();
-        assertTrue(Files.isDirectory(output.resolve("web/loaders/js")));
-        assertFalse(Files.exists(output.resolve("web/loaders/wasm")));
+        library().web().generate();
         assertTrue(ModuleJavaSources.ownedFiles("counter", sdk.adapterSource(JNI)).isEmpty());
         assertTrue(Files.exists(handwritten));
         assertFalse(Files.exists(output.resolve("jni")));
-        library().teavm(t -> t.wasm()).generate();
         assertFalse(Files.exists(output.resolve("web/loaders/js")));
         assertTrue(Files.isDirectory(output.resolve("web/loaders/wasm")));
     }
@@ -190,22 +210,39 @@ class LibraryPlanTest {
     }
 
     @Test
+    void prepareWebRequiresWasmEvenWhenJavaScriptGlueIsPresent() throws Exception {
+        var plan = library().web().plan();
+        plan.generateBindings();
+        var adapter = plan.artifacts().adapter(LibraryBackend.WEB, List.of()).write(root.resolve("counter-web.jar").toFile());
+        var game = Builder.game(List.of(adapter));
+        var install = Files.createDirectories(root.resolve("install/lib"));
+        var glue = Files.writeString(install.resolve("counter.js"), "glue");
+        var jsOnly = new LibraryArchive(List.of(new ArchiveInput(glue.toFile()))).write(root.resolve("legacy.jar").toFile());
+        var output = root.resolve("app");
+        var error = assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(jsOnly), output.toFile()));
+        assertTrue(error.getMessage().contains("counter.wasm"));
+
+        Files.writeString(install.resolve("counter.wasm"), "binary");
+        var runtime = plan.nativeArchive(plan.require(LibraryBackend.WEB, "web", WEB), install.getParent().toFile())
+                .write(root.resolve("counter-web-wasm.jar").toFile());
+        game.prepareWeb(List.of(runtime), output.toFile());
+        assertEquals("binary", Files.readString(output.resolve("counter.wasm")));
+        assertEquals("glue", Files.readString(output.resolve("counter.js")));
+        assertFalse(Files.readString(output.resolve("jparser.js")).contains("jpFormat"));
+    }
+
+    @Test
     void removesClassifiersOnlyWhenMarkedForThisLibraryAndVersion() throws Exception {
-        var js = library().teavm(t -> t.js());
-        var first = js.plan();
-        first.generateBindings();
-        var input = Files.createDirectories(root.resolve("install/lib"));
-        Files.writeString(input.resolve("counter.js"), "test");
-        var jars = Files.createDirectories(root.resolve("bindings/teavm/build/libs"));
+        var plan = library().web().plan();
+        plan.generateBindings();
+        var jars = Files.createDirectories(root.resolve("bindings/web/build/libs"));
         var jar = jars.resolve("counter-web-local-js.jar");
         var unmarked = jars.resolve("counter-web-local-private.jar");
         var other = jars.resolve("counter-web-previous-js.jar");
-        first.nativeArchive(first.require(TEAVM, "js", WEB_JS), input.getParent().toFile()).write(jar.toFile());
+        new LibraryArchive(List.of()).classified("counter-web", "js").write(jar.toFile());
         Files.copy(jar, other);
         Files.writeString(unmarked, "handwritten");
-        first.generateBindings();
-        assertTrue(Files.isRegularFile(jar));
-        library().teavm(t -> t.wasm()).generate();
+        plan.generateBindings();
         assertFalse(Files.exists(jar));
         assertTrue(Files.isRegularFile(other));
         assertEquals("handwritten", Files.readString(unmarked));

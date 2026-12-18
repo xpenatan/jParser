@@ -1,4 +1,4 @@
-# jParser 2.0
+# jParser
 
 jParser generates Java bindings for C and C++ from [WebIDL](examples/TestLib/lib/builder/src/main/cpp/TestLib.idl), handwritten Java declarations, or both. The [Gradle plugin](examples/TestLib/lib/builder/build.gradle.kts) calls the same [Java Builder SDK](examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) you can run directly.
 
@@ -41,16 +41,15 @@ jParser {
         ios { staticLibrary() }
         web { staticLibrary() }
     }
-    teavm {
-        js {}
-        wasm {}
-    }
+    web {}
 }
 ```
 
 An empty target block enables the target. Omit a target to skip it. `shared` sets defaults and enables nothing by itself. A local linkage choice replaces the inherited set, so these three C++ cross-compilation targets each produce just a static library. C++ defaults to static linking when neither scope specifies linkage.
 
 Use `:examples:TestLib:lib:builder:describeBindings` to see the planned targets, flags, dependencies and archives. Desktop compilation uses the host OS. Cross-compilers are needed only for tasks that build their targets.
+
+`web {}` generates a Java browser binding backed by an Emscripten Wasm library. Add compiler and linker options directly in `web`. `cpp { web { staticLibrary() } }` supplies the static SDK for a jNative browser app. You can enable either path or both.
 
 ## One app, multiple bindings
 
@@ -63,7 +62,7 @@ Use `:examples:TestLib:lib:builder:describeBindings` to see the planned targets,
 | C++ desktop | jNative imports, headers, link metadata and static or shared SDK | Windows, Linux and macOS, with both linkage modes |
 | C++ mobile | Static SDK for the selected architecture | Android executable and iOS simulator executable, plus a device build |
 | C++ web | Emscripten static archive and final-link inputs | jNative builds a browser executable with Emscripten |
-| TeaVM | Java adapter plus JavaScript or Wasm and its JS glue | TeaVM JavaScript and Wasm GC apps in Chromium |
+| Web | Java adapter, native Wasm and required JavaScript glue | TeaVM JavaScript and Wasm GC apps in Chromium |
 
 Each C++ platform launcher calls jNative directly. The [C++ launcher](examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) passes the application classpath, bindings and prepared SDK to [TestLib’s Java build](examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/BuildTestLibApp.java). The build selects the entry point and compiles the executable. Static linking embeds the selected library. Shared linking distributes the library next to the executable. SharedLib mixes both by default. Pass `-PallStatic` to link its four libraries statically.
 
@@ -78,7 +77,7 @@ Use JDK 25 and the repository wrapper. On Windows use `.\gradlew.bat`. The publi
 ./gradlew :verifyDesktopExamples
 ```
 
-Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bindings/{jni,ffm,cpp,teavm}` modules. Edit the original inputs. Generation and cleanup preserve handwritten files. To run an individual desktop launcher, substitute the desired example name in these commands.
+Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bindings/{jni,ffm,cpp,web}` modules. Edit the original inputs. Generation and cleanup preserve handwritten files. To run an individual desktop launcher, substitute the desired example name in these commands.
 
 ```sh
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run
@@ -96,7 +95,7 @@ Activate the Emscripten SDK with its WebIDL Binder, Python, Node.js and Make. Us
 ./gradlew :examples:TestLib:app:platform:web:cpp:checkGame
 ```
 
-For interactive TeaVM runs, start `:examples:TestLib:app:platform:web:js:run` or `:examples:TestLib:app:platform:web:wasm:run` and open [localhost:8000](http://127.0.0.1:8000/). Both use [the app's browser entry point](examples/TestLib/app/core/src/main/resources). The browser checks exercise the Java app, a separate direct JavaScript call, and a missing-library failure. The C++ browser check serves the threaded executable with cross-origin isolation.
+For interactive TeaVM runs, start `:examples:TestLib:app:platform:web:js:run` or `:examples:TestLib:app:platform:web:wasm:run` and open [localhost:8000](http://127.0.0.1:8000/). Both load the same native Wasm library and use [the app's browser entry point](examples/TestLib/app/core/src/main/resources). The browser checks exercise the Java app, a separate direct JavaScript call, and a missing-library failure. The C++ browser check serves the threaded executable with cross-origin isolation.
 
 ### Android
 
@@ -130,11 +129,11 @@ A successful app prints `pass` after its checks finish. A failure reports `fail`
 | --- | --- |
 | `:verifyExamples` | Desktop and browser launchers, Binder, classifiers and expected failure paths |
 | `:verifyWebIdl` | Emscripten WebIDL Binder generation and compilation, then direct Node assertions |
-| `:gradle-plugin:verifyTargetSelection` | Switch a consumer between individual adapters and web formats and check cleanup |
+| `:gradle-plugin:verifyTargetSelection` | Build JNI, FFM, `web` and `cpp.web` individually and check cleanup when switching targets |
 | `:gradle-plugin:verifyStandaloneBuilder` | Run standalone apps and compare Java and Gradle plans, sources and native archives |
 | `:gradle-plugin:verifyPublishedTestLibWebCpp` | Link an independent jNative browser application against the staged C++ web SDK and run it in Chromium |
 | `:gradle-plugin:verifyPrebuiltInputs` | Build and consume TestLib with a prebuilt engine |
-| `:verifyJParser2` | Full desktop and browser regression suite, including published consumers and combined native libraries |
+| `:verifyJParser` | Full desktop and browser regression suite, including published consumers and combined native libraries |
 
 Run the mobile tasks separately with the toolchain and device options above.
 
@@ -142,6 +141,6 @@ Run the mobile tasks separately with the toolchain and device options above.
 
 Run `./gradlew :prepareSnapshot` to stage the Maven artifacts locally in `build/snapshot-deploy`. The default version is the first seven characters of the Git commit followed by `-SNAPSHOT`. Local edits use the same version until the commit changes.
 
-The [Build workflow](.github/workflows/build.yml) checks pushes and pull requests targeting `master` or `2.0`. To publish a verified snapshot, manually run **Build** on one of those branches and enable **Upload the verified commit snapshot**. Automatic builds only run the checks.
+The [Build workflow](.github/workflows/build.yml) checks pushes to `master` and pull requests targeting `master`. To publish a verified snapshot, manually run **Build** on `master` and enable **Upload the verified commit snapshot**. Automatic builds only run the checks.
 
 See the [architecture and examples](docs/architecture.md) for the Java and Gradle APIs and [native packaging](docs/native-packaging.md) for the classifier JAR layouts.

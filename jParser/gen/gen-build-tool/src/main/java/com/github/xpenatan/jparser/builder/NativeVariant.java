@@ -10,9 +10,6 @@ public enum NativeVariant {
     STATIC_DEBUG("StaticDebug", "static", "Debug", "static-debug"),
     SHARED_DEBUG("SharedDebug", "shared", "Debug", "shared-debug"),
     WEB("Web", "web", "Release", "web"),
-    WEB_JS("WebJs", "web", "Release", "web-js"),
-    // The JS runtime links dependency archives without WebAssembly threads or native exceptions.
-    WEB_JS_STATIC("WebJsStatic", "static", "Release", "web-js-static"),
     WEB_STATIC("WebStatic", "static", "Release", "web-static");
 
     private final String taskSuffix;
@@ -25,15 +22,6 @@ public enum NativeVariant {
         this.linkage = linkage;
         this.configuration = configuration;
         this.classifier = classifier;
-    }
-
-    /** Native module format loaded by the TeaVM application. */
-    public static NativeVariant webRuntime(String format) {
-        return switch (format) {
-            case "js" -> WEB_JS;
-            case "wasm" -> WEB;
-            default -> throw new IllegalArgumentException("Expected js or wasm, got " + format);
-        };
     }
 
     public String getTaskSuffix() {
@@ -56,13 +44,12 @@ public enum NativeVariant {
         return this == WEB ? "web_wasm" : name().toLowerCase(Locale.ROOT);
     }
     public String getSourcePart() { return "native" + taskSuffix; }
-    public boolean isWeb() { return this == WEB || this == WEB_JS || this == WEB_JS_STATIC || this == WEB_STATIC; }
+    public boolean isWeb() { return this == WEB || this == WEB_STATIC; }
     public String getComponent() { return component(Builder.hostPlatform()); }
 
     public String component(String platform) {
         return switch (this) {
             case WEB_STATIC -> "native-web-static";
-            case WEB_JS, WEB_JS_STATIC -> "native-web-js-static";
             case WEB -> "headers";
             default -> "native-" + platform + "-" + classifier;
         };

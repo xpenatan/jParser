@@ -40,8 +40,8 @@ public final class GameBuilder {
     }
 
     /** Stage Emscripten files and the matching web loaders for a browser application. */
-    public File prepareWeb(String format, Collection<? extends File> runtimes, Collection<? extends File> sharedJsSdks, File destination) {
-        return WebAssets.prepare(format, apiClasspath, runtimes, sharedJsSdks, destination);
+    public File prepareWeb(Collection<? extends File> runtimes, File destination) {
+        return WebAssets.prepare(apiClasspath, runtimes, destination);
     }
 
     public File generateBindings(Collection<? extends File> recipes, File destination) {
@@ -54,7 +54,7 @@ public final class GameBuilder {
             var generator = new JNativeGenerator();
             for (var recipe : ordered) {
                 if (!installCppBindings(origins.get(recipe.library()), recipe, stage.toPath())) {
-                    generator.generate(recipe, stage.toPath()); // Older recipe archives contain only metadata.
+                    generator.generate(recipe, stage.toPath()); // Generate imports for metadata-only recipes.
                 }
                 RecipeIO.write(stage.toPath().resolve("resolved/" + recipe.library() + ".json"), recipe);
             }
@@ -190,7 +190,7 @@ public final class GameBuilder {
     private static void validateLinkage(String platform, NativeVariant variant, Map<String, String> linkage) {
         MobileToolchain.validateTarget(platform);
         if (platform.equals("js") || platform.equals("wasm"))
-            throw new IllegalArgumentException("Use web for C++ and " + platform + " for TeaVM");
+            throw new IllegalArgumentException("Use web for a C++ browser build. The app compiler chooses the application format.");
         for (var entry : linkage.entrySet()) {
             if (!entry.getValue().equals("static") && !entry.getValue().equals("shared"))
                 throw new IllegalArgumentException("Unknown native linkage for " + entry.getKey() + ": " + entry.getValue());

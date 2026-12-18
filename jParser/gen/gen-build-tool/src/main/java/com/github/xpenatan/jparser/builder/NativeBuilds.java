@@ -18,8 +18,8 @@ public final class NativeBuilds {
         for (var scope : scopes) {
             if (scope.platform() == null && scope.variant() == null) continue;
             String setting = scope.platform() == null ? scope.variant().toString() : scope.platform();
-            throw new IllegalArgumentException("Legacy nativeBuild setting for " + setting
-                    + " conflicts with explicit targets. Move its options to the matching jni, ffm, cpp or teavm block.");
+            throw new IllegalArgumentException("The nativeBuild setting for " + setting
+                    + " conflicts with explicit targets. Configure options in the matching jni, ffm, cpp or web block.");
         }
     }
 
@@ -53,7 +53,7 @@ public final class NativeBuilds {
         return platform;
     }
 
-    // The original WEB flag overload also configures linking a game from a web-static SDK.
+    // WEB flags apply to both the web binding and the C++ web SDK.
     void legacyVariant(NativeVariant variant, Consumer<NativeBuildOptions> configure) {
         if (variant == NativeVariant.WEB) platform("web", configure);
         else add(null, variant, configure);

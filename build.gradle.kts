@@ -50,7 +50,7 @@ pluginModule.pluginManager.withPlugin("jparser-sdk") {
 }
 
 for (name in listOf(
-    "verifyExamples", "verifyWebIdl", "verifyJParser2", "verifyDesktopExamples", "verifyBrowserExamples",
+    "verifyExamples", "verifyWebIdl", "verifyJParser", "verifyDesktopExamples", "verifyBrowserExamples",
     "buildAndroidExamples", "verifyAndroidExamples", "buildIosExamples", "verifyIosExamples"
 )) {
     tasks.register(name) {

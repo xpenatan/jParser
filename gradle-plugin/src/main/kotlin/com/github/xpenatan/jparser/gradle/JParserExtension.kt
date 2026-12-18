@@ -31,9 +31,9 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     abstract val mavenGroup: Property<String>
     abstract val apiArtifact: Property<String>
     abstract val abiMajor: Property<Int>
-    /** Optional prefix for discovering platform projects in an existing 1.x layout. */
+    /** Optional prefix for platform project names. */
     abstract val moduleName: Property<String>
-    /** Project path used when discovering bindings in a legacy layout. */
+    /** Parent project path for platform modules. */
     abstract val platformModulePath: Property<String>
     /** Gradle project path containing the per-backend binding modules. */
     abstract val bindingsModulePath: Property<String>
@@ -44,8 +44,6 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     abstract val moduleJNISuffix: Property<String>
     abstract val moduleFFMSuffix: Property<String>
     abstract val moduleWebSuffix: Property<String>
-    /** Alias for builds which configured the Java web binding under its former name. */
-    val moduleTeaVmSuffix: Property<String> get() = moduleWebSuffix
     abstract val nativeHeader: Property<String>
     abstract val nativeCHeader: Property<String>
     abstract val cmakeTarget: Property<String>
@@ -89,8 +87,12 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     private fun bindingModule(backend: LibraryBackend, legacy: Provider<String>): Provider<String> =
         bindingsModulePath.map { parent ->
             val preferred = "$parent/${backend.moduleName}"
-            val path = if (findLibraryModule(preferred) != null) preferred else "$parent/${backend.directory}"
-            if (findLibraryModule(parent) == null && findLibraryModule(legacy.get()) != null) legacy.get() else path
+            when {
+                findLibraryModule(preferred) != null -> preferred
+                backend == LibraryBackend.WEB && findLibraryModule("$parent/teavm") != null -> "$parent/teavm"
+                findLibraryModule(parent) == null && findLibraryModule(legacy.get()) != null -> legacy.get()
+                else -> preferred
+            }
         }
 
     private fun platformModule(backendPath: String, legacySuffix: String): Provider<String> =
@@ -126,8 +128,9 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
         configureLibrary.add { cpp { CppScope(it).configure() } }
     }
 
-    fun teavm(configure: TeaVmScope.() -> Unit) {
-        configureLibrary.add { teavm { TeaVmScope(it).configure() } }
+    /** Generate the Java browser binding and its Wasm library. */
+    fun web(configure: @JParserDsl NativeBuildOptions.() -> Unit = {}) {
+        configureLibrary.add { web(configure) }
     }
 
     fun prebuiltSdk(directory: Provider<*>, engine: String) {
@@ -234,7 +237,7 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
             val owner = adapterModule(backend)
             val sourceSet = if (owner == builder) backend.directory else "main"
             val sources = if (owner == builder && (backend == LibraryBackend.WEB || backend == LibraryBackend.CPP))
-                builder.layout.buildDirectory.dir("generated/${if (backend == LibraryBackend.WEB) "teavm" else "cpp"}/java").get().asFile else owner.file("src/$sourceSet/java")
+                builder.layout.buildDirectory.dir("generated/${backend.directory}/java").get().asFile else owner.file("src/$sourceSet/java")
             sdk.adapterSource(backend, sources)
         }
         configureLibrary.forEach { it(sdk) }

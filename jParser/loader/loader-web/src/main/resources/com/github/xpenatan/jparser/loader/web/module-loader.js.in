@@ -18,9 +18,6 @@
         const entry = definitions[name];
         modules[name] = Promise.all(entry.dependencies.map(dep => open(dep[0])))
             .then(async () => {
-                // wasm2js cannot dynamically link side modules. The SDK gives the host and its
-                // extensions one linked JS module, with a per-library adapter over the same memory.
-                if (entry.adapt && entry.host) return open(entry.host);
                 if (!entry.host) {
                     if (!factories[entry.factory]) {
                         factories[entry.factory] = Promise.resolve().then(() => global[entry.factory]())
@@ -38,7 +35,6 @@
                 return side;
             })
             .then(instance => {
-                if (entry.adapt) instance = entry.adapt(instance);
                 if (instance.UTF8ToString(instance[entry.check]()) !== entry.abi) throw new Error(name + " web ABI mismatch");
                 readyModules[name] = instance;
                 return instance;
@@ -51,5 +47,5 @@
     };
     const name = %s;
     if (definitions[name]) throw new Error("Conflicting jParser web providers for " + name);
-    definitions[name] = {factory: %s, dependencies: [%s], host: %s, major: %d, check: %s, abi: %s, adapt: %s};
+    definitions[name] = {factory: %s, dependencies: [%s], host: %s, major: %d, check: %s, abi: %s};
 })(globalThis);

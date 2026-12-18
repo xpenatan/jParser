@@ -74,10 +74,9 @@ public final class BuildLib {
             });
         });
 
-        library.teavm(teavm -> {
-            teavm.shared(s -> s.cppFlags("-Wall"));
-            teavm.js();
-            teavm.wasm(t -> t.linkerFlags("-sASSERTIONS=1"));
+        library.web(web -> {
+            web.cppFlags("-Wall");
+            web.linkerFlags("-sASSERTIONS=1");
         });
         return library.buildDirectory(output);
     }

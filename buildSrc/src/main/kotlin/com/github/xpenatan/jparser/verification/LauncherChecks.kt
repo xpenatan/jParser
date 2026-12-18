@@ -136,12 +136,12 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                     check(program !in compile.source) { "${cpp.path} must exclude $program from game compilation" }
                 }
                 val sources = sample.file("app/core/src/main/resources")
-                for (target in listOf("js", "wasm")) {
+                val (jsLibraries, wasmLibraries) = listOf("js", "wasm").map { target ->
                     val web = sample.project("app:platform:web:$target")
                     val distribution = web.layout.buildDirectory.dir("dist/run").get().asFile
                     for (name in listOf("index.html", "main.js")) {
                         check(!web.file("src/main/resources/$name").exists() &&
-                                Files.mismatch(sources.resolve(name).toPath(), distribution.resolve(name).toPath()) == -1L) {
+                                sources.resolve(name).readText().replace("\${app}", target) == distribution.resolve(name).readText()) {
                             "Expected ${web.path} to use the shared $name from $sources"
                         }
                     }
@@ -149,8 +149,16 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                     check(distribution.resolve(entry).isFile && entry in distribution.resolve("index.html").readText()) {
                         "Expected ${web.path} to launch $entry in $distribution"
                     }
-                    if (target == "js") check(distribution.walkTopDown().none { it.extension == "wasm" }) {
-                        "The JavaScript distribution contains a Wasm binary: $distribution"
+                    check(distribution.resolve("application.$target").isFile)
+                    distribution.listFiles().orEmpty().filter { it.extension == "wasm" && it.name != "application.wasm" }
+                        .associateBy { it.name }
+                }
+                check(jsLibraries.isNotEmpty() && jsLibraries.keys == wasmLibraries.keys) {
+                    "${sample.name} must ship the same native Wasm libraries in both TeaVM apps"
+                }
+                for ((name, library) in jsLibraries) {
+                    check(Files.mismatch(library.toPath(), wasmLibraries.getValue(name).toPath()) == -1L) {
+                        "${sample.name} shipped different copies of $name in its TeaVM apps"
                     }
                 }
             }
@@ -301,7 +309,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         group = "verification"
         description = "Compiles each example's upstream Binder glue and runs TestLib directly from JavaScript."
         val builder = project(":examples:TestLib:lib:builder")
-        dependsOn(builder.path + ":buildNativeWebJsStatic")
+        dependsOn(builder.path + ":buildNativeWebStatic")
         for (library in listOf("libA", "libB", "libC", "libD")) {
             dependsOn(":examples:SharedLib:$library:builder:buildNativeWeb")
         }
@@ -315,8 +323,8 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 "-G", EmscriptenToolchain.generator(if (windows) "windows" else "unix"),
                 "-DCMAKE_TOOLCHAIN_FILE=" + emsdk.resolve("upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake").invariantSeparatorsPath,
                 "-DGENERATED=" + artifacts.resolve("generated/jparser").invariantSeparatorsPath,
-                "-DGLUE=" + artifacts.resolve("tmp/native/web_js_static/objects/webidl").invariantSeparatorsPath,
-                "-DSDK=" + artifacts.resolve("jParser/web_js_static").invariantSeparatorsPath)
+                "-DGLUE=" + artifacts.resolve("tmp/native/web_static/objects/webidl").invariantSeparatorsPath,
+                "-DSDK=" + artifacts.resolve("jParser/web_static").invariantSeparatorsPath)
             command(work, configure, environment)
             command(work, listOf("cmake", "--build", work.absolutePath), environment)
             val node = System.getenv("EMSDK_NODE") ?: "node"

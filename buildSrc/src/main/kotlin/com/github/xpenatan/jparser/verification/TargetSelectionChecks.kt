@@ -19,7 +19,7 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             val generated = directory.resolve("builder/build/generated/jparser")
             val bindings = directory.resolve("bindings")
             val handwritten = bindings.resolve("jni/src/main/java/demo/manual/User.java")
-            val adapters = listOf("jni", "ffm", "cpp", "teavm")
+            val adapters = listOf("jni", "ffm", "cpp", "web")
             fun verify(name: String, backend: String, scope: String, vararg tasks: String) {
                 val module = ":bindings:$backend"
                 if (module !in modules) modules.add(module)
@@ -31,28 +31,25 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
                 directory.parentFile.resolve("$name.log").writeText(report)
                 check(directory.resolve("core/src/main/java/demo/manual/MathLibrary.java").isFile)
                 for (adapter in adapters) {
-                    val suffix = if (adapter == "teavm") "web" else adapter
                     val enabled = adapter == backend
-                    check(generated.resolve(suffix).isDirectory == enabled) { "$name generated the wrong adapters for $adapter" }
+                    check(generated.resolve(adapter).isDirectory == enabled) { "$name generated the wrong adapters for $adapter" }
                     check(bindings.resolve("$adapter/src/main/java/demo/manual/MathLibrary.java").isFile == enabled)
-                    val title = suffix.replaceFirstChar(Char::uppercaseChar)
+                    val title = adapter.replaceFirstChar(Char::uppercaseChar)
                     check(report.contains("publish${title}PublicationToStagingRepository") == enabled) {
                         "$name configured incorrect publications for $adapter"
                     }
                 }
-                if (backend == "teavm") {
-                    for (format in listOf("js", "wasm")) {
-                        val enabled = scope.contains("$format {")
-                        check(generated.resolve("web/loaders/$format/manual.loader.js").isFile == enabled)
-                        val archive = bindings.resolve("teavm/build/libs/manual-web-0.1.0-$format.jar")
-                        check(archive.isFile == enabled) { "$name left incorrect native classifier $archive" }
-                        if (enabled) JarFile(archive).use { jar ->
-                            check(jar.manifest.mainAttributes.getValue("JParser-Classifier") == "manual-web:$format")
-                            check((jar.getEntry("manual.wasm") != null) == (format == "wasm"))
-                        }
+                check(!report.contains("buildNativeWebJs"))
+                if (backend == "web") {
+                    check(generated.resolve("web/loaders/wasm/manual.loader.js").isFile)
+                    check(!generated.resolve("web/loaders/js").exists())
+                    check(!bindings.resolve("web/build/libs/manual-web-0.1.0-js.jar").exists())
+                    val archive = bindings.resolve("web/build/libs/manual-web-0.1.0-wasm.jar")
+                    JarFile(archive).use { jar ->
+                        check(jar.manifest.mainAttributes.getValue("JParser-Classifier") == "manual-web:wasm")
+                        check(jar.getEntry("manual.wasm") != null && jar.getEntry("manual.js") != null)
                     }
                 } else {
-                    check(!report.contains("buildNativeWebJs"))
                     check(!report.contains("buildNativeWeb -"))
                 }
                 if (backend != "cpp") check(!report.contains("buildNativeWebStatic"))
@@ -65,16 +62,14 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             verify("only-ffm", "ffm", "ffm { $os {} }", ":bindings:ffm:desktopJar")
             check(handwritten.readText().contains("class User"))
             check(bindings.resolve("jni/build/libs").listFiles().orEmpty().none { it.name.startsWith("manual-jni-0.1.0-$os-") })
-            verify("only-js", "teavm", "teavm { js {} }", ":bindings:teavm:jsJar")
-            verify("only-wasm", "teavm", "teavm { wasm {} }", ":bindings:teavm:wasmJar")
-            verify("both-formats", "teavm", "teavm { js {}\n        wasm {} }", ":bindings:teavm:jsJar", ":bindings:teavm:wasmJar")
+            verify("only-web", "web", "web {}", ":bindings:web:wasmJar")
             verify("only-cpp-web", "cpp", "cpp { web { staticLibrary() } }", ":bindings:cpp:webStaticJar")
             val cpp = bindings.resolve("cpp/build/libs/manual-cpp-0.1.0-web-static.jar")
             JarFile(cpp).use { jar ->
                 for (entry in listOf("lib/libmanual.a", "link-options.txt", "include/math/math.h", "META-INF/jparser/recipes/manual.json"))
                     check(jar.getEntry(entry) != null) { "$cpp is missing $entry" }
             }
-            check(bindings.resolve("teavm/build/libs").listFiles().orEmpty().none {
+            check(bindings.resolve("web/build/libs").listFiles().orEmpty().none {
                 it.name == "manual-web-0.1.0-js.jar" || it.name == "manual-web-0.1.0-wasm.jar"
             })
 

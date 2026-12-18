@@ -18,9 +18,6 @@ public enum LibraryBackend {
     WEB("web", "web/teavm", "TEAVM", 17, new WebGenerator()),
     CPP("cpp", "cpp", "JNATIVE", 17, new JNativeGenerator());
 
-    /** The TeaVM binding retains its original Maven artifact suffix. */
-    public static final LibraryBackend TEAVM = WEB;
-
     public static final String DEFAULT_PLATFORM_MODULE = "platform";
     public static final String DEFAULT_BINDINGS_MODULE = "bindings";
     public static final String DESKTOP_JNI_PATH = "desktop/jni";
@@ -47,13 +44,12 @@ public enum LibraryBackend {
         return DEFAULT_BINDINGS_MODULE + "/" + getModuleName();
     }
 
-    /** The module name can differ from the published artifact suffix. */
-    public String getModuleName() { return this == WEB ? "teavm" : directory; }
+    public String getModuleName() { return directory; }
 
     public File moduleUnder(File bindings) {
         var preferred = new File(bindings, getModuleName());
-        if (this == WEB && !preferred.isDirectory() && new File(bindings, directory).isDirectory())
-            return new File(bindings, directory);
+        if (this == WEB && !preferred.isDirectory() && new File(bindings, "teavm").isDirectory())
+            return new File(bindings, "teavm");
         return preferred;
     }
 
@@ -69,7 +65,6 @@ public enum LibraryBackend {
     public String nativeClassifier(NativeVariant variant, String platform) {
         if (this == WEB) {
             if (variant == NativeVariant.WEB) return "wasm";
-            if (variant == NativeVariant.WEB_JS) return "js";
         } else if (this == CPP && variant == NativeVariant.WEB_STATIC) {
             return "web-static";
         } else if (this == CPP && !variant.isWeb()) {
@@ -97,7 +92,7 @@ public enum LibraryBackend {
         var library = builder.toPath().toAbsolutePath().resolve("..").normalize();
         var platform = library.resolve(DEFAULT_PLATFORM_MODULE);
         var bindings = library.resolve(DEFAULT_BINDINGS_MODULE);
-        // CPP also exists when an older project is built with the current SDK.
+        // The C++ module alone does not identify the Java adapter layout.
         boolean hasBindingModules = Files.isDirectory(bindings.resolve(JNI.directory))
                 || Files.isDirectory(bindings.resolve(FFM.directory)) || Files.isDirectory(bindings.resolve(WEB.directory))
                 || Files.isDirectory(bindings.resolve("teavm"));

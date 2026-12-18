@@ -60,7 +60,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
 
     tasks.register("verifyTestLib") {
         group = "verification"
-        description = "Checks TestLib's console result on JNI, FFM, Emscripten JavaScript and WebAssembly."
+        description = "Checks TestLib on JNI, FFM, both TeaVM app formats and C++ WebAssembly."
         dependsOn(exampleLaunchTasks("TestLib"))
     }
 
@@ -74,8 +74,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
             dependsOn("$cpp:runJNativeStatic", "$cpp:runJNativeShared")
         }
         for (builder in project(":examples").subprojects.filter { it.name == "builder" }) {
-            val web = "${builder.parent!!.path}:bindings:teavm"
-            dependsOn("$web:jsJar", "$web:wasmJar")
+            dependsOn("${builder.parent!!.path}:bindings:web:wasmJar")
         }
         dependsOn(":examples:TestLib:app:platform:desktop:ffm:verifyDistributionFailures",
             ":examples:SharedLib:app:platform:desktop:ffm:verifyWrongCoreAbiSdk")
@@ -87,7 +86,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
     }
     tasks.register("verifyBindingContracts") {
         group = "verification"
-        description = "Runs the TestLib binding contract scenarios on desktop and checks both native web runtimes."
+        description = "Runs the TestLib binding contract scenarios on desktop and checks the browser apps with WebAssembly."
         dependsOn(exampleLaunchTasks("TestLib"))
         dependsOn("verifyIsolatedJNativeStatic", "verifyIsolatedJNativeShared")
     }
@@ -113,7 +112,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
             "verifyGameBindingHeadings")
     }
 
-    tasks.register("verifyJParser2") {
+    tasks.register("verifyJParser") {
         group = "verification"
         dependsOn("verifyCombinedNatives", "verifyPublishedNativePackaging", ":build", "verifyStandaloneBuilder", "verifySnapshotConsumer", "verifyConsumerPackaging", "verifyBindingHeadings", "verifyBaseMethodOverrides",
             "verifyNativeLibraryDependencies", "verifyBindingContracts", "verifyDesktopCppIntegration")

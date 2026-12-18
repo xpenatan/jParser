@@ -163,10 +163,7 @@ public final class NativeBuild implements Serializable {
             }
             settings.put("JP_SOURCE_SELECTION", selection);
             boolean web = variant.isWeb();
-            if (web) {
-                settings.putAll(EmscriptenToolchain.settings(model));
-                settings.put("JP_WEB_JS", variant == NativeVariant.WEB_JS || variant == NativeVariant.WEB_JS_STATIC ? "ON" : "OFF");
-            }
+            if (web) settings.putAll(EmscriptenToolchain.settings(model));
             MobileToolchain.configure(platform, settings);
             String generator = web ? EmscriptenToolchain.generator(Builder.hostPlatform())
                     : MobileToolchain.mobile(platform) ? MobileToolchain.generator(platform) : null;
@@ -278,13 +275,11 @@ public final class NativeBuild implements Serializable {
         var unpacked = new File(stage, "prerequisites");
         var installed = new File(destination, "prerequisites");
         String imports;
-        if (variant.isWeb() && variant != NativeVariant.WEB_JS) {
+        if (variant.isWeb()) {
             NativeSdkArchives.unpackHeaders(archives, unpacked);
             imports = "set(JP_DEPENDENCY_INCLUDES " + CMakeProject.literal(path(new File(installed, "include"))) + ")\n";
         } else {
-            var sdks = variant == NativeVariant.WEB_JS
-                    ? NativeSdkArchives.unpack(archives, unpacked, "static", Map.of(), "web")
-                    : NativeSdkArchives.unpack(archives, unpacked, variant.getLinkage(), Map.of(), platform);
+            var sdks = NativeSdkArchives.unpack(archives, unpacked, variant.getLinkage(), Map.of(), platform);
             String names = sdks.stream().map(sdk -> "jp_sdk_" + sdk.name()).collect(Collectors.joining(" "));
             imports = CMakeImports.render(sdks, installed) + "set(JP_LIBRARIES " + names + ")\n";
         }

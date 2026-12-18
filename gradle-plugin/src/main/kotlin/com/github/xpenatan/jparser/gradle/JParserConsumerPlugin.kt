@@ -53,7 +53,7 @@ private fun Project.configureConsumer() {
     // projects expose the same coordinates before their JAR tasks have run.
     fun libraryInputs(name: String, part: String, sourcePart: (String) -> String = { part },
                       bindingClassifier: Provider<String>? = null, includeLibrary: (String) -> Boolean = { true },
-                      includeReference: (LibraryReference) -> Boolean = { true }, coordinate: (LibraryReference) -> String): Configuration {
+                      coordinate: (LibraryReference) -> String): Configuration {
         return configurations.create(name) {
             isCanBeConsumed = false
             isTransitive = bindingClassifier != null
@@ -66,7 +66,7 @@ private fun Project.configureConsumer() {
                     (project.dependencies.create(coordinate(reference)) as ExternalModuleDependency).apply { isTransitive = false }
                 val packages = libraryApis.incoming.artifactView { componentFilter { it !is ProjectComponentIdentifier } }.files
                 for (reference in Builder.game(packages.files).libraries()) {
-                    if (!includeReference(reference) || !includeLibrary(reference.library) || reference.library in game.sourceBuilds.get()) continue
+                    if (!includeLibrary(reference.library) || reference.library in game.sourceBuilds.get()) continue
                     add(discovered(reference))
                 }
                 val graph = libraryApis.incoming.resolutionResult
@@ -77,7 +77,7 @@ private fun Project.configureConsumer() {
                     val producer = rootProject.findProject(id.projectPath)
                     val marker = producer?.extensions?.findByName("jparserLibraryCoordinates") as? Map<*, *> ?: continue
                     val reference = LibraryReference.fromMarker(marker)
-                    if (!includeReference(reference) || !includeLibrary(reference.library) || reference.library in game.sourceBuilds.get()) continue
+                    if (!includeLibrary(reference.library) || reference.library in game.sourceBuilds.get()) continue
                     val builderPath = marker["builderPath"] as? String
                     if (builderPath == null) add(discovered(reference))
                     else add(project.dependencies.project(builderPath).apply {
@@ -142,13 +142,11 @@ private fun Project.configureConsumer() {
         if (webSources != null) {
             require(backend == null && !game.useCombinedRuntime.get()) { "Web applications load per-library Emscripten runtimes." }
             val runtime = configurations.getByName("runtimeClasspath")
-            val target = game.nativeTarget.get()
+            require(game.nativeTarget.get() == "wasm") {
+                "Web applications require Wasm native libraries. Select the application format in the app compiler."
+            }
             runtime.attributes.attribute(bindingTarget, bindingsOnly)
-            val sharedJs = if (NativeVariant.webRuntime(target) == NativeVariant.WEB_JS) {
-                libraryInputs("jparserSharedJsSdks", NativeVariant.WEB_JS_STATIC.sourcePart,
-                    includeReference = { it.sharedWebMemory() }) { it.sdkCoordinate(NativeVariant.WEB_JS_STATIC) }
-            } else files()
-            registerWebApplication(runtime, webSources, target, sharedJs)
+            registerWebApplication(runtime, webSources)
             return@afterEvaluate
         }
         if (backend != null) {

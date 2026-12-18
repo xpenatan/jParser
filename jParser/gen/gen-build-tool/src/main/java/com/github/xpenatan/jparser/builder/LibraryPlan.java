@@ -26,12 +26,11 @@ public final class LibraryPlan {
 
     /** This is also the complete request passed to the Gradle generation task. */
     public record Bindings(File directory, LibraryDefinition definition, LibraryPublication publication, File core,
-                           Map<LibraryBackend, File> roots, Set<LibraryBackend> backends, Set<String> webFormats)
+                           Map<LibraryBackend, File> roots, Set<LibraryBackend> backends)
             implements Serializable {
         public Bindings {
             roots = Map.copyOf(roots);
             backends = Set.copyOf(backends);
-            webFormats = Set.copyOf(webFormats);
         }
 
         public Map<LibraryBackend, File> sources() {
@@ -87,7 +86,6 @@ public final class LibraryPlan {
     public List<Payload> payloads(LibraryBackend backend) {
         List<Payload> result = new ArrayList<>();
         for (var request : requests) {
-            if (request.variant() == NativeVariant.WEB_JS_STATIC) continue;
             if (!request.backends().contains(backend) || !request.variant().getConfiguration().equals("Release")) continue;
             String classifier = request.classifier(backend);
             boolean extra = request.mobile() || request.variant() == NativeVariant.WEB_STATIC;
@@ -128,18 +126,13 @@ public final class LibraryPlan {
             legacy.ffm.select(os, t -> {});
             legacy.cpp.select(os, t -> { t.staticLibrary(); t.sharedLibrary(); });
             legacy.cpp.web();
-            legacy.teavm.js();
-            legacy.teavm.wasm();
+            legacy.web.select("web", t -> {});
             selected = legacy.resolve();
         } else selected = selection.resolve();
         targets = List.copyOf(selected);
         var adapters = EnumSet.noneOf(LibraryBackend.class);
-        var formats = new LinkedHashSet<String>();
-        for (var target : targets) {
-            adapters.add(target.backend());
-            if (target.backend() == LibraryBackend.WEB) formats.add(target.platform());
-        }
-        bindings = new Bindings(builder.getDirectory(), builder.definition(), builder.getPublication(), core, roots, adapters, formats);
+        for (var target : targets) adapters.add(target.backend());
+        bindings = new Bindings(builder.getDirectory(), builder.definition(), builder.getPublication(), core, roots, adapters);
         generated = new File(output, "generated/jparser");
         headers = builder.publicHeaders();
         requests = resolve(builder, output, host);
@@ -155,7 +148,9 @@ public final class LibraryPlan {
     public List<String> describe() {
         List<String> lines = new ArrayList<>();
         for (var target : targets) {
-            lines.add("target " + target.backend().getModuleName() + "." + target.platform() + " " + target.variant());
+            String name = target.backend().getModuleName();
+            if (target.backend() != LibraryBackend.WEB) name += "." + target.platform();
+            lines.add("target " + name + " " + target.variant());
         }
         for (var request : requests) {
             lines.add("build " + request.label() + " " + request.build().describe() + " component=" + request.component()
@@ -248,7 +243,6 @@ public final class LibraryPlan {
         for (var target : targets) {
             for (var platform : platforms(target, host)) {
                 var variants = new ArrayList<>(List.of(target.variant()));
-                if (target.variant() == NativeVariant.WEB_JS) variants.add(NativeVariant.WEB_JS_STATIC);
                 if (platform.equals(host)) variants.add(target.variant() == NativeVariant.STATIC
                         ? NativeVariant.STATIC_DEBUG : NativeVariant.SHARED_DEBUG);
                 for (var variant : variants) {

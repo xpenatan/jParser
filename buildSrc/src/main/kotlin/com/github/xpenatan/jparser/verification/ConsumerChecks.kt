@@ -27,13 +27,8 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         isolatedGame, ":examples:TestLib:lib:builder:stageFfm")
     fun publishedBrowser(target: String): TaskProvider<JavaExec> {
         val title = "TestLibWeb" + target.replaceFirstChar(Char::uppercaseChar)
-        val stage = when (target) {
-            "js" -> "stageWebJs"
-            "wasm" -> "stageWeb"
-            else -> error("Unknown web launcher $target")
-        }
         val build = externalTask(project, "assemblePublished$title", publishedGame, ":platform:web:$target:assembleWeb",
-            isolatedGame, ":examples:TestLib:lib:builder:$stage")
+            isolatedGame, ":examples:TestLib:lib:builder:stageWeb")
         return browserCheck(project, "verifyPublished$title", build, target, publishedGame.resolve("platform/web/$target/build/dist/run"))
     }
     val publishedJs = publishedBrowser("js")
@@ -120,16 +115,12 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 }
             }
             val desktop = entries("testlib-runtime-$platform")
-            fun webEntries(classifier: String): List<String> {
-                val module = project(":examples:TestLib:lib:bindings:teavm")
-                val jar = module.tasks.named<Jar>("${classifier}Jar").get().archiveFile.get().asFile
-                val staged = repo.resolve("testlib-web/$version/testlib-web-$version-$classifier.jar")
-                check(Files.mismatch(jar.toPath(), staged.toPath()) == -1L)
-                return payload(jar)
-            }
-            val web = webEntries("wasm")
-            val js = webEntries("js")
-            check(js == listOf("testlib.js"))
+            val module = project(":examples:TestLib:lib:bindings:web")
+            check("jsJar" !in module.tasks.names)
+            val jar = module.tasks.named<Jar>("wasmJar").get().archiveFile.get().asFile
+            val staged = repo.resolve("testlib-web/$version/testlib-web-$version-wasm.jar")
+            check(Files.mismatch(jar.toPath(), staged.toPath()) == -1L)
+            val web = payload(jar)
             val archive = entries("testlib-native-$platform-static")
             val wasmArchive = entries("testlib-native-web-static")
             check((desktop + web + archive + wasmArchive).none { it.endsWith(".class") })
@@ -258,18 +249,18 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                     outgoing.artifact(file("../../imports/${importedJni.name}")) { classifier = "$foreignTarget" }
                 }
             """.trimIndent())
-            customLibrary.resolve("adapters/teavm/build.gradle.kts").writeText("""
+            customLibrary.resolve("adapters/web/build.gradle.kts").writeText("""
                 plugins { `java-library` }
 
-                val jsJar = tasks.register<Jar>("jsJar") {
-                    dependsOn(":builder:buildNativeWebJs")
+                val wasmJar = tasks.register<Jar>("wasmJar") {
+                    dependsOn(":builder:buildNativeWeb")
                     archiveBaseName.set("manual-web")
-                    archiveClassifier.set("browser-js")
-                    from(project(":builder").layout.buildDirectory.file("browser/web_js/lib/manual.js"))
+                    archiveClassifier.set("browser-wasm")
+                    from(project(":builder").layout.buildDirectory.dir("browser/web_wasm/lib")) { include("manual.js", "manual.wasm") }
                 }
-                configurations.consumable("jsNatives") {
-                    attributes.attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "js")
-                    outgoing.artifact(jsJar)
+                configurations.consumable("wasmNatives") {
+                    attributes.attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "wasm")
+                    outgoing.artifact(wasmJar)
                 }
             """.trimIndent())
         }
@@ -282,8 +273,8 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             val webVariants = JsonParser.parseString(web.resolve("manual-web-0.1.0.module").readText())
                 .asJsonObject.getAsJsonArray("variants").map { it.asJsonObject }
             val webTargets = webVariants.associateBy { it.getAsJsonObject("attributes").get("com.github.xpenatan.jparser.target").asString }
-            check("wasm" !in webTargets && web.resolve("manual-web-0.1.0-browser-js.jar").isFile)
-            check(webTargets.getValue("js").getAsJsonArray("files").single().asJsonObject.get("name").asString == "manual-web-0.1.0-browser-js.jar")
+            check("js" !in webTargets && web.resolve("manual-web-0.1.0-browser-wasm.jar").isFile)
+            check(webTargets.getValue("wasm").getAsJsonArray("files").single().asJsonObject.get("name").asString == "manual-web-0.1.0-browser-wasm.jar")
             val published = customRepository.resolve("example/manual/manual-jni/0.1.0")
             check(Files.mismatch(importedJni.toPath(), published.resolve(importedJni.name).toPath()) == -1L)
             val metadata = JsonParser.parseString(published.resolve("manual-jni-0.1.0.module").readText()).asJsonObject
@@ -294,9 +285,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             for (target in listOf(foreignTarget, com.github.xpenatan.jparser.builder.Builder.hostPlatform())) {
                 check(targets[target] == setOf("manual-jni-0.1.0.jar", "manual-jni-0.1.0-$target.jar"))
             }
-            check(customLibrary.resolve("builder/build/browser/web_js/lib/manual.js").isFile &&
+            check(customLibrary.resolve("builder/build/browser/web_wasm/lib/manual.js").isFile &&
                 customLibrary.resolve("builder/build/browser/web_wasm/lib/manual.wasm").isFile) {
-                "Expected both Emscripten targets under the configured output directory"
+                "Expected the Wasm library and its JavaScript glue under the configured output directory"
             }
             for (module in listOf("core", "adapters/jni", "adapters/ffm")) {
                 check(customLibrary.resolve("$module/build/classes/java/main/demo/manual/MathLibrary.class").isFile) {
@@ -306,19 +297,19 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         }
     }
 
-    // Exercise an external library that has migrated some Gradle names while using the same TestLib sources.
-    val migratedLibrary = qa.resolve("source/testlib-mixed-layout")
-    val migratedInputs = libraryWorkspace("prepareTestLibMixedLayout", migratedLibrary)
-    migratedInputs.configure {
+    // Exercise custom JNI and web project names with the TestLib sources.
+    val mixedLibrary = qa.resolve("source/testlib-mixed-layout")
+    val mixedInputs = libraryWorkspace("prepareTestLibMixedLayout", mixedLibrary)
+    mixedInputs.configure {
         doLast {
-            val settings = migratedLibrary.resolve("settings.gradle.kts")
+            val settings = mixedLibrary.resolve("settings.gradle.kts")
             settings.writeText(settings.readText() + """
 
                 project(":bindings:jni").apply { projectDir = file("bindings/jni"); name = "TestLib-jni" }
-                project(":bindings:teavm").apply { projectDir = file("bindings/teavm"); name = "browser" }
+                project(":bindings:web").apply { projectDir = file("bindings/web"); name = "browser" }
             """.trimIndent())
             val builder = project(":examples:TestLib:lib:builder").buildFile.readText()
-            migratedLibrary.resolve("builder/build.gradle.kts").writeText(builder + """
+            mixedLibrary.resolve("builder/build.gradle.kts").writeText(builder + """
 
                 jParser {
                     moduleName.set("TestLib")
@@ -328,24 +319,24 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             """.trimIndent())
         }
     }
-    val verifyTestLibLayout = externalTask(project, "verifyTestLibModuleLayout", migratedLibrary, ":bindings:TestLib-jni:jar", migratedInputs)
+    val verifyTestLibLayout = externalTask(project, "verifyTestLibModuleLayout", mixedLibrary, ":bindings:TestLib-jni:jar", mixedInputs)
     verifyTestLibLayout.configure {
         args(":bindings:ffm:jar", ":bindings:browser:wasmJar")
         doLast {
-            check(migratedLibrary.resolve("bindings/teavm/build/emscripten/web_wasm/lib/testlib.wasm").isFile)
+            check(mixedLibrary.resolve("bindings/web/build/emscripten/web_wasm/lib/testlib.wasm").isFile)
             for ((module, adapter) in mapOf("bindings/jni" to "Jni", "bindings/ffm" to "Ffm")) {
-                val source = migratedLibrary.resolve("$module/src/main/java/demo/testlib/TestLib$adapter.java")
+                val source = mixedLibrary.resolve("$module/src/main/java/demo/testlib/TestLib$adapter.java")
                 check(source.isFile) { "Expected generated source in $source" }
-                val compiled = migratedLibrary.resolve("$module/build/classes/java/main/demo/testlib/TestLib$adapter.class")
+                val compiled = mixedLibrary.resolve("$module/build/classes/java/main/demo/testlib/TestLib$adapter.class")
                 check(compiled.isFile) { "Expected the TestLib adapter in $compiled" }
             }
         }
     }
 
-    val verifyCleanBindings = externalTask(project, "verifyCleanGeneratedBindings", migratedLibrary, ":builder:clean", verifyTestLibLayout)
+    val verifyCleanBindings = externalTask(project, "verifyCleanGeneratedBindings", mixedLibrary, ":builder:clean", verifyTestLibLayout)
     verifyCleanBindings.configure {
-        val roots = listOf("core", "bindings/jni", "bindings/ffm", "bindings/teavm", "bindings/cpp").map {
-            migratedLibrary.resolve("$it/src/main/java")
+        val roots = listOf("core", "bindings/jni", "bindings/ffm", "bindings/web", "bindings/cpp").map {
+            mixedLibrary.resolve("$it/src/main/java")
         }
         val handwritten = roots.first().resolve("demo/testlib/GameHelper.java")
         val contents = "package demo.testlib; class GameHelper {}\n"
@@ -524,12 +515,11 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             }
             fun digest(file: File) = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toList()
             fun adapterDigests(): List<List<Byte>> {
-                val adapters = listOf("jni", "ffm", "teavm", "cpp")
+                val adapters = listOf("jni", "ffm", "web", "cpp")
                 val tasks = adapters.map { ":bindings:$it:jar" }
                 command(editLibrary, gradleCommand(tasks.first()) + tasks.drop(1))
                 return adapters.map { backend ->
-                    val suffix = if (backend == "teavm") "web" else backend
-                    digest(editLibrary.resolve("bindings/$backend/build/libs/testlib-$suffix-0.1.0.jar"))
+                    digest(editLibrary.resolve("bindings/$backend/build/libs/testlib-$backend-0.1.0.jar"))
                 }
             }
             val original = source.readText()

@@ -51,10 +51,9 @@ jParser {
         }
     }
 
-    teavm {
-        shared { cppFlags("-Wall") }
-        js {}
-        wasm { linkerFlags("-sASSERTIONS=1") }
+    web {
+        cppFlags("-Wall")
+        linkerFlags("-sASSERTIONS=1")
     }
 }
 
