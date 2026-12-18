@@ -2,7 +2,6 @@ import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.LibraryReference
 import com.github.xpenatan.jparser.builder.NativeVariant
-import com.github.xpenatan.jparser.builder.game.JNativeBuild
 import com.github.xpenatan.jparser.gradle.*
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.attributes.Attribute
@@ -11,19 +10,16 @@ import org.gradle.api.attributes.Usage
 
 plugins { java }
 
-val game = extensions.create<GameExtension>("jparserGame")
+val game = extensions.create<GameExtension>("jParser")
 configureBindingAttributes(project)
 game.nativeTarget.convention(Builder.hostPlatform())
 game.combinedOutputName.convention("game_native")
 game.useCombinedRuntime.convention(false)
 game.sourceSet.convention("cpp")
-game.jNativeVersion.convention(defaultJNativeVersion)
-game.cmakeArguments.convention(emptyList())
 game.sourceBuilds.convention(emptyMap())
 game.sourceProjects.convention(emptyMap())
 game.libraryLinkage.convention(emptyMap())
 game.requiredFeatures.convention(emptyMap())
-game.nativeBuildDirectory.convention(layout.buildDirectory.dir("jnative"))
 
 val libraryApis = configurations.create("jparserLibraryApis") {
     isCanBeConsumed = false
@@ -103,10 +99,6 @@ val generate = tasks.register<GenerateGameBindings>("generateJNativeBindings") {
     recipes.from(recipeArtifacts)
     destination.set(layout.buildDirectory.dir("generated/jparser/jnative"))
 }
-val compiler = configurations.create("jparserNativeCompiler") {
-    isCanBeConsumed = false
-    defaultDependencies { add(project.dependencies.create("com.github.xpenatan.jNative:jnative-cli:${game.jNativeVersion.get()}")) }
-}
 val attach = Action<SourceSet> {
     java.srcDir(generate.map { it.destination.get().dir("java") })
     libraryApis.extendsFrom(configurations.getByName(implementationConfigurationName), configurations.getByName(compileOnlyConfigurationName))
@@ -131,7 +123,7 @@ afterEvaluate {
         require(backend == null && !game.useCombinedRuntime.get()) { "Web applications load per-library Emscripten runtimes." }
         val runtime = configurations.getByName("runtimeClasspath")
         val target = game.nativeTarget.get()
-        require(target == "js" || target == "wasm") { "Select js or wasm with jparserGame.nativeTarget" }
+        require(target == "js" || target == "wasm") { "Select js or wasm with jParser.nativeTarget" }
         runtime.attributes.attribute(bindingTarget, target)
         registerWebApplication(runtime, webSources, target)
         return@afterEvaluate
@@ -178,13 +170,12 @@ afterEvaluate {
         recipes.from(if (explicitStaticInputs) staticSdks else cppArchives)
     }
     for (variant in NativeVariant.values().filter { !it.isWeb }) {
-        val mode = variant.linkage
         val label = variant.taskSuffix
         fun selected(library: String) = variant.select(library, game.libraryLinkage.get())
         val sdk = if (variant == NativeVariant.STATIC) releaseSdks else libraryInputs("jparser${label}Sdks", variant.sourcePart, { selected(it).sourcePart }) {
             it.sdkCoordinate(selected(it.library))
         }
-        val prepare = tasks.register<PrepareGameSdk>("prepareJNative${label}Sdk") {
+        tasks.register<PrepareGameSdk>("prepareJNative${label}Sdk") {
             archives.from(sdk)
             bindings.set(generate.flatMap { it.destination })
             apiClasspath.from(libraryApis)
@@ -192,30 +183,6 @@ afterEvaluate {
             libraryLinkage.set(game.libraryLinkage)
             requiredFeatures.set(game.requiredFeatures)
             destination.set(layout.buildDirectory.dir("jparser/${variant.directoryName}"))
-        }
-        if (variant.configuration == "Debug") continue
-        val appName = project.name
-        val exe = JNativeBuild.executableName(appName)
-        val dist = layout.buildDirectory.dir("dist/jnative-$mode")
-        val work = game.nativeBuildDirectory.dir(mode)
-        fun compilerBuild() = JNativeBuild(appName, game.mainClass.get(), cpp.runtimeClasspath.files,
-            generate.get().destination.get().asFile, prepare.get().destination.get().asFile, work.get().asFile, game.cmakeArguments.get())
-        val build = tasks.register<JavaExec>("buildJNative$label") {
-            classpath = compiler
-            mainClass.set(JNativeBuild.COMPILER_MAIN)
-            inputs.files(cpp.runtimeClasspath)
-            inputs.dir(generate.flatMap { it.destination })
-            inputs.dir(prepare.flatMap { it.destination })
-            inputs.property("mainClass", game.mainClass)
-            inputs.property("cmakeArguments", game.cmakeArguments)
-            outputs.dir(dist)
-            doFirst { setArgs(compilerBuild().compilerArguments()) }
-            doLast { compilerBuild().stageExecutable(dist.get().asFile) }
-        }
-        tasks.register<Exec>("runJNative$label") {
-            dependsOn(build)
-            workingDir(dist)
-            commandLine(dist.get().file(exe).asFile)
         }
     }
 }

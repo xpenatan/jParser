@@ -52,6 +52,9 @@ public final class GameBuilder {
                 RecipeIO.write(stage.toPath().resolve("resolved/" + recipe.library() + ".json"), recipe);
             }
             JNativeGenerator.writeLibraryLoader(ordered, stage.toPath());
+            // The app can register callbacks with jNative without parsing binding recipes.
+            Files.writeString(stage.toPath().resolve("exports.txt"), String.join("\n", ordered.stream()
+                    .filter(Recipe::usesListeners).map(Recipe::bindingType).sorted().toList()));
         });
     }
 

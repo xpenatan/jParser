@@ -11,6 +11,7 @@ import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmVersion
 import org.gradle.api.tasks.bundling.Jar
+import java.nio.file.Files
 
 plugins {
     `java-library`
@@ -127,6 +128,15 @@ afterEvaluate {
         archiveBaseName.set("$id-headers")
         dependsOn(generate)
         includeArchive(artifacts.get().headers())
+        // A prebuilt SDK may already include a generated header. Match LibraryArchive.write.
+        val headers = mutableMapOf<String, File>()
+        eachFile {
+            val previous = headers.putIfAbsent(path, file)
+            if (previous != null) {
+                require(Files.mismatch(previous.toPath(), file.toPath()) == -1L) { "Conflicting archive entry $path" }
+                exclude()
+            }
+        }
     }
     publishArtifact("headers", "$id-headers", headersJar)
 

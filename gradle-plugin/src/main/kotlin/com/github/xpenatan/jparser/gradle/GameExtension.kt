@@ -2,8 +2,6 @@ package com.github.xpenatan.jparser.gradle
 
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import java.io.File
@@ -15,10 +13,6 @@ abstract class GameExtension {
     abstract val combinedOutputName: Property<String>
     abstract val useCombinedRuntime: Property<Boolean>
     abstract val sourceSet: Property<String>
-    abstract val mainClass: Property<String>
-    abstract val jNativeVersion: Property<String>
-    abstract val cmakeArguments: ListProperty<String>
-    abstract val nativeBuildDirectory: DirectoryProperty
     abstract val sourceBuilds: MapProperty<String, String>
     abstract val sourceProjects: MapProperty<String, String>
     abstract val libraryLinkage: MapProperty<String, String>

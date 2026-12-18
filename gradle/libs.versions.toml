@@ -4,7 +4,7 @@ jParserRelease = "2.0.0"
 easyPublishing = "0.1.2"
 gson = "2.13.2"
 javaparser = "3.26.1"
-teavm = "0.17.0"
+teavm = "0.17.1"
 jnative = "3371dc6-SNAPSHOT"
 junit = "5.13.4"
 
@@ -16,7 +16,7 @@ javaparser = { module = "com.github.javaparser:javaparser-core", version.ref = "
 teavm-jso = { module = "org.teavm:teavm-jso", version.ref = "teavm" }
 teavm-jso-apis = { module = "org.teavm:teavm-jso-apis", version.ref = "teavm" }
 jnative-interop = { module = "com.github.xpenatan.jNative:jnative-interop", version.ref = "jnative" }
-jnative-cli = { module = "com.github.xpenatan.jNative:jnative-cli", version.ref = "jnative" }
+jnative-core = { module = "com.github.xpenatan.jNative:jnative-core", version.ref = "jnative" }
 junit = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-launcher = { module = "org.junit.platform:junit-platform-launcher", version = "1.13.4" }
 playwright = { module = "com.microsoft.playwright:playwright", version.ref = "playwright" }

@@ -1,6 +1,6 @@
 plugins { id("com.github.xpenatan.jParser.consumer") }
 
-jparserGame {
+jParser {
     nativeTarget.set("js")
     webApplication(file("../../../core/src/main/resources"))
 }

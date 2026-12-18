@@ -5,7 +5,7 @@ plugins {
     id("com.github.xpenatan.jParser.consumer")
 }
 
-jparserGame { combinedBackend.set(LibraryBackend.JNI) }
+jParser { combinedBackend.set(LibraryBackend.JNI) }
 
 val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
 

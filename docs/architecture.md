@@ -62,9 +62,10 @@ jParser/
     runtime/core/                JVM entry points used by generated code
   gradle-plugin/
     src/main/kotlin/             library builder and game integration
-    gradle/                      Gradle verification tasks
-    fixtures/                    standalone SDK, browser and native verification inputs
+    src/verification/            browser, C ABI and WebIDL checks
+    src/standalone/              Java checks that consume the staged SDK
   examples/
+    tools/jnative/               Java build program shared by the C++ launchers
     TestLib/                     WebIDL types, calls and lifetime scenarios
     SharedLib/                   native extensions sharing one core library
     ManualLib/                   handwritten binding headings without WebIDL
@@ -86,7 +87,7 @@ The paths below are relative to the inner `jParser/` directory. A **recipe** des
 | `gen/gen-web` | Emits a TeaVM Java adapter with JavaScript calls and a loader for that library. | The library builder can publish this optional Java adapter. The builder packages the loader and Emscripten outputs in the web runtime JAR. |
 | `gen/gen-jnative` | Emits a Java adapter with `@NativeImport` methods and the C/C++ header those methods require. | The library builder includes these sources in the recipe archive. The jNative compiler uses it when translating the game. |
 | `gen/gen-build` | Provides CMake and Emscripten build support, imports prebuilt binaries, and packages or unpacks native SDKs. | The library’s native build creates SDKs. The game’s SDK preparation task arranges headers and binaries for linking. |
-| `gen/gen-build-tool` | Owns the public `Builder` API. Coordinates all four generators, native builds, artifact layouts, game SDK checks and jNative compilation. | Java build programs and both Gradle plugins call this SDK. |
+| `gen/gen-build-tool` | Owns the public `Builder` API. Coordinates all four generators, native library builds, artifact layouts, SDK checks and link inputs. | Java build programs and both Gradle plugins call this SDK. |
 | `loader/loader-core` | Resolves logical library names for JNI and FFM, extracts native binaries from resources and loads prerequisites before dependants. | The JVM runtime calls it when a JNI or FFM adapter opens a library. |
 | `loader/loader-web` | Implements the common loader on TeaVM and provides the JavaScript template for opening Emscripten modules, checking their ABI and attaching Wasm extensions to their host. | `gen-web` fills in the template at build time. The resulting loader runs in the browser. |
 | `runtime/core` | Publishes the `jvm` artifact with `NativeLibraries.load()` and `NativeLibraries.platform()`. | Generated JVM adapters call these entry points. The runtime delegates loading to `loader-core` and host identification to `api-core`. |
@@ -154,22 +155,37 @@ GameBuilder game = Builder.game(apiClasspath);
 File bindings = game.generateBindings(recipeJars, new File(build, "bindings"));
 File sdk = game.prepareSdk(NativeVariant.STATIC, nativeSdkJars, bindings, new File(build, "sdk"));
 
-List<File> runtime = new ArrayList<>(apiClasspath);
-runtime.addAll(jNativeInteropClasspath);
+List<File> runtime = new ArrayList<>(jNativeInteropClasspath);
 File classes = JavaCompilation.compile(List.of(gameSource, new File(bindings, "java")),
         runtime, new File(build, "classes"), 17);
 runtime.add(classes);
-File executable = new JNativeBuild("testlib-game", "demo.game.NativeBindingCheck", runtime,
-        bindings, sdk, new File(build, "jnative")).build(jNativeCompilerClasspath, new File(build, "dist"));
 ```
 
-The two jNative classpaths serve different processes. The interop JAR supplies the annotations used to compile the generated Java. The compiler classpath launches the jNative CLI. The SDK supplies its import headers, CMake arguments and runtime files. The standalone check runs this sequence with the staged Maven SDK, runs JNI and FFM from SDK-built JARs, and checks the separate web adapter and JS/Wasm runtime JARs. [Standalone game](../gradle-plugin/fixtures/standalone/java/demo/game/StandaloneGame.java) · [Game Builder](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) · [jNative compilation](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/JNativeBuild.java)
+The app's build program depends on `com.github.xpenatan.jNative:jnative-core`. Its translation classpath contains the compiled game, the generated adapter and `jnative-interop`. These are the essential calls in the app's jNative build.
+
+```java
+var app = NativeBuilder.create()
+        .mainClass("demo.game.CppMain")
+        .classpath(runtime.stream().map(File::toPath).toList())
+        .buildRoot(build.toPath().resolve("jnative"))
+        .buildType(BuildType.RELEASE)
+        .generator(Files.readString(sdk.toPath().resolve("generator.txt")).trim())
+        .cmakeDefine("CMAKE_PROJECT_TOP_LEVEL_INCLUDES",
+                new File(sdk, "jparser.cmake").getAbsolutePath().replace('\\', '/'));
+try (var headers = Files.list(bindings.toPath().resolve("native"))) {
+    headers.sorted().forEach(app::nativeFile);
+}
+Files.readAllLines(bindings.toPath().resolve("exports.txt")).forEach(app::exportClass);
+Path executable = app.build().executable();
+```
+
+The [app build](../examples/tools/jnative/src/main/java/demo/tools/BuildNativeApp.java) also supplies its toolchain flags and shared runtime directory. The [standalone Java check](../gradle-plugin/src/standalone/java/demo/game/StandaloneGame.java) uses the same build with the [Builder SDK](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) outside Gradle.
 
 ### Gradle integration
 
 | Project | What it owns and who uses it |
 |---|---|
-| `gradle-plugin` | Adapts the Builder SDK to Gradle. The library plugin maps its Kotlin DSL to `Builder`, declares task inputs and outputs, wires Java source sets and publishes Maven variants. The consumer plugin resolves artifacts, schedules game SDK operations and runs the compiler with the SDK’s arguments. A framework plugin can delegate to the consumer plugin. |
+| `gradle-plugin` | Adapts the Builder SDK to Gradle. The library plugin maps its Kotlin DSL to `Builder`, declares task inputs and outputs, wires Java source sets and publishes Maven variants. The consumer plugin resolves artifacts, attaches binding sources and prepares native link inputs. |
 | `buildSrc` | Compiles the tool and plugin sources for use inside this checkout and configures the published SDK modules. |
 | Root project | Configures EasyPublishing and exposes the checkout-wide build and verification commands. The Gradle plugin integration suite connects example Maven coordinates to the local projects. |
 | `examples` and each example root | Group the library modules and game launchers. Each builder declares its Maven group. Each launcher owns the task that runs that platform. |
@@ -217,7 +233,7 @@ The example tree is the jParser 2.0 convention for a new project. Register the m
 ```kotlin
 include(":lib:base", ":lib:builder", ":lib:core")
 include(":lib:bindings:jni", ":lib:bindings:ffm", ":lib:bindings:web", ":lib:bindings:cpp")
-include(":app:core", ":app:platform:desktop:jni", ":app:platform:desktop:ffm")
+include(":app:core", ":app:platform:desktop:jni", ":app:platform:desktop:ffm", ":app:platform:desktop:cpp")
 include(":app:platform:web:js", ":app:platform:web:wasm")
 ```
 
@@ -262,6 +278,7 @@ examples/TestLib/app/
     desktop/
       ffm/         build.gradle.kts and FfmMain.java
       jni/         build.gradle.kts and JniMain.java
+      cpp/         build.gradle.kts and CppMain.java
     web/
       js/          build.gradle.kts
       wasm/        build.gradle.kts
@@ -272,12 +289,13 @@ examples/TestLib/app/
 | `app/core` | Holds `Game.verify(TestLib)` and `TestLibApp`. The application runs those checks when the library is ready and prints the result. |
 | `app/platform/desktop/jni` | Starts `TestLibApp` with the JNI binding and native runtime JAR on the classpath. |
 | `app/platform/desktop/ffm` | Starts the same application with the FFM module’s `TestLib`. |
+| `app/platform/desktop/cpp` | Builds and runs `CppMain` with jNative and the static or shared TestLib SDK. |
 | `app/platform/web/js` | `main.js` instantiates the Emscripten JavaScript library and checks a native export. |
 | `app/platform/web/wasm` | `main.js` instantiates the library through the Emscripten glue, which fetches the native `.wasm`. |
 
 The checkout resolves the game core’s Maven dependency to the local library project. A standalone game can resolve the same coordinate from Maven. [Game dependencies](../examples/TestLib/app/core/build.gradle.kts) · [JNI launcher](../examples/TestLib/app/platform/desktop/jni/src/main/java/demo/game/JniMain.java) · [FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
 
-A game maintained in its own repository has its own root `settings.gradle.kts`, wrapper and version catalog. With `:core` and `:platform:desktop:cpp` registered there, its native command is `:platform:desktop:cpp:runJNativeStatic`. The resulting executable takes the leaf project's name, `cpp.exe` on Windows and `cpp` on other hosts.
+Each example has separate JNI, FFM and C++ launcher modules. They depend on the same app core. The [C++ launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) applies the jParser consumer plugin to attach the generated imports to `main`. Its `nativeBuilder` source set keeps the [shared build tool](../examples/tools/jnative/build.gradle.kts) on the host. Only the application classpath is translated. The app chooses its entry point and defines `runJNativeStatic` and `runJNativeShared`. A standalone app can supply its own build program or include the examples' tool as `:examples:tools:jnative`.
 
 ### Example libraries
 
@@ -301,7 +319,7 @@ Run `:gradle-plugin:verifyTestLib` to run the Java binding checks on JNI and FFM
 | Typed callbacks | Native-to-Java calls with zero, one or multiple arguments, scalar, enum, pointer, string, buffer and array results, and borrowed object arguments. Nested invocation, exceptions and recovery exercise the callback lifetime. [Typed callbacks](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/TypedCallbacks.java) |
 | Retention and failure | Replacement and removal of listeners, independent registrations, worker delivery on desktop, native errors, integer overflow and use after close. [Listener lifecycle](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/CallbackCalls.java) · [Handle checks](../examples/TestLib/app/core/src/main/java/demo/game/HandleContracts.java) |
 
-**Emscripten WebIDL compatibility.** The upstream Binder takes one input IDL and one output basename. The Builder reads the library’s IDL to generate Java and the native ABI. It appends the SDK transfer interfaces the library uses to a build copy at `build/generated/jparser/webidl/library.idl`. Web and web-static builds pass this single file to `webidl_binder.py` and compile the resulting C++ glue against the SDK and library headers. TeaVM uses the jParser adapter. Run `:verifyWebIdl` to execute the upstream JavaScript glue with TestLib’s native library in Node. [Binder integration check](../gradle-plugin/fixtures/native/webidl/check.cjs) · [Emscripten WebIDL Binder](https://emscripten.org/docs/porting/connecting_cpp_and_javascript/WebIDL-Binder.html)
+**Emscripten WebIDL compatibility.** The upstream Binder takes one input IDL and one output basename. The Builder reads the library’s IDL to generate Java and the native ABI. It appends the SDK transfer interfaces the library uses to a build copy at `build/generated/jparser/webidl/library.idl`. Web and web-static builds pass this single file to `webidl_binder.py` and compile the resulting C++ glue against the SDK and library headers. TeaVM uses the jParser adapter. Run `:verifyWebIdl` to execute the upstream JavaScript glue with TestLib’s native library in Node. [Binder integration check](../gradle-plugin/src/verification/webidl/check.cjs) · [Emscripten WebIDL Binder](https://emscripten.org/docs/porting/connecting_cpp_and_javascript/WebIDL-Binder.html)
 
 #### SDK transfer types
 
@@ -336,7 +354,7 @@ interface ArrayCallbackImpl {
 
 A one-argument instance setter retains its callback until replacement, removal or close. Mark a parameter `/* @jparser Scoped */` when the native method uses it during that call. The generated adapter releases its registration on both success and failure. For example, `CallbackTest.evaluate` accepts two scoped callbacks and returns their computed result. During an upcall, the generated bridge keeps its typed C++ arguments in a frame for that invocation. Java reads the arguments and writes the result through generated ABI operations. A nested call gets a separate frame. Borrowed objects passed to Java expire when the callback returns. For an object-pointer array input, the native function receives a vector of borrowed pointers. For indexed access to objects owned by native storage, TestLib returns a borrowed element from `SampleValues.at`. Callback returns that transfer ownership of a native object and callbacks that accept another callback have no 2.0 ownership contract.
 
-**SharedLib** exercises the core-and-extensions arrangement used by libraries such as ImGui. Only A owns the current context. The game creates two states, writes through B and observes the change through C, switches the active state, and verifies that disposing an extension or the inactive state preserves the active one. C reports an error when no context exists. D has independent state. Run `:verifyExamples` for the cross-backend games and `:gradle-plugin:verifyExtensionBinaries` for the native archive and linkage checks. [Shared game](../examples/SharedLib/app/core/src/main/java/demo/game/Game.java) · [Context scenarios](../examples/SharedLib/app/core/src/main/java/demo/game/scenarios/ExtensionContexts.java) · [Native linkage fixture](../gradle-plugin/fixtures/native/cpp/shared.gradle.kts)
+**SharedLib** exercises the core-and-extensions arrangement used by libraries such as ImGui. Only A owns the current context. The game creates two states, writes through B and observes the change through C, switches the active state, and verifies that disposing an extension or the inactive state preserves the active one. C reports an error when no context exists. D has independent state. Run `:verifyExamples` for the cross-backend games and `:gradle-plugin:verifyExtensionBinaries` for the native archive and linkage checks. [Shared game](../examples/SharedLib/app/core/src/main/java/demo/game/Game.java) · [Context scenarios](../examples/SharedLib/app/core/src/main/java/demo/game/scenarios/ExtensionContexts.java) · [C++ launcher](../examples/SharedLib/app/platform/desktop/cpp/build.gradle.kts)
 
 ## TestLib from C++ to Java
 
@@ -441,9 +459,9 @@ Java applications use `com.github.xpenatan.jparser.loader.JParserLibraryLoader`.
 
 ## Build and run commands
 
-`:verifyExamples` runs the three examples on desktop JNI, desktop FFM, browser JavaScript and browser WebAssembly. For FFM failure checks the integration suite starts TestLib or SharedLib in a fresh JVM with a copy of its native SDK, then checks the exit status and diagnostic. Missing binaries and ABI mismatches reach the same game entry point that runs with a healthy SDK. JUnit covers the Java Builder SDK in `:jParser:gen:gen-build-tool:test`. [TestLib FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java) · [SharedLib FFM launcher](../examples/SharedLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
+`:verifyExamples` runs the three examples on desktop JNI, FFM, jNative with static and shared linking, browser JavaScript and browser WebAssembly. For FFM failure checks the integration suite starts TestLib or SharedLib in a fresh JVM with a copy of its native SDK, then checks the exit status and diagnostic. Missing binaries and ABI mismatches reach the same game entry point that runs with a healthy SDK. JUnit covers the Java Builder SDK in `:jParser:gen:gen-build-tool:test`. [TestLib FFM launcher](../examples/TestLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java) · [SharedLib FFM launcher](../examples/SharedLib/app/platform/desktop/ffm/src/main/java/demo/game/FfmMain.java)
 
-The named task `:examples:TestLib:lib:builder:buildWithSdk` runs the Java `BuildLib` entry point. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK, builds and runs the TestLib game in a plain Java project, and compares the generated library and game files with the plugin outputs.
+The named task `:examples:TestLib:lib:builder:buildWithSdk` runs the Java `BuildLib` entry point. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK, builds and runs TestLib using plain Java entry points, and compares the generated library and game files with the plugin outputs.
 
 Run each command from the checkout root. The builder generates TestLib’s bindings. The core and target modules package them. The builder’s `stageLibrary` task stages the Maven publications.
 
@@ -463,11 +481,13 @@ Each launcher builds the library inputs it needs and runs the game in the same G
 ```powershell
 .\gradlew.bat :examples:TestLib:app:platform:desktop:jni:run
 .\gradlew.bat :examples:TestLib:app:platform:desktop:ffm:run
+.\gradlew.bat :examples:TestLib:app:platform:desktop:cpp:runJNativeStatic
+.\gradlew.bat :examples:TestLib:app:platform:desktop:cpp:runJNativeShared
 .\gradlew.bat :examples:TestLib:app:platform:web:js:run
 .\gradlew.bat :examples:TestLib:app:platform:web:wasm:run
 ```
 
-The plugin integration tasks `:gradle-plugin:verifyIsolatedJNativeStatic` and `:gradle-plugin:verifyIsolatedJNativeShared` exercise static and shared native SDK linkage in a disposable consumer. [TestLib binding fixture](../gradle-plugin/fixtures/native/cpp/testlib/demo/game/NativeBindingCheck.java)
+The plugin integration tasks `:gradle-plugin:verifyIsolatedJNativeStatic` and `:gradle-plugin:verifyIsolatedJNativeShared` exercise static and shared native SDK linkage in a disposable consumer. [TestLib C++ launcher](../examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/CppMain.java)
 
 To stage all four SharedLib libraries, run `./gradlew -p examples/SharedLib stageLibrary`. To stage just the core and label libraries, run `./gradlew :examples:SharedLib:libA:builder:stageLibrary :examples:SharedLib:libD:builder:stageLibrary`.
 
@@ -565,8 +585,18 @@ In `web/js`, Emscripten emits `testlib.js` with `-sWASM=0`. In `web/wasm`, Emscr
 ### jNative
 
 1. The library builder publishes the portable Java API (`core` by default). It embeds a marker with the library identity and metadata coordinates. It also produces the `testlib-recipe` JAR and native SDKs for the chosen platform and linkage.
-2. The game plugin follows the launcher’s Java dependencies. It matches the API signatures, recipe and native ABI. It copies the library-generated C++ binding sources and import headers from the recipe, then writes the game-specific loader under the launcher’s `build/generated/jparser/jnative/`.
-3. Java compilation includes the generated adapter. jNative translates the game and adapter to C++ with the registered headers. CMake links the executable to the static archive or shared-library import library. The shared build also stages the runtime DLL or shared object.
+2. The jParser consumer plugin follows the launcher's dependencies, checks the API and ABI and attaches the generated Java files to the `cpp` source set. In a dedicated C++ launcher use `jParser { sourceSet.set("main") }` to attach them to `main`.
+3. The app chooses its entry point and compiler version, passes the generated inputs to jNative and packages the result. CMake links its executable against the selected static or shared libraries.
+
+| jParser consumer task | Output | Used by the app |
+| --- | --- | --- |
+| `generateJNativeBindings` | `build/generated/jparser/jnative/` | Compile `java/`, pass the headers in `native/` to `nativeFile` and each line of `exports.txt` to `exportClass`. The list is empty for libraries without callbacks. |
+| `prepareJNativeStaticSdk` | `build/jparser/static/` | Use `generator.txt` and `jparser.cmake` to link the SDK archives. |
+| `prepareJNativeSharedSdk` | `build/jparser/shared/` | Use the same generator and CMake inputs, and distribute the contents of `runtime/` beside the executable. |
+
+The SDK tasks depend on binding generation. They also support `StaticDebug` and `SharedDebug`. For mixed links, include the prepared `runtime/` directory's contents even when the default is static.
+
+**Migrating an app.** Move the entry point from `jParser.mainClass` to `NativeBuilder.mainClass(...)`, select the jNative version in the app's dependencies and put CMake options and output paths on its `NativeBuilder`. The app now defines any `buildJNative*` and `runJNative*` tasks it needs. A Java caller that used the former `JNativeBuild` helper can pass the two directories returned by `GameBuilder` to its own builder as shown [above](#builder-sdk).
 
 The recipe is serialized **build output**. It records the operation’s Java signature, C symbol, ownership rules, selected binding bodies and source locations. A library’s normal source tree contains the builder, IDL or base Java and its native sources or binaries. Framework and game authors can inspect the generated recipe for diagnostics. [Game generation task](../gradle-plugin/src/main/kotlin/com/github/xpenatan/jparser/gradle/GenerateGameBindings.kt) · [jNative generator](../jParser/gen/gen-jnative/src/main/java/com/github/xpenatan/jparser/jnative/JNativeGenerator.java)
 
@@ -574,16 +604,16 @@ The recipe is serialized **build output**. It records the operation’s Java sig
 
 For a **published library**, the game resolves the API, generated recipe and SDKs from Maven. For TestLib on Windows x64 the release variants include `testlib-native-windows-x86_64-static` and `testlib-native-windows-x86_64-shared`. Debug variants have a `-debug` suffix. A static archive is a link input. A Windows shared SDK carries the import library used by the linker and the DLL used at runtime.
 
-In this checkout the example dependency substitutions select the library’s core, adapter, recipe and native SDK as Gradle project outputs. The jNative plugin reads coordinates from the selected API projects before their JARs exist, then verifies the generated metadata when its tasks run. [Example project dependencies](../build.gradle.kts)
+In this checkout the example dependency substitutions select the library’s core, adapter, recipe and native SDK as Gradle project outputs. The jParser consumer plugin reads coordinates from the selected API projects before their JARs exist, then verifies the generated metadata when its tasks run. [Example project dependencies](../gradle-plugin/build.gradle.kts)
 
-For a **library in a separate source checkout**, the game includes that external build and substitutes the Maven API dependency with its `:core` project. `jparserGame.fromSource("testlib","testlibSource")` requests the recipe and SDK from that included build’s `:builder` tasks. An optional third argument identifies a nested builder, such as `:libB:builder` for the SharedLib writer. Editing `MethodTest.cpp` rebuilds the native binary. Changing only a C or C++ body rebuilds the native SDK. The game adapter can stay byte-identical while its imported signature stays the same. [External consumption tests](../gradle-plugin/gradle/verification.gradle.kts)
+For a **library in a separate source checkout**, the game includes that external build and substitutes the Maven API dependency with its `:core` project. `jParser.fromSource("testlib","testlibSource")` requests the recipe and SDK from that included build’s `:builder` tasks. An optional third argument identifies a nested builder, such as `:libB:builder` for the SharedLib writer. Editing `MethodTest.cpp` rebuilds the native binary. Changing only a C or C++ body rebuilds the native SDK. The game adapter can stay byte-identical while its imported signature stays the same. [External consumption tests](../buildSrc/src/main/kotlin/com/github/xpenatan/jparser/verification/ConsumerChecks.kt)
 
 ```powershell
 .\gradlew.bat :gradle-plugin:verifyJNativeStaticFromSource
 .\gradlew.bat :gradle-plugin:verifyJNativeSharedFromSource
 ```
 
-For an **upstream binary**, the library builder calls `prebuilt(platform, variant, binary, headers, importLibrary)`. The import library is optional on platforms where the linker uses the shared binary itself. The package still needs declarations for the calls it exposes. `:gradle-plugin:verifyPrebuiltInputs` builds separate examples using an archive and a shared library and their public headers. [Static archive configuration](../gradle-plugin/fixtures/native/prebuilt/static.gradle.kts) · [Shared binary configuration](../gradle-plugin/fixtures/native/prebuilt/shared.gradle.kts)
+For an **upstream binary**, the library builder calls `prebuilt(platform, variant, binary, headers, importLibrary)`. The import library is optional on platforms where the linker uses the shared binary itself. The package still needs declarations for the calls it exposes. The [TestLib builder](../examples/TestLib/lib/builder/build.gradle.kts) accepts `-PtestlibEngine=<SDK directory>` for both variants. Run `:gradle-plugin:verifyPrebuiltInputs` to build the [upstream library](../examples/TestLib/lib/builder/src/main/cpp/engine/CMakeLists.txt) and exercise its static and shared packages.
 
 ## Native libraries that depend on other libraries
 
@@ -624,7 +654,7 @@ These are candidate integrations after the 2.0 API stabilizes. Checkout paths be
 
 | Checkout | Candidate integration |
 |---|---|
-| `jImGui` | Publish one ImGui core. Load an extension against that core and pass the same native context between them. Shared is the corresponding fixture. |
+| `jImGui` | Publish one ImGui core. Load an extension against that core and pass the same native context between them. SharedLib demonstrates this arrangement. |
 | `jJolt` | Package a native Jolt build and its headers. A JVM physics tool opens its published binding and a jNative game links the matching native SDK. |
 | `jLua` | Keep the Lua VM and its public Java API in the library. A game that registers a Java callback needs the callback bridge for its launcher. |
 | `jBox2D` | Keep the library’s Java core coordinates and let the game select its Box2D binary. |

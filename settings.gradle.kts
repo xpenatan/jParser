@@ -9,6 +9,10 @@ rootProject.name = "jParser"
 
 dependencyResolutionManagement {
     repositories {
+        maven {
+            url = uri("build/snapshot-deploy")
+            content { includeGroup("com.github.xpenatan.jParser") }
+        }
         mavenCentral()
         maven("https://central.sonatype.com/repository/maven-snapshots/")
     }
@@ -30,6 +34,8 @@ include(":jParser:gen:gen-jnative")
 include(":jParser:gen:gen-build")
 include(":jParser:gen:gen-build-tool")
 
+include(":examples:tools:jnative")
+
 include(":examples:TestLib:lib:base")
 include(":examples:TestLib:lib:builder")
 include(":examples:TestLib:lib:core")
@@ -40,6 +46,7 @@ include(":examples:TestLib:lib:bindings:cpp")
 
 include(":examples:TestLib:app:core")
 include(":examples:TestLib:app:platform:desktop:ffm")
+include(":examples:TestLib:app:platform:desktop:cpp")
 include(":examples:TestLib:app:platform:desktop:jni")
 include(":examples:TestLib:app:platform:web:js")
 include(":examples:TestLib:app:platform:web:wasm")
@@ -54,6 +61,7 @@ include(":examples:ManualLib:lib:bindings:cpp")
 
 include(":examples:ManualLib:app:core")
 include(":examples:ManualLib:app:platform:desktop:ffm")
+include(":examples:ManualLib:app:platform:desktop:cpp")
 include(":examples:ManualLib:app:platform:desktop:jni")
 include(":examples:ManualLib:app:platform:web:js")
 include(":examples:ManualLib:app:platform:web:wasm")
@@ -92,6 +100,7 @@ include(":examples:SharedLib:libD:bindings:cpp")
 
 include(":examples:SharedLib:app:core")
 include(":examples:SharedLib:app:platform:desktop:ffm")
+include(":examples:SharedLib:app:platform:desktop:cpp")
 include(":examples:SharedLib:app:platform:desktop:jni")
 include(":examples:SharedLib:app:platform:web:js")
 include(":examples:SharedLib:app:platform:web:wasm")

@@ -1,0 +1,294 @@
+package com.github.xpenatan.jparser.verification
+
+import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain
+import com.github.xpenatan.jparser.generator.BindingVerifier
+import com.github.xpenatan.jparser.model.RecipeIO
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.URLClassLoader
+import java.nio.file.Files
+import java.util.Properties
+import java.util.jar.JarFile
+import org.gradle.api.Project
+import org.gradle.api.plugins.JavaApplication
+import org.gradle.api.tasks.Exec
+import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.kotlin.dsl.getByType
+import org.gradle.kotlin.dsl.named
+import org.gradle.kotlin.dsl.register
+
+internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = with(builds) {
+    tasks.register("verifyCombinedBinaryContents") {
+        group = "verification"
+        val platforms = project(":examples:SharedLib:app:platform")
+        val launchers = listOf("desktop:jni", "desktop:ffm").map { platforms.project(it) }
+        val payloads = launchers.map { it.tasks.named("assembleCombinedNatives") }
+        inputs.files(payloads)
+        doLast {
+            val members = listOf("corelib", "writer", "reader", "label")
+            for ((game, task) in launchers.zip(payloads)) {
+                val file = task.get().outputs.files.singleFile
+                JarFile(file).use { jar ->
+                    val entries = jar.entries().asSequence().map { it.name }.toList()
+                    check(entries.none { it.endsWith(".class") }) { "Unexpected Java classes in $file" }
+                    val native = System.mapLibraryName("game_native")
+                    val binary = entries.single { it.endsWith("/$native") }
+                    val dir = temporaryDir.resolve(game.name).apply { mkdirs() }
+                    val extracted = dir.resolve(native)
+                    jar.getInputStream(jar.getJarEntry(binary)).use { input ->
+                        extracted.outputStream().use { input.copyTo(it) }
+                    }
+                    val dependencies = imports(extracted)
+                    for (id in members) {
+                        check(!dependencies.contains(System.mapLibraryName(id), ignoreCase = true)) { "$native imports bundled $id" }
+                        val mapping = jar.getJarEntry(binary.substringBeforeLast('/') + "/$id.provider")
+                        check(jar.getInputStream(mapping).bufferedReader().use { it.readText() } == native)
+                    }
+                }
+            }
+        }
+    }
+    tasks.named("verifyCombinedNatives") { dependsOn("verifyCombinedBinaryContents") }
+
+    val cBuild = verificationBuild.resolve("abi")
+    val sdk = checkout.resolve("examples/TestLib/lib/builder/build/jParser/static")
+    val configureC = tasks.register<Exec>("configureNativeCCheck") {
+        dependsOn(":examples:TestLib:lib:builder:buildNativeStatic")
+        commandLine("cmake", "-S", nativeTests.resolve("abi"), "-B", cBuild, "-DCMAKE_BUILD_TYPE=Release", "-DSDK=" + sdk.invariantSeparatorsPath)
+    }
+    val buildC = tasks.register<Exec>("buildNativeCCheck") {
+        dependsOn(configureC)
+        commandLine("cmake", "--build", cBuild, "--config", "Release")
+    }
+    tasks.register<Exec>("verifyNativeC") {
+        group = "verification"
+        dependsOn(buildC)
+        commandLine("ctest", "--test-dir", cBuild, "-C", "Release", "--output-on-failure")
+    }
+
+    for (sample in project(":examples").childProjects.values.filter { "app" in it.childProjects }) {
+        val platform = sample.project("app:platform")
+        fun consoleCheck(launcher: Project, taskName: String, run: String) {
+            launcher.tasks.register<JavaExec>(taskName) {
+                group = "verification"
+                val app = launcher.tasks.named<JavaExec>(run).get()
+                classpath = app.classpath
+                mainClass.set(app.mainClass)
+                val console = ByteArrayOutputStream()
+                standardOutput = console
+                doLast {
+                    val result = console.toString(Charsets.UTF_8).trim()
+                    check(result == "pass") { "Expected pass from ${app.mainClass.get()}, got: $result" }
+                    logger.lifecycle(result)
+                }
+                javaLauncher.set(app.javaLauncher)
+                args(app.args.orEmpty())
+                jvmArgs(app.jvmArgs.orEmpty())
+                jvmArguments.set(app.jvmArguments)
+                environment(app.environment)
+            }
+        }
+        for (backend in listOf("desktop:jni", "desktop:ffm")) {
+            val launcher = platform.project(backend)
+            consoleCheck(launcher, "checkGame", "run")
+            consoleCheck(launcher, "checkCombinedGame", "runCombined")
+        }
+        for (target in listOf("js", "wasm")) {
+            val web = platform.project("web:$target")
+            browserCheck(web, "checkGame", "assembleWeb", target, web.layout.buildDirectory.dir("dist/run").get().asFile)
+        }
+    }
+
+    tasks.named("verifyExamples") {
+        doLast {
+            for (sample in project(":examples").childProjects.values.filter { "app" in it.childProjects }) {
+                val sources = sample.file("app/core/src/main/resources")
+                for (target in listOf("js", "wasm")) {
+                    val web = sample.project("app:platform:web:$target")
+                    val distribution = web.layout.buildDirectory.dir("dist/run").get().asFile
+                    for (name in listOf("index.html", "main.js")) {
+                        check(!web.file("src/main/resources/$name").exists() &&
+                                Files.mismatch(sources.resolve(name).toPath(), distribution.resolve(name).toPath()) == -1L) {
+                            "Expected ${web.path} to use the shared $name from $sources"
+                        }
+                    }
+                    val entry = "main.js"
+                    check(distribution.resolve(entry).isFile && entry in distribution.resolve("index.html").readText()) {
+                        "Expected ${web.path} to launch $entry in $distribution"
+                    }
+                    if (target == "js") check(distribution.walkTopDown().none { it.extension == "wasm" }) {
+                        "The JavaScript distribution contains a Wasm binary: $distribution"
+                    }
+                }
+            }
+            val api = "demo/testlib/TestLib.class"
+            val holder = "demo/testlib/natives/TestLibNatives.class"
+            fun contains(entry: File, name: String): Boolean = when {
+                entry.isDirectory -> entry.resolve(name).isFile
+                entry.isFile && entry.extension == "jar" -> JarFile(entry).use { it.getJarEntry(name) != null }
+                else -> false
+            }
+            for (platform in listOf("desktop:jni", "desktop:ffm")) {
+                val launcher = project(":examples:TestLib:app:platform:$platform")
+                val main = launcher.extensions.getByType<SourceSetContainer>().getByName("main")
+                val owners = main.runtimeClasspath.files.filter { contains(it, api) }
+                check(owners.size == 1 && contains(owners.single(), holder)) {
+                    "$platform must supply one concrete TestLib implementation. Found $owners"
+                }
+                val loaders = main.runtimeClasspath.files.filter { contains(it, "com/github/xpenatan/jparser/loader/JParserLibraryLoader.class") }
+                check(loaders.size == 1) { "$platform must supply one common library loader. Found $loaders" }
+            }
+        }
+    }
+
+    fun verifyFfmSdkFailure(game: Project, taskName: String, library: String, vararg diagnostic: String, missingBinary: Boolean = false) =
+        game.tasks.register<JavaExec>(taskName) {
+            group = "verification"
+            val launcher = game.tasks.named<JavaExec>("run").get()
+            val sdk = launcher.classpath.filter { it.name.startsWith("$library-ffm-") && it.name.endsWith("-${com.github.xpenatan.jparser.builder.Builder.hostPlatform()}.jar") }
+            val replacement = temporaryDir.resolve("sdk")
+            inputs.files(sdk)
+            classpath = launcher.classpath.minus(sdk) + game.files(replacement)
+            mainClass.set(launcher.mainClass)
+            javaLauncher.set(launcher.javaLauncher)
+            jvmArgs(game.extensions.getByType<JavaApplication>().applicationDefaultJvmArgs)
+            workingDir(launcher.workingDir)
+
+            doFirst {
+                game.sync { from(game.zipTree(sdk.singleFile)); into(replacement) }
+                val binary = replacement.resolve(System.mapLibraryName(library))
+                if (missingBinary) {
+                    Files.delete(binary.toPath())
+                } else {
+                    val bytes = binary.readBytes()
+                    val fingerprint = URLClassLoader(launcher.classpath.files.map { it.toURI().toURL() }.toTypedArray(), null).use { loader ->
+                        val marker = loader.getResource("META-INF/jparser/libraries/$library.properties") ?: error("Missing $library binding")
+                        Properties().apply { marker.openStream().use(::load) }.getProperty("abi")
+                    }
+                    val offset = bytes.toString(Charsets.ISO_8859_1).indexOf(fingerprint)
+                    check(offset >= 0) { "Cannot find the SDK fingerprint in $binary" }
+                    bytes[offset] = (if (fingerprint.first() == '0') '1' else '0').code.toByte()
+                    binary.writeBytes(bytes)
+                }
+            }
+
+            val console = ByteArrayOutputStream()
+            standardOutput = console
+            errorOutput = console
+            isIgnoreExitValue = true
+            doLast {
+                val report = console.toString(Charsets.UTF_8)
+                val reason = report.lineSequence().firstOrNull { line -> diagnostic.all { it in line } }
+                check(executionResult.get().exitValue != 0 && reason != null && "fail" in report.lineSequence() && "pass" !in report.lineSequence()) {
+                    "Expected ${launcher.mainClass.get()} to reject the SDK with ${diagnostic.joinToString()}.\n$report"
+                }
+                logger.lifecycle("${launcher.mainClass.get()}: ${reason.trim()}")
+            }
+        }
+
+    val testlibFfm = project(":examples:TestLib:app:platform:desktop:ffm")
+    val wrongAbi = verifyFfmSdkFailure(testlibFfm, "verifyWrongAbiSdk", "testlib", "UnsatisfiedLinkError: testlib FFM ABI mismatch")
+    val missingLibrary = verifyFfmSdkFailure(testlibFfm, "verifyMissingLibrarySdk", "testlib",
+        "FileNotFoundException: /$nativeName", missingBinary = true)
+    val conflictingProvider = testlibFfm.tasks.register<JavaExec>("verifyConflictingRuntimeProviders") {
+        val separate = testlibFfm.tasks.named<JavaExec>("run").get()
+        val combined = testlibFfm.tasks.named<JavaExec>("runCombined").get()
+        classpath = separate.classpath + combined.classpath
+        mainClass.set(separate.mainClass)
+        jvmArgs(testlibFfm.extensions.getByType<JavaApplication>().applicationDefaultJvmArgs)
+        val console = ByteArrayOutputStream()
+        errorOutput = console
+        isIgnoreExitValue = true
+        doLast {
+            check(executionResult.get().exitValue != 0 && "Conflicting native providers for testlib" in console.toString(Charsets.UTF_8))
+        }
+    }
+    testlibFfm.tasks.register("verifyDistributionFailures") { dependsOn(wrongAbi, missingLibrary, conflictingProvider) }
+    verifyFfmSdkFailure(project(":examples:SharedLib:app:platform:desktop:ffm"), "verifyWrongCoreAbiSdk", "corelib",
+        "UnsatisfiedLinkError: writer FFM ABI mismatch", "dependency corelib ABI mismatch")
+
+    tasks.register("verifyGameBindingHeadings") {
+        group = "verification"
+        dependsOn("preparePublishedGameStaticSdk")
+        doLast {
+            val out = publishedGame.resolve("platform/desktop/cpp/build")
+            val generated = out.resolve("generated/jparser/jnative")
+            val recipe = RecipeIO.read(generated.resolve("resolved/testlib.json").toPath())
+            val changed = temporaryDir.resolve("bindings")
+            sync { from(generated); into(changed) }
+            val header = out.resolve("jparser/static/sdk/testlib/include/testlib/abi.h")
+            fun verify(abi: File) = BindingVerifier.verify(recipe, "JNATIVE", changed.toPath(), abi.toPath())
+            verify(header)
+            val source = changed.resolve("java/demo/testlib/natives/TestLibNatives.java")
+            val original = source.readText()
+            val wrongHeader = temporaryDir.resolve("abi.h")
+            wrongHeader.writeText(header.readText().replace("jp_testlib_v1_take_error", "other_error"))
+            val addSymbol = recipe.operations().single { it.owner() == "MethodTest" && it.name() == "add" }.symbol()
+            val mutations = listOf(
+                original.replace("$addSymbol(self, delta);", "$addSymbol(delta, self);") to header,
+                original.replace("@NativeImport(\"jp_testlib_v1_take_error\")", "@NativeImport(\"other_error\")") to header,
+                original to wrongHeader
+            )
+            for ((body, abi) in mutations) {
+                source.writeText(body)
+                val failure = runCatching { verify(abi) }.exceptionOrNull()
+                check(failure is IllegalArgumentException && "[JNATIVE]" in failure.message.orEmpty()) {
+                    "Expected an inconsistent jNative binding to fail: $failure"
+                }
+            }
+        }
+    }
+
+    tasks.register("verifyExtensionBinaries") {
+        group = "verification"
+        dependsOn("verifySharedLibJNativeStatic")
+        val extensions = mapOf("libB" to "writer", "libC" to "reader")
+        for (module in extensions.keys) {
+            dependsOn(":examples:SharedLib:$module:builder:buildNativeShared", ":examples:SharedLib:$module:builder:buildNativeStatic")
+        }
+        doLast {
+            for ((module, id) in extensions) {
+                val base = checkout.resolve("examples/SharedLib/$module/builder/build/jParser")
+                val archive = base.resolve("static/lib/" + if (windows) "$id.lib" else "lib$id.a")
+                val members = command(base, listOf("ar", "t", archive.absolutePath)).lines().filter(String::isNotBlank)
+                val core = Regex("""(?i)(state|corelib)(\.cpp)?\.(obj|o)""")
+                check(members.isNotEmpty() && members.none { core.matches(it.substringAfterLast('/').substringAfterLast('\\')) })
+                val binary = base.resolve(if (windows) "shared/bin" else "shared/lib").resolve(System.mapLibraryName(id))
+                check(System.mapLibraryName("corelib") in imports(binary)) { "$id must import corelib" }
+            }
+            val maps = fileTree(sharedNativeGame.resolve("platform/desktop/cpp/build/jnative/static")) {
+                include("**/shared-game.map", "**/cpp.map")
+            }
+            val getter = Regex("""(?:0x[0-9a-fA-F]+|[0-9a-fA-F]+:[0-9a-fA-F]+)\s+(?:[^\s]+\s+)*?_?jp_corelib_v1_get(?:\s|$)""")
+            check(maps.any { it.readLines().count(getter::containsMatchIn) == 1 }) { "Expected one core getter in $maps" }
+        }
+    }
+
+    tasks.register("verifyWebIdl") {
+        group = "verification"
+        description = "Compiles each example's upstream Binder glue and runs TestLib directly from JavaScript."
+        val builder = project(":examples:TestLib:lib:builder")
+        dependsOn(builder.path + ":buildNativeWebStatic")
+        for (library in listOf("libA", "libB", "libC", "libD")) {
+            dependsOn(":examples:SharedLib:$library:builder:buildNativeWeb")
+        }
+        doLast {
+            val work = verificationBuild.resolve("webidl").apply { mkdirs() }
+            val probe = nativeTests.resolve("webidl")
+            val artifacts = builder.layout.buildDirectory.get().asFile
+            val environment = EmscriptenToolchain.environmentForBuild()
+            val emsdk = File(System.getenv("EMSDK"))
+            val configure = listOf("cmake", "-S", probe.absolutePath, "-B", work.absolutePath,
+                "-G", EmscriptenToolchain.generator(if (windows) "windows" else "unix"),
+                "-DCMAKE_TOOLCHAIN_FILE=" + emsdk.resolve("upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake").invariantSeparatorsPath,
+                "-DGENERATED=" + artifacts.resolve("generated/jparser").invariantSeparatorsPath,
+                "-DGLUE=" + artifacts.resolve("tmp/native/web_static/objects/webidl").invariantSeparatorsPath,
+                "-DSDK=" + artifacts.resolve("jParser/web_static").invariantSeparatorsPath)
+            command(work, configure, environment)
+            command(work, listOf("cmake", "--build", work.absolutePath), environment)
+            val node = System.getenv("EMSDK_NODE") ?: "node"
+            logger.lifecycle(command(work, listOf(node, probe.resolve("check.cjs").absolutePath, work.resolve("binder-smoke.js").absolutePath)))
+        }
+    }
+}
