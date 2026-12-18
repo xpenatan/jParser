@@ -8,7 +8,9 @@ val nativeBuilder = sourceSets.create("nativeBuilder")
 
 dependencies {
     implementation(project(gameCore.path))
-    implementation(libs.jnative.interop)
+    implementation("example.shared:writer-cpp:0.1.0")
+    implementation("example.shared:reader-cpp:0.1.0")
+    implementation("example.shared:label-cpp:0.1.0")
     add(nativeBuilder.implementationConfigurationName, project(":examples:tools:jnative"))
 }
 

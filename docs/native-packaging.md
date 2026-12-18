@@ -64,13 +64,21 @@ One publication then contains the shared Java binding and both OS/architecture v
 
 For Android, supply one classified JAR per ABI. For example, `testlib-jni-0.1.0-android-arm64-v8a.jar` carries only `lib/arm64-v8a/libtestlib.so`. An Android app includes the binding and the classifiers for its supported ABIs. The Android Gradle plugin packages the native libraries in the APK, where the loader calls `System.loadLibrary("testlib")`. The plain Java Builder can package an existing install with `artifacts.nativePackage(LibraryBackend.JNI, NativeVariant.SHARED, install, "android-arm64-v8a")`. It reads `lib/libtestlib.so` from that install.
 
-Mobile and C++ web tasks are available to project consumers when their targets are selected. To attach their optional classifiers to a Maven publication, pass a comma-separated list in `-PjParserPublishTargets`. Use an OS/ABI or an individual classifier. These examples require an Android NDK, Xcode and Emscripten respectively.
+Mobile and C++ web tasks are available to project consumers when their targets are selected. To attach their optional classifiers to a Maven publication, pass a comma-separated list in `-PjParserPublishTargets`. Use an OS/ABI or an individual classifier. The following commands show separate build hosts. Android needs the NDK, iOS needs Xcode, and web needs Emscripten.
 
 ```sh
-./gradlew :examples:TestLib:lib:builder:stageJni -PjParserPublishTargets=android-arm64-v8a
-./gradlew :examples:TestLib:lib:builder:stageCpp -PjParserPublishTargets=ios-arm64,ios-simulator-arm64
+./gradlew :examples:TestLib:lib:builder:stageJni :examples:TestLib:lib:builder:stageCpp -PjParserPublishTargets=android-arm64-v8a
+./gradlew :examples:TestLib:lib:builder:stageCpp "-PjParserPublishTargets=ios-arm64,ios-simulator-arm64,ios-simulator-x86_64"
 ./gradlew :examples:TestLib:lib:builder:stageCpp -PjParserPublishTargets=web-static
 ```
+
+In a standalone C++ launcher, declare `implementation("example.testlib:testlib-cpp:0.1.0")` and set `jParser.nativeTarget`. The consumer plugin selects the corresponding static SDK using Gradle module metadata. Keep the `.module` file alongside the POM and JARs.
+
+| Launcher | `nativeTarget` | Selected classifier |
+| --- | --- | --- |
+| [Android](../examples/TestLib/app/platform/android/cpp/build.gradle.kts) | `android-arm64-v8a` | `android-arm64-v8a-static` |
+| [iOS](../examples/TestLib/app/platform/ios/cpp/build.gradle.kts) | `ios-simulator-arm64` | `ios-simulator-arm64-static` |
+| [Web](../examples/TestLib/app/platform/web/cpp/build.gradle.kts) | `web` | `web-static` |
 
 The SDK marks its native archives with `JParser-Classifier`. If a selection changes, regeneration removes obsolete classified JARs carrying that marker for this library and version. It leaves unmarked archives and handwritten Java files in place.
 
@@ -78,7 +86,7 @@ The SDK marks its native archives with `JParser-Classifier`. If a selection chan
 
 The `<platform>-static` classifier preserves the native install layout. A game can extract each library into its own directory, add its `include/` to the compiler search path and link the archives under `lib/` and, when present, `implementation/`. The latter holds a separately compiled or prebuilt implementation. `sdk.properties` identifies the target, ABI, toolchain and main library. The JAR carries the producer's binding recipe and C++ backend Java sources for jNative. Link options, the JNI bridge and the export list support combined desktop shared libraries.
 
-In a dedicated C++ launcher, declare each C++ binding with `implementation`. For a local TestLib use `implementation(project(":lib:bindings:cpp"))`. Gradle selects the host's static classifier and follows the bindings' transitive dependencies. The [TestLib launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) also demonstrates discovery through its app core's portable API dependency.
+In a dedicated C++ launcher, declare each C++ binding with `implementation`. For a local TestLib use `implementation(project(":lib:bindings:cpp"))`. Gradle selects the target's static classifier and follows the bindings' transitive dependencies. The [TestLib launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) also demonstrates discovery through its app core's portable API dependency.
 
 ```kotlin
 dependencies {

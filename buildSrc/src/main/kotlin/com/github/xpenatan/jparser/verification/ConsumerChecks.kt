@@ -18,7 +18,7 @@ import org.gradle.kotlin.dsl.register
 
 internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = with(builds) {
     val isolatedGame = gameWorkspace("prepareIsolatedGame", publishedGame,
-        platforms = listOf("desktop/jni", "desktop/ffm", "web/js", "web/wasm", "web/cpp", "desktop/cpp"))
+        platforms = listOf("desktop/jni", "desktop/ffm", "web/js", "web/wasm", "desktop/cpp"))
     externalTask(project, "preparePublishedGameStaticSdk", publishedGame, ":platform:desktop:cpp:prepareJNativeStaticSdk",
         isolatedGame, ":examples:TestLib:lib:builder:stageNativeStatic")
     val publishedJni = externalTask(project, "verifyPublishedTestLibJni", publishedGame, ":platform:desktop:jni:run",
@@ -30,7 +30,6 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         val stage = when (target) {
             "js" -> "stageWebJs"
             "wasm" -> "stageWeb"
-            "cpp" -> "stageNativeWebStatic"
             else -> error("Unknown web launcher $target")
         }
         val build = externalTask(project, "assemblePublished$title", publishedGame, ":platform:web:$target:assembleWeb",
@@ -39,7 +38,19 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     val publishedJs = publishedBrowser("js")
     val publishedWasm = publishedBrowser("wasm")
-    val publishedCppWeb = publishedBrowser("cpp")
+    // Stage only the C++ binding and its web classifier. A separate native SDK could hide a broken classifier.
+    val webCpp = qa.resolve("web-cpp")
+    val webRepo = webCpp.resolve("repository")
+    val webLibrary = webCpp.resolve("lib")
+    val webGame = webCpp.resolve("game")
+    val prepareWebLibrary = libraryWorkspace("prepareWebCppLibrary", webLibrary, packages = webRepo)
+    val prepareWebGame = gameWorkspace("prepareWebCppGame", webGame, webRepo, platforms = listOf("web/cpp"))
+    val stageWebCpp = externalTask(project, "stagePublishedTestLibWebCpp", webLibrary, ":builder:stageCpp", prepareWebLibrary)
+    stageWebCpp.configure { args("-PjParserPublishTargets=web-static") }
+    val webApp = externalTask(project, "assemblePublishedTestLibWebCpp", webGame, ":platform:web:cpp:assembleWeb",
+        prepareWebGame, stageWebCpp)
+    val publishedCppWeb = browserCheck(project, "verifyPublishedTestLibWebCpp", webApp, "cpp",
+        webGame.resolve("platform/web/cpp/build/dist/run"))
 
     val publishedCombined = listOf("jni", "ffm").map { backend ->
         val adapter = backend.replaceFirstChar(Char::uppercaseChar)
