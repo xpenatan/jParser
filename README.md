@@ -122,6 +122,8 @@ The simulator runs each C++ executable through `xcrun simctl spawn`. The device 
 
 ## Verify the checkout
 
+The [plugin](gradle-plugin/build.gradle.kts) registers both entry points as Kotlin classes. The unpublished [checks module](checks/build.gradle.kts) owns the test programs. `:gradle-plugin:check` enforces one `build.gradle.kts` per module, keeps scripts out of `src` and limits `gradle-plugin/src` to `main`.
+
 A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [platform workflow](.github/workflows/platforms.yml) runs the desktop matrix on Ubuntu and macOS and the iOS checks on macOS.
 
 | Task | What it checks |

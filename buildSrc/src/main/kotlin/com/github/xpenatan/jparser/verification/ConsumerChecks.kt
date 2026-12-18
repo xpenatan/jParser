@@ -396,11 +396,12 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                         check(binary.entries().asSequence().none { it.name.startsWith("demo/") || it.name.startsWith("com/github/xpenatan/jparser/verification/") }) {
                             "Example and verification classes must stay out of $jar"
                         }
-                        for (id in pluginIds) {
+                        val entryPoints = pluginIds.associateWith { id ->
                             val entry = checkNotNull(binary.getJarEntry("META-INF/gradle-plugins/$id.properties")) { "Missing plugin marker $id" }
                             val descriptor = Properties().apply { binary.getInputStream(entry).use(::load) }
-                            val implementation = descriptor.getProperty("implementation-class").replace('.', '/') + ".class"
-                            check(binary.getJarEntry(implementation) != null) { "Missing $implementation in $jar" }
+                            val implementation = descriptor.getProperty("implementation-class").replace('.', '/')
+                            check(binary.getJarEntry("$implementation.class") != null) { "Missing $implementation in $jar" }
+                            "$implementation.kt"
                         }
                         val sources = jar.resolveSibling(jar.nameWithoutExtension + "-sources.jar")
                         val metadata = jar.resolveSibling(jar.nameWithoutExtension + ".module")
@@ -411,17 +412,19 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                         check(sourceVariant.getAsJsonArray("files").size() == 1) { "Expected one sources artifact in $metadata" }
                         JarFile(sources).use { archive ->
                             val entries = archive.entries().asSequence().toList()
-                            for (id in pluginIds) {
-                                val script = "$id.gradle.kts"
-                                val entry = checkNotNull(entries.singleOrNull { file -> file.name.substringAfterLast('/') == script }) {
-                                    "Expected one source file for $id in $sources"
+                            for ((id, path) in entryPoints) {
+                                val entry = checkNotNull(entries.singleOrNull { it.name == path }) {
+                                    "Expected $path for $id in $sources"
                                 }
-                                val original = checkout.resolve("gradle-plugin/src/main/kotlin/$script").readBytes()
-                                check(archive.getInputStream(entry).use { input -> input.readBytes().contentEquals(original) }) {
-                                    "Published Kotlin DSL source differs from $script"
+                                val original = checkout.resolve("gradle-plugin/src/main/kotlin/$path").readBytes()
+                                check(archive.getInputStream(entry).use { it.readBytes().contentEquals(original) }) {
+                                    "Published Kotlin source differs from $path"
                                 }
                             }
-                            check(entries.none { file -> file.name.endsWith(".groovy") }) { "Unexpected Groovy source in $sources" }
+                            check(entries.none {
+                                it.name.endsWith(".kts") || it.name.endsWith(".gradle") || it.name.endsWith(".groovy") ||
+                                    it.name.startsWith("demo/") || it.name.startsWith("com/github/xpenatan/jparser/verification/")
+                            }) { "Unexpected build script or verification source in $sources" }
                         }
                     }
                 }

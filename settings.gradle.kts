@@ -27,6 +27,7 @@ dependencyResolutionManagement {
 }
 
 include(":gradle-plugin")
+include(":checks")
 
 include(":jParser:api:api-core")
 include(":jParser:loader:loader-core")

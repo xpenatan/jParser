@@ -1,0 +1,143 @@
+package com.github.xpenatan.jparser.verification
+
+import org.gradle.api.Project
+import org.gradle.api.tasks.JavaExec
+import org.gradle.kotlin.dsl.register
+
+internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
+    val exampleGames = project(":examples").childProjects.values.filter { "app" in it.childProjects }
+    registerGradleLayoutCheck(exampleGames)
+
+    tasks.register<JavaExec>("installChromium") {
+        group = "verification"
+        classpath = checks.toolClasspath
+        mainClass.set("com.microsoft.playwright.CLI")
+        args("install", "chromium")
+    }
+
+    tasks.register("verifyDesktopExamples") {
+        group = "verification"
+        description = "Run all three apps on JNI, FFM and statically and dynamically linked jNative executables."
+        for (example in exampleGames) {
+            val desktop = "${example.path}:app:platform:desktop"
+            dependsOn("$desktop:jni:checkGame", "$desktop:ffm:checkGame",
+                "$desktop:cpp:runJNativeStatic", "$desktop:cpp:runJNativeShared")
+        }
+    }
+
+    fun platformExamples(name: String, descriptionText: String, vararg tasksToRun: String) {
+        tasks.register(name) {
+            group = "verification"
+            description = descriptionText
+            for (sample in exampleGames) {
+                dependsOn(tasksToRun.map { "${sample.path}:app:platform:$it" })
+            }
+        }
+    }
+
+    platformExamples("buildAndroidExamples", "Assemble and verify JNI APKs and C++ executables for the selected ABI.", "android:cpp:checkBinaries")
+    platformExamples("verifyAndroidExamples", "Run all example apps on the selected adb device.", "android:cpp:checkBinaries", "android:cpp:runJNativeStatic", "android:jni:checkGame")
+    platformExamples("buildIosExamples", "Link all examples for the selected iOS architecture.", "ios:cpp:buildJNativeStatic")
+    platformExamples("verifyIosExamples", "Run all examples on the selected iOS simulator.", "ios:cpp:runJNativeStatic")
+    platformExamples("verifyBrowserExamples", "Run all browser apps in Chromium.", "web:cpp:checkGame", "web:js:checkGame", "web:wasm:checkGame")
+
+    fun exampleLaunchTasks(example: String): List<String> {
+        val platforms = ":examples:$example:app:platform"
+        return listOf(
+            "$platforms:desktop:jni:checkGame", "$platforms:desktop:ffm:checkGame",
+            "$platforms:web:js:checkGame", "$platforms:web:wasm:checkGame", "$platforms:web:cpp:checkGame"
+        )
+    }
+
+    tasks.register("verifyCombinedNatives") {
+        group = "verification"
+        description = "Runs each desktop game with one combined artifact on JNI and FFM."
+        for (sample in exampleGames) {
+            val app = "${sample.path}:app:platform"
+            dependsOn("$app:desktop:jni:checkCombinedGame", "$app:desktop:ffm:checkCombinedGame")
+        }
+    }
+
+    tasks.register("verifyTestLib") {
+        group = "verification"
+        description = "Checks TestLib's console result on JNI, FFM, Emscripten JavaScript and WebAssembly."
+        dependsOn(exampleLaunchTasks("TestLib"))
+    }
+
+    val verifyExamples = tasks.register("verifyExamples") {
+        dependsOn("verifyWebIdl")
+        group = "verification"
+        description = "Runs every desktop and web example and checks the console output for success and failure."
+        dependsOn(exampleGames.flatMap { exampleLaunchTasks(it.name) })
+        for (example in exampleGames) {
+            val cpp = "${example.path}:app:platform:desktop:cpp"
+            dependsOn("$cpp:runJNativeStatic", "$cpp:runJNativeShared")
+        }
+        for (builder in project(":examples").subprojects.filter { it.name == "builder" }) {
+            val web = "${builder.parent!!.path}:bindings:teavm"
+            dependsOn("$web:jsJar", "$web:wasmJar")
+        }
+        dependsOn(":examples:TestLib:app:platform:desktop:ffm:verifyDistributionFailures",
+            ":examples:SharedLib:app:platform:desktop:ffm:verifyWrongCoreAbiSdk")
+    }
+
+    tasks.register("verifyBindingsWithoutIdl") {
+        group = "verification"
+        dependsOn(exampleLaunchTasks("ManualLib"))
+    }
+    tasks.register("verifyBindingContracts") {
+        group = "verification"
+        description = "Runs the TestLib binding contract scenarios on desktop and checks both native web runtimes."
+        dependsOn(exampleLaunchTasks("TestLib"))
+        dependsOn("verifyIsolatedJNativeStatic", "verifyIsolatedJNativeShared")
+    }
+    tasks.register("verifyNativeLibraryDependencies") {
+        group = "verification"
+        dependsOn(exampleLaunchTasks("SharedLib"))
+        dependsOn("verifyExtensionBinaries", "verifySharedLibJNativeShared",
+            ":examples:SharedLib:app:platform:desktop:ffm:verifyWrongCoreAbiSdk")
+    }
+    tasks.register("verifyTwoLibraries") {
+        group = "verification"
+        dependsOn("verifySharedLibJNativeStatic")
+    }
+
+    tasks.register("verifyBaseMethodOverrides") {
+        group = "verification"
+        dependsOn("verifyBindingsWithoutIdl", ":examples:ManualLib:lib:builder:verifyBindingHeadings")
+    }
+
+    tasks.register("verifyBindingHeadings") {
+        group = "verification"
+        dependsOn(":examples:TestLib:lib:builder:verifyBindingHeadings", ":examples:ManualLib:lib:builder:verifyBindingHeadings",
+            "verifyGameBindingHeadings")
+    }
+
+    tasks.register("verifyJParser2") {
+        group = "verification"
+        dependsOn("verifyCombinedNatives", "verifyPublishedNativePackaging", ":build", "verifyStandaloneBuilder", "verifySnapshotConsumer", "verifyConsumerPackaging", "verifyBindingHeadings", "verifyBaseMethodOverrides",
+            "verifyNativeLibraryDependencies", "verifyBindingContracts", "verifyDesktopCppIntegration")
+        dependsOn(verifyExamples)
+    }
+
+    for (sample in exampleGames) {
+        val launcher = sample.project("app:platform:android:jni")
+        val cpp = sample.project("app:platform:android:cpp")
+        val abi = providers.gradleProperty("androidAbi").getOrElse("x86_64")
+        val apkDirectory = launcher.layout.buildDirectory.dir("outputs/apk/${abi.replace('-', '_')}/debug")
+        cpp.tasks.register<JavaExec>("checkBinaries") {
+            group = "verification"
+            dependsOn("buildJNativeStatic", launcher.path + ":assembleDebug")
+            classpath = checks.toolClasspath
+            mainClass.set("demo.tools.AndroidBinaryCheck")
+            args(sample.name, abi, cpp.layout.buildDirectory.file("$abi/artifact.txt").get().asFile, apkDirectory.get().asFile)
+        }
+        launcher.tasks.register<JavaExec>("checkGame") {
+            group = "verification"
+            dependsOn("assembleDebug")
+            classpath = checks.toolClasspath
+            mainClass.set("demo.tools.AndroidCheck")
+            args(sample.name, abi, apkDirectory.get().asFile)
+        }
+    }
+}

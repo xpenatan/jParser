@@ -1,4 +1,5 @@
-import com.github.xpenatan.jparser.gradle.*
+package com.github.xpenatan.jparser.gradle
+
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.LibraryArtifacts
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
@@ -6,20 +7,39 @@ import com.github.xpenatan.jparser.builder.LibraryArchive
 import com.github.xpenatan.jparser.builder.LibraryPublication
 import com.github.xpenatan.jparser.builder.ModuleJavaSources
 import com.github.xpenatan.jparser.builder.NativeVariant
+import java.io.File
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.Task
+import org.gradle.api.artifacts.Configuration
 import org.gradle.api.attributes.Category
 import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmVersion
+import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.publish.PublishingExtension
+import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.api.tasks.Delete
+import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.bundling.Jar
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.kotlin.dsl.create
+import org.gradle.kotlin.dsl.findByType
+import org.gradle.kotlin.dsl.getByType
+import org.gradle.kotlin.dsl.named
+import org.gradle.kotlin.dsl.register
 
-plugins {
-    `java-library`
-    `maven-publish`
+class JParserPlugin : Plugin<Project> {
+    override fun apply(project: Project) {
+        project.pluginManager.apply("java-library")
+        project.pluginManager.apply("maven-publish")
+        val binding = project.extensions.create<JParserExtension>("jParser", project)
+        project.afterEvaluate { configureLibrary(binding) }
+    }
 }
 
-val binding = extensions.create<JParserExtension>("jParser", project)
-
-afterEvaluate {
+private fun Project.configureLibrary(binding: JParserExtension) {
     val sdk = binding.sdk()
     val plan = sdk.plan()
     val selection = plan.bindings()

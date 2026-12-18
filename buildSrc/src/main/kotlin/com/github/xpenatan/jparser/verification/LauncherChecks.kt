@@ -55,7 +55,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     val sdk = checkout.resolve("examples/TestLib/lib/builder/build/jParser/static")
     val configureC = tasks.register<Exec>("configureNativeCCheck") {
         dependsOn(":examples:TestLib:lib:builder:buildNativeStatic")
-        commandLine("cmake", "-S", nativeTests.resolve("abi"), "-B", cBuild, "-DCMAKE_BUILD_TYPE=Release", "-DSDK=" + sdk.invariantSeparatorsPath)
+        commandLine("cmake", "-S", builds.inputs.resolve("abi"), "-B", cBuild, "-DCMAKE_BUILD_TYPE=Release", "-DSDK=" + sdk.invariantSeparatorsPath)
     }
     val buildC = tasks.register<Exec>("buildNativeCCheck") {
         dependsOn(configureC)
@@ -289,7 +289,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         }
         doLast {
             val work = verificationBuild.resolve("webidl").apply { mkdirs() }
-            val probe = nativeTests.resolve("webidl")
+            val probe = builds.inputs.resolve("webidl")
             val artifacts = builder.layout.buildDirectory.get().asFile
             val environment = EmscriptenToolchain.environmentForBuild()
             val emsdk = File(System.getenv("EMSDK"))

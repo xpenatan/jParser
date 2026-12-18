@@ -44,16 +44,18 @@ class VerificationBuilds(private val plugin: Project) {
         else -> listOf("readelf", "-d", binary.absolutePath)
     })
 
-    val nativeTests = plugin.file("src/verification")
-    val verificationBuild = plugin.layout.buildDirectory.dir("verification").get().asFile
+    val tools = plugin.evaluationDependsOn(":checks")
+    val sources = tools.extensions.getByType<SourceSetContainer>()
+    val toolClasspath = sources.getByName("main").runtimeClasspath
+    val inputs = tools.file("src/main")
+    val verificationBuild = tools.layout.buildDirectory.dir("native").get().asFile
     val publishedGame = qa.resolve("published/game")
     val sharedNativeGame = qa.resolve("native/shared-game")
-    val browserClasspath = plugin.extensions.getByType<SourceSetContainer>().getByName("verification").runtimeClasspath
     fun browserCheck(owner: Project, name: String, distribution: Any, target: String, directory: File) =
         owner.tasks.register<JavaExec>(name) {
             group = "verification"
             dependsOn(distribution)
-            classpath = browserClasspath
+            classpath = toolClasspath
             mainClass.set("demo.tools.BrowserCheck")
             args(target, directory)
             environment("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1")
@@ -195,8 +197,11 @@ class VerificationBuilds(private val plugin: Project) {
         }
 
     fun registerChecks() {
+        plugin.registerExampleChecks(this)
         plugin.registerLauncherChecks(this)
         plugin.registerConsumerChecks(this)
         plugin.registerTargetSelectionChecks(this)
+        plugin.registerSdkChecks(this)
+        plugin.configureExampleProjects(this)
     }
 }

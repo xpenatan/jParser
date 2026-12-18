@@ -1,3 +1,5 @@
+import com.github.xpenatan.jparser.verification.VerificationBuilds
+
 plugins {
     base
     alias(libs.plugins.easyPublishing)
@@ -39,4 +41,20 @@ easyPublishing {
     scmUrl.set(projectUrl)
     scmConnection.set("scm:git:https://github.com/xpenatan/jParser.git")
     scmDeveloperConnection.set("scm:git:ssh://git@github.com/xpenatan/jParser.git")
+}
+
+// Keep checkout verification out of the plugin's own build and published artifacts.
+val pluginModule = project(":gradle-plugin")
+pluginModule.pluginManager.withPlugin("jparser-sdk") {
+    VerificationBuilds(pluginModule).registerChecks()
+}
+
+for (name in listOf(
+    "verifyExamples", "verifyWebIdl", "verifyJParser2", "verifyDesktopExamples", "verifyBrowserExamples",
+    "buildAndroidExamples", "verifyAndroidExamples", "buildIosExamples", "verifyIosExamples"
+)) {
+    tasks.register(name) {
+        group = "verification"
+        dependsOn(":gradle-plugin:$name")
+    }
 }

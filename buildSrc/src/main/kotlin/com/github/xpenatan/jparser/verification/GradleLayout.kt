@@ -1,0 +1,78 @@
+package com.github.xpenatan.jparser.verification
+
+import org.gradle.api.Project
+
+internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
+    val verifyLayout = tasks.register("verifyGradleLayout") {
+        group = "verification"
+        description = "Checks the checkout's Gradle roots, leaf module scripts, Kotlin DSL and wrapper."
+        val (leaves, parents) = rootProject.subprojects.partition { it.childProjects.isEmpty() }
+        val parentDirectories = parents.map { it.projectDir }.toSet()
+        val parentSourceDirectories = (parentDirectories + rootDir).map { it.resolve("src") }
+        val allowedBuildFiles = leaves.map { it.projectDir.resolve("build.gradle.kts") }.toSet() +
+            rootProject.buildFile + rootProject.file("buildSrc/build.gradle.kts")
+        val pluginSources = projectDir.resolve("src")
+        val buildDirectories = rootProject.subprojects.map { it.projectDir.relativeTo(rootDir).invariantSeparatorsPath + "/build/**" }
+        val scripts = rootProject.fileTree(rootDir) {
+            include("**/*.gradle.kts", "**/src/**/*.kts", "**/*.gradle", "**/*.groovy", "**/*.gvy", "**/*.gy", "**/*.gsh", "**/libs.versions.toml",
+                "**/gradlew", "**/gradlew.bat", "**/gradle-wrapper.properties")
+            exclude(buildDirectories)
+            exclude("build/**", "buildSrc/build/**", "**/.gradle/**", "**/.kotlin/**", "**/.git/**", "**/.idea/**")
+        }
+        val libraryModules = listOf("base", "builder", "core", "bindings:jni", "bindings:ffm", "bindings:teavm", "bindings:cpp")
+        val libraryPaths = project(":examples").subprojects.filter { it.name == "builder" }.flatMap { builder ->
+            libraryModules.map { "${builder.parent!!.path}:$it" }
+        }
+        val libraryPlatforms = project(":examples").subprojects.filter { it.name == "builder" }.map { it.parent!!.file("platform") }
+        val launcherPaths = exampleGames.flatMap { example ->
+            listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "android:jni", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
+        }
+        val required = (libraryPaths + launcherPaths).associateWith { rootProject.project(it).buildFile }
+        val repeatedNames = project(":examples").subprojects.filter { module ->
+            val ancestors = module.path.split(':').dropLast(1)
+            module.name.split('-', '_').any { word -> ancestors.any { it.equals(word, ignoreCase = true) } }
+        }.map { it.path }.sorted()
+        val exampleTests = files(project(":examples").allprojects.map { module ->
+            module.fileTree("src") { include("test/**", "testFixtures/**") }
+        })
+        val kotlinApplicationSources = files(rootProject.subprojects.filter {
+            it.path.startsWith(":jParser:") || it.path.startsWith(":examples:") || it.path == ":checks"
+        }.map { module ->
+            module.fileTree("src") {
+                include("**/*.kt", "**/*.kts")
+            }
+        })
+        inputs.files(scripts, required.values, exampleTests, kotlinApplicationSources)
+        inputs.property("repeatedExampleNames", repeatedNames)
+        doLast {
+            val pluginRoots = pluginSources.listFiles().orEmpty().map { it.name }
+            check(pluginRoots == listOf("main") && pluginSources.resolve("main").isDirectory) {
+                "gradle-plugin/src must contain only main. Found ${pluginRoots.sorted()}"
+            }
+            val misplacedSources = parentSourceDirectories.filter { it.isDirectory }
+            check(misplacedSources.isEmpty()) { "Only leaf modules may contain a src directory. Found ${misplacedSources.joinToString()}" }
+            check(libraryPlatforms.none { it.exists() }) { "Library platform directories belong to the old layout: ${libraryPlatforms.filter { it.exists() }}" }
+            check(kotlinApplicationSources.isEmpty) {
+                "Generators, the SDK, checks and examples use Java. Found Kotlin sources: ${kotlinApplicationSources.files}"
+            }
+            check(exampleTests.isEmpty) { "Exercise examples through their main launchers. Found example test sources: ${exampleTests.files}" }
+            check(repeatedNames.isEmpty()) { "Example modules repeat a parent name: ${repeatedNames.joinToString()}" }
+            for ((projectPath, script) in required) {
+                val expected = rootDir.resolve(projectPath.drop(1).replace(':', '/')).resolve("build.gradle.kts")
+                check(script.isFile && script == expected) { "$projectPath must use $expected" }
+            }
+            val (buildScripts, checkoutFiles) = scripts.files.partition { it.name.endsWith(".gradle.kts") && it.name != "settings.gradle.kts" }
+            val missing = allowedBuildFiles - buildScripts
+            check(missing.isEmpty()) { "Missing module build scripts: ${missing.joinToString()}" }
+            val misplaced = (buildScripts - allowedBuildFiles).map { it.relativeTo(rootDir).invariantSeparatorsPath }.sorted()
+            check(misplaced.isEmpty()) {
+                "Use one build.gradle.kts per module. Unexpected scripts:\n" + misplaced.joinToString("\n")
+            }
+            val paths = checkoutFiles.map { it.relativeTo(rootDir).invariantSeparatorsPath }.toSet()
+            val expected = setOf("settings.gradle.kts", "gradlew", "gradlew.bat",
+                "gradle/libs.versions.toml", "gradle/wrapper/gradle-wrapper.properties")
+            check(paths == expected) { "Unexpected Gradle layout. Extra files ${paths - expected}, missing files ${expected - paths}" }
+        }
+    }
+    tasks.named("check") { dependsOn(verifyLayout) }
+}

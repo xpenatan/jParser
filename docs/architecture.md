@@ -62,8 +62,9 @@ jParser/
     runtime/core/                JVM entry points used by generated code
   gradle-plugin/
     src/main/kotlin/             library builder and game integration
-    src/verification/            browser, C ABI and WebIDL checks
-    src/standalone/              Java checks that consume the staged SDK
+    src/main/resources/          plugin version metadata
+  checks/
+    src/main/                    Android, browser, C ABI, WebIDL and staged Java SDK checks
   examples/
     tools/jnative/               Java build program shared by the C++ launchers
     TestLib/                     WebIDL types, calls and lifetime scenarios
@@ -217,18 +218,19 @@ Files.readAllLines(bindings.toPath().resolve("exports.txt")).forEach(app::export
 Path executable = app.build().executable();
 ```
 
-The [app build](../examples/tools/jnative/src/main/java/demo/tools/BuildNativeApp.java) also supplies its toolchain flags and shared runtime directory. The [standalone Java check](../gradle-plugin/src/standalone/java/demo/game/StandaloneGame.java) uses the same build with the [Builder SDK](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) outside Gradle.
+The [app build](../examples/tools/jnative/src/main/java/demo/tools/BuildNativeApp.java) also supplies its toolchain flags and shared runtime directory. The [standalone Java check](../checks/src/main/sdk/demo/game/StandaloneGame.java) uses the same build with the [Builder SDK](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/game/GameBuilder.java) outside Gradle.
 
 ### Gradle integration
 
 | Project | What it owns and who uses it |
 |---|---|
 | `gradle-plugin` | Adapts the Builder SDK to Gradle. The library plugin maps its Kotlin DSL to `Builder`, declares task inputs and outputs, wires Java source sets and publishes Maven variants. The consumer plugin resolves artifacts, attaches binding sources and prepares native link inputs. |
-| `buildSrc` | Compiles the tool and plugin sources for use inside this checkout and configures the published SDK modules. |
+| `buildSrc` | Compiles the plugin and tool sources for checkout builds, configures the published SDK modules and registers integration tasks. |
+| [checks](../checks/build.gradle.kts) | Hosts the Java consumers and native and browser probes. This module stays local. Its SDK consumer compiles against the staged SDK on a separate classpath. |
 | Root project | Configures EasyPublishing and exposes the checkout-wide build and verification commands. The Gradle plugin integration suite connects example Maven coordinates to the local projects. |
 | `examples` and each example root | Group the library modules and game launchers. Each builder declares its Maven group. Each launcher owns the task that runs that platform. |
 
-The two plugin entry points and their typed tasks live together under `gradle-plugin/src/main/kotlin`. [Library plugin](../gradle-plugin/src/main/kotlin/com.github.xpenatan.jParser.gradle.kts) · [Consumer plugin](../gradle-plugin/src/main/kotlin/com.github.xpenatan.jParser.consumer.gradle.kts) · [Checkout bootstrap](../buildSrc/build.gradle.kts)
+[The plugin build](../gradle-plugin/build.gradle.kts) registers both public IDs with Kotlin `Plugin<Project>` classes. The published plugin uses only `src/main`. [Library plugin](../gradle-plugin/src/main/kotlin/com/github/xpenatan/jparser/gradle/JParserPlugin.kt) · [Consumer plugin](../gradle-plugin/src/main/kotlin/com/github/xpenatan/jparser/gradle/JParserConsumerPlugin.kt) · [Checkout bootstrap](../buildSrc/build.gradle.kts)
 
 ### The TestLib library
 
@@ -357,7 +359,7 @@ Each example has separate JNI, FFM and C++ launcher modules. They depend on the 
 | `SharedLib/libC` | `reader` also depends on A. Reading B’s value through C checks that both extensions share one native core. |
 | `SharedLib/libD` | `label` has independent state. The default desktop launcher keeps it shared even when other libraries link statically. |
 
-The [TestLib IDL](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) uses the Emscripten Binder dialect. [Game.verify](../examples/TestLib/app/core/src/main/java/demo/game/Game.java) exercises the generated APIs. Run `:verifyDesktopExamples`, `:verifyBrowserExamples`, `:verifyAndroidExamples` and `:verifyIosExamples` on their respective hosts. The direct [Node assertions](../gradle-plugin/src/verification/webidl/check.cjs) test the upstream Binder separately from the Java adapters.
+The [TestLib IDL](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) uses the Emscripten Binder dialect. [Game.verify](../examples/TestLib/app/core/src/main/java/demo/game/Game.java) exercises the generated APIs. Run `:verifyDesktopExamples`, `:verifyBrowserExamples`, `:verifyAndroidExamples` and `:verifyIosExamples` on their respective hosts. The direct [Node assertions](../checks/src/main/webidl/check.cjs) test the upstream Binder separately from the Java adapters.
 
 | TestLib feature | Observable checks |
 | --- | --- |
@@ -373,7 +375,7 @@ The [TestLib IDL](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) uses
 
 Use `Derived implements Base;` for ordinary inheritance. The reader also normalizes the 1.x colon syntax for the upstream Binder. Use `[Prefix]` to qualify a C++ type, `[NoDelete]` for borrowed or static-only interfaces, and `[JSImplementation]` for native virtual callbacks. The generator keeps jParser-specific metadata in comments, including `/* @jparser JavaName="select" */` and `/* @jparser Scoped */`. The parser reports ambiguous overloads and unsupported callback ownership before native compilation.
 
-**Emscripten WebIDL compatibility.** The upstream Binder takes one input IDL and one output basename. The Builder reads the library’s IDL to generate Java and the native ABI. It appends the SDK transfer interfaces the library uses to a build copy at `build/generated/jparser/webidl/library.idl`. Web and web-static builds pass this single file to `webidl_binder.py` and compile the resulting C++ glue against the SDK and library headers. TeaVM uses the jParser adapter. Run `:verifyWebIdl` to execute the upstream JavaScript glue with TestLib’s native library in Node. [Binder integration check](../gradle-plugin/src/verification/webidl/check.cjs) · [Emscripten WebIDL Binder](https://emscripten.org/docs/porting/connecting_cpp_and_javascript/WebIDL-Binder.html)
+**Emscripten WebIDL compatibility.** The upstream Binder takes one input IDL and one output basename. The Builder reads the library’s IDL to generate Java and the native ABI. It appends the SDK transfer interfaces the library uses to a build copy at `build/generated/jparser/webidl/library.idl`. Web and web-static builds pass this single file to `webidl_binder.py` and compile the resulting C++ glue against the SDK and library headers. TeaVM uses the jParser adapter. Run `:verifyWebIdl` to execute the upstream JavaScript glue with TestLib’s native library in Node. [Binder integration check](../checks/src/main/webidl/check.cjs) · [Emscripten WebIDL Binder](https://emscripten.org/docs/porting/connecting_cpp_and_javascript/WebIDL-Binder.html)
 
 #### SDK transfer types
 
@@ -670,11 +672,11 @@ The library builds the FFM adapter for Java 22 or later. It loads the shared lib
 
 In `web/js`, TeaVM emits `application.js` and Emscripten emits `testlib.js` with `-sWASM=0`. The JS check disables WebAssembly. In `web/wasm`, the browser fetches TeaVM’s `application.wasm` and Emscripten’s `testlib.wasm` with their respective JS runtimes. Both launchers share [index.html and main.js](../examples/TestLib/app/core/src/main/resources). They run the Java checks through the generated adapter. Adding `?smoke` exercises a direct JavaScript call separately.
 
-The `web/cpp` launcher passes `nativeTarget.set("web")` to the consumer, then gives the static SDK and imports to the app’s jNative compiler. This path uses Emscripten threads and native Wasm exceptions. Serve the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The [browser check](../gradle-plugin/src/verification/java/demo/tools/BrowserCheck.java) configures those headers and verifies both a successful run and failure with the native binary missing.
+The `web/cpp` launcher passes `nativeTarget.set("web")` to the consumer, then gives the static SDK and imports to the app’s jNative compiler. This path uses Emscripten threads and native Wasm exceptions. Serve the page with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. The [browser check](../checks/src/main/java/demo/tools/BrowserCheck.java) configures those headers and verifies both a successful run and failure with the native binary missing.
 
 ### Android and iOS
 
-The Android JNI launchers select the `android-<abi>` classifier and keep Android build outputs separate for each ABI. The [binary check](../gradle-plugin/src/verification/java/demo/tools/AndroidBinaryCheck.java) verifies the ELF class and machine type in the C++ executable and every shared library inside the APK. [AndroidCheck](../gradle-plugin/src/verification/java/demo/tools/AndroidCheck.java) installs the APK, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/tools/jnative/src/main/java/demo/tools/RunNativeApp.java).
+The Android JNI launchers select the `android-<abi>` classifier and keep Android build outputs separate for each ABI. The [binary check](../checks/src/main/java/demo/tools/AndroidBinaryCheck.java) verifies the ELF class and machine type in the C++ executable and every shared library inside the APK. [AndroidCheck](../checks/src/main/java/demo/tools/AndroidCheck.java) installs the APK, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/tools/jnative/src/main/java/demo/tools/RunNativeApp.java).
 
 iOS uses the C++ static SDK. The simulator launches each executable with `xcrun simctl spawn`. The device target links an unsigned program with the iPhone SDK. See [the mobile commands](../README.md#android) and [CI workflow](../.github/workflows/platforms.yml).
 

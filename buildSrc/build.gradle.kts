@@ -1,6 +1,6 @@
 import org.apache.tools.ant.filters.ReplaceTokens
 import org.tomlj.Toml
-import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 buildscript {
     repositories { mavenCentral() }
@@ -8,8 +8,7 @@ buildscript {
 }
 
 plugins {
-    `java-gradle-plugin`
-    `kotlin-dsl` apply false
+    `kotlin-dsl`
 }
 
 repositories { mavenCentral() }
@@ -38,15 +37,29 @@ sourceSets.main {
     resources.srcDir(checkout.resolve("gradle-plugin/src/main/resources"))
 }
 
-// Precompiled script discovery runs when Kotlin DSL is applied.
-pluginManager.apply("org.jetbrains.kotlin.jvm")
-extensions.configure<KotlinJvmProjectExtension> {
-    sourceSets.named("main") {
+kotlin {
+    sourceSets.main {
         kotlin.srcDir(checkout.resolve("gradle-plugin/src/main/kotlin"))
     }
-    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
 }
-pluginManager.apply("org.gradle.kotlin.kotlin-dsl")
+
+gradlePlugin {
+    plugins {
+        register("jParserSdk") {
+            id = "jparser-sdk"
+            implementationClass = "com.github.xpenatan.jparser.JParserSdkPlugin"
+        }
+        register("jParser") {
+            id = "com.github.xpenatan.jParser"
+            implementationClass = "com.github.xpenatan.jparser.gradle.JParserPlugin"
+        }
+        register("jParserConsumer") {
+            id = "com.github.xpenatan.jParser.consumer"
+            implementationClass = "com.github.xpenatan.jparser.gradle.JParserConsumerPlugin"
+        }
+    }
+}
 
 java {
     sourceCompatibility = JavaVersion.VERSION_17
