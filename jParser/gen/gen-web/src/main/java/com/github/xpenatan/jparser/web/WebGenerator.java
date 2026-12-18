@@ -8,10 +8,15 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 public final class WebGenerator implements BindingGenerator {
     @Override
     public void generate(Recipe r, Path root) throws IOException {
+        generate(r, root, Set.of("js", "wasm"));
+    }
+
+    public void generate(Recipe r, Path root, Set<String> formats) throws IOException {
         String name = r.bindingClass();
         writePlatformApi(r, root.resolve("java"), "Web");
         StringBuilder java = new StringBuilder(bindingPackageLine(r)).append("import org.teavm.jso.*;\nimport java.util.function.Consumer;\n\n")
@@ -37,8 +42,8 @@ public final class WebGenerator implements BindingGenerator {
             appendOperation(java, r, operation);
         }
         write(bindingFile(root.resolve("java"), r), java.append("}\n").toString());
-        WebModuleLoader.writeLoader(r, root.resolve("loaders/wasm"));
-        WebModuleLoader.writeJavaScript(r, root.resolve("loaders/js"));
+        if (formats.contains("wasm")) WebModuleLoader.writeLoader(r, root.resolve("loaders/wasm"));
+        if (formats.contains("js")) WebModuleLoader.writeJavaScript(r, root.resolve("loaders/js"));
     }
 
     private static void appendOperation(StringBuilder java, Recipe r, Recipe.Operation op) {

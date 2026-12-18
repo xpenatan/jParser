@@ -25,7 +25,7 @@ async function check() {
         module.destroy(prefix);
     }
     const item = new module.SampleValue(35);
-    const items = new module.NativeObjects();
+    const items = new module.NativeObjects_SampleValue();
     try {
         items.append(item);
         assert.equal(module.SampleValues.prototype.sumObjects(items), 42);

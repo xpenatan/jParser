@@ -3,12 +3,45 @@ plugins {
 }
 
 jParser {
-    obfuscateBindings(true)
-    mavenGroup.set("example.shared")
-    libName.set("label")
-    cppSourcePath(file("src/main/cpp/source"))
-    packageName.set("demo.shared.label")
-    apiArtifact.set("label-core")
-    nativeHeader.set("label/Label.hpp")
-    facadeName.set("LabelApi")
+    shared {
+        obfuscateBindings(true)
+        mavenGroup.set("example.shared")
+        libName.set("label")
+        cppSourcePath("src/main/cpp/source")
+        packageName.set("demo.shared.label")
+        apiArtifact.set("label-core")
+        nativeHeader.set("label/Label.hpp")
+        facadeName.set("LabelApi")
+    }
+
+    jni {
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    ffm {
+        windows {}
+        linux {}
+        macos {}
+    }
+
+    cpp {
+        shared {
+            staticLibrary()
+            sharedLibrary()
+        }
+        windows {}
+        linux {}
+        macos {}
+        android { staticLibrary() }
+        ios { staticLibrary() }
+        web { staticLibrary() }
+    }
+
+    teavm {
+        js {}
+        wasm {}
+    }
 }

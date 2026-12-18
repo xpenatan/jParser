@@ -30,13 +30,22 @@ public final class LibraryArchive {
     public List<ArchiveInput> getInputs() { return inputs; }
     public Map<String, String> getManifestAttributes() { return manifestAttributes; }
 
+    /** Accept identical overlay headers, and reject ambiguous contents in either publication path. */
+    public static boolean includeEntry(Map<String, File> files, String path, File file) {
+        File previous = files.putIfAbsent(path, file);
+        if (previous == null) return true;
+        if (BuildFiles.io(() -> Files.mismatch(previous.toPath(), file.toPath())) != -1L)
+            throw new IllegalArgumentException("Conflicting archive entry " + path);
+        return false;
+    }
+
     public File write(File destination) {
         return BuildFiles.io(() -> writeJar(destination.toPath().toAbsolutePath()));
     }
 
     private File writeJar(Path target) throws IOException {
         Files.createDirectories(target.getParent());
-        var entries = new TreeMap<String, Path>();
+        var entries = new TreeMap<String, File>();
         var directories = new TreeSet<String>();
         for (var input : inputs) {
             if (!input.prefix().isEmpty()) directories.add(input.prefix() + "/");
@@ -47,8 +56,7 @@ public final class LibraryArchive {
                     String name = input.fileName();
                     if (name == null) name = Files.isDirectory(root) ? root.relativize(file).toString().replace(File.separatorChar, '/') : file.getFileName().toString();
                     String path = input.prefix().isEmpty() ? name : input.prefix() + "/" + name;
-                    var previous = entries.putIfAbsent(path, file);
-                    if (previous != null && Files.mismatch(previous, file) != -1) throw new IllegalArgumentException("Conflicting archive entry " + path);
+                    includeEntry(entries, path, file.toFile());
                 }
             }
         }
@@ -77,7 +85,7 @@ public final class LibraryArchive {
                     var entry = new JarEntry(item.getKey());
                     entry.setTime(0);
                     jar.putNextEntry(entry);
-                    Files.copy(item.getValue(), jar);
+                    Files.copy(item.getValue().toPath(), jar);
                     jar.closeEntry();
                 }
             }

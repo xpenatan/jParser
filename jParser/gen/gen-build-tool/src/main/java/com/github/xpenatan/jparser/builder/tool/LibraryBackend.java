@@ -18,6 +18,9 @@ public enum LibraryBackend {
     WEB("web", "web/teavm", "TEAVM", 17, new WebGenerator()),
     CPP("cpp", "cpp", "JNATIVE", 17, new JNativeGenerator());
 
+    /** The TeaVM binding retains its original Maven artifact suffix. */
+    public static final LibraryBackend TEAVM = WEB;
+
     public static final String DEFAULT_PLATFORM_MODULE = "platform";
     public static final String DEFAULT_BINDINGS_MODULE = "bindings";
     public static final String DESKTOP_JNI_PATH = "desktop/jni";
@@ -57,6 +60,8 @@ public enum LibraryBackend {
         if (this == WEB) {
             if (variant == NativeVariant.WEB) return "wasm";
             if (variant == NativeVariant.WEB_JS) return "js";
+        } else if (this == CPP && variant == NativeVariant.WEB_STATIC) {
+            return "web-static";
         } else if (this == CPP && !variant.isWeb()) {
             return platform + "-" + variant.getClassifier();
         } else if ((this == JNI || this == FFM) && variant == NativeVariant.SHARED) {
@@ -84,12 +89,13 @@ public enum LibraryBackend {
         var bindings = library.resolve(DEFAULT_BINDINGS_MODULE);
         // CPP also exists when an older project is built with the current SDK.
         boolean hasBindingModules = Files.isDirectory(bindings.resolve(JNI.directory))
-                || Files.isDirectory(bindings.resolve(FFM.directory)) || Files.isDirectory(bindings.resolve(WEB.directory));
+                || Files.isDirectory(bindings.resolve(FFM.directory)) || Files.isDirectory(bindings.resolve(WEB.directory))
+                || Files.isDirectory(bindings.resolve("teavm"));
         // An empty desktop/ffm module is a native package in the default layout.
         boolean legacyPlatform = Files.isDirectory(platform.resolve(JNI.module)) || Files.isDirectory(platform.resolve(WEB.module))
                 || Files.isDirectory(platform.resolve(FFM.module).resolve("src/main/java"));
         for (var backend : values()) {
-            var module = bindings.resolve(backend.directory);
+            var module = bindings.resolve(backend == WEB && Files.isDirectory(bindings.resolve("teavm")) ? "teavm" : backend.directory);
             if (!hasBindingModules && backend != CPP) {
                 if (legacyPlatform && Files.isDirectory(platform.resolve(backend.module))) module = platform.resolve(backend.module);
                 else if (Files.isDirectory(library.resolve(backend.module))) module = library.resolve(backend.module);

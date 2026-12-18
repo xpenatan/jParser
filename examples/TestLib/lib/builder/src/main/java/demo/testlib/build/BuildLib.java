@@ -12,35 +12,68 @@ public final class BuildLib {
     public static void main(String[] args) {
         File output = new File("build/standalone");
         Builder testlib = configure(output);
-        File installed = testlib.buildNative(NativeVariant.STATIC);
-        LibraryArtifacts artifacts = testlib.artifacts();
+        var plan = testlib.plan();
+        var target = plan.require(LibraryBackend.CPP, Builder.hostPlatform().split("-")[0], NativeVariant.STATIC);
+        File installed = plan.buildNative(target, plan.generateBindings(), List.of());
+        LibraryArtifacts artifacts = plan.artifacts();
         File classes = artifacts.compileApi(new File(output, "classes/api"));
         artifacts.api(List.of(classes)).write(new File(output, "core.jar"));
         artifacts.recipe().write(new File(output, "testlib-recipe.jar"));
         artifacts.headers().write(new File(output, "testlib-headers.jar"));
         String classifier = LibraryBackend.CPP.nativeClassifier(NativeVariant.STATIC, Builder.hostPlatform());
-        artifacts.nativePackage(LibraryBackend.CPP, NativeVariant.STATIC, installed)
+        plan.nativeArchive(target, installed)
                 .write(new File(output, "testlib-cpp-0.1.0-" + classifier + ".jar"));
     }
 
     public static Builder configure(File output) {
-        return Builder.library(new File("."), "testlib", "demo.testlib", "testlib/TestLib.hpp")
-                .facadeName("TestLib")
-                .idlFile(new File("src/main/cpp/TestLib.idl"))
-                .javaType("NativeObjects", "SampleValue[]")
-                .publication("example.testlib", "core", "0.1.0")
-                .cppSource(new File("src/main/cpp/source/TestLib"))
-                .nativeBuild(builds -> {
-                    builds.common(options -> {
-                        options.addCppSource(new File("src/main/cpp/source/extensions"));
-                        options.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
-                        options.cppExclude("**/benchmarks/**");
-                        options.define("TESTLIB_ENABLE_VALIDATION", "1");
-                    });
-                    builds.platform("web", options -> options.cppFlags("-Wall"));
-                    builds.variant(NativeVariant.WEB, options -> options.linkerFlags("-sASSERTIONS=1"));
-                })
-                .buildDirectory(output);
+        var library = Builder.library(new File("."), "testlib", "demo.testlib", "testlib/TestLib.hpp")
+                .publication("example.testlib", "core", "0.1.0");
+
+        library.shared(s -> {
+            s.facadeName("TestLib");
+            s.idlFile(new File("src/main/cpp/TestLib.idl"));
+            s.cppSource(new File("src/main/cpp/source/TestLib"));
+            s.addCppSource(new File("src/main/cpp/source/extensions"));
+            s.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
+            s.cppExclude("**/benchmarks/**");
+            s.define("TESTLIB_ENABLE_VALIDATION", "1");
+        });
+
+        library.jni(jni -> {
+            jni.windows();
+            jni.linux();
+            jni.macos();
+            jni.android();
+        });
+
+        library.ffm(ffm -> {
+            ffm.windows();
+            ffm.linux();
+            ffm.macos();
+        });
+
+        library.cpp(cpp -> {
+            cpp.shared(s -> {
+                s.staticLibrary();
+                s.sharedLibrary();
+            });
+            cpp.windows();
+            cpp.linux();
+            cpp.macos();
+            cpp.android(t -> t.staticLibrary());
+            cpp.ios(t -> t.staticLibrary());
+            cpp.web(t -> {
+                t.staticLibrary();
+                t.cppFlags("-Wall");
+            });
+        });
+
+        library.teavm(teavm -> {
+            teavm.shared(s -> s.cppFlags("-Wall"));
+            teavm.js();
+            teavm.wasm(t -> t.linkerFlags("-sASSERTIONS=1"));
+        });
+        return library.buildDirectory(output);
     }
 
     private BuildLib() {

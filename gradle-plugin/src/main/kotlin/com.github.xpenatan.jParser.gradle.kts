@@ -11,7 +11,6 @@ import org.gradle.api.attributes.LibraryElements
 import org.gradle.api.attributes.Usage
 import org.gradle.api.attributes.java.TargetJvmVersion
 import org.gradle.api.tasks.bundling.Jar
-import java.nio.file.Files
 
 plugins {
     `java-library`
@@ -20,17 +19,13 @@ plugins {
 
 val binding = extensions.create<JParserExtension>("jParser", project)
 
-fun Jar.includeArchive(archive: LibraryArchive) {
-    manifest.attributes(archive.manifestAttributes)
-    for (input in archive.inputs) from(input.source) {
-        into(input.prefix)
-        input.fileName?.let { target -> rename { target } }
-    }
-}
-
 afterEvaluate {
     val sdk = binding.sdk()
-    val library = sdk.definition()
+    val plan = sdk.plan()
+    val selection = plan.bindings()
+    val library = selection.definition()
+    val backends = selection.sources().keys
+    val additionalTargets = providers.gradleProperty("jParserPublishTargets").orNull.orEmpty().split(',').map { it.trim() }
     val id = library.library()
     val reference = sdk.publication.reference(id)
     val publicationGroup = sdk.publication.group
@@ -40,20 +35,16 @@ afterEvaluate {
     val builder = project
     val core = binding.libraryModule(binding.moduleCoreSuffix.get())
     val coreJava = core.layout.projectDirectory.dir("src/main/java")
-    val adapterRoots = LibraryBackend.values().associateWith { sdk.adapterSource(it) }
+    val adapterRoots = selection.sources()
     val generate = tasks.register<GenerateBindings>("generateBindings") {
         group = "jParser"
-        definition.set(library)
-        builderDirectory.set(layout.projectDirectory)
-        coreSources.set(coreJava)
-        adapterSources.set(adapterRoots)
+        request.set(selection)
         library.idl()?.let { sources.from(builder.file(it)) }
         sources.from(builder.fileTree(library.base()) { include("**/*.java") })
-        publication.set(sdk.publication)
         destination.set(layout.buildDirectory.dir("generated/jparser"))
     }
     val output = generate.flatMap { it.destination }
-    val artifacts = generate.map { sdk.artifacts(it.destination.get().asFile) }
+    val artifacts = generate.map { plan.artifacts(it.destination.get().asFile) }
     // Gradle queries source roots during dependency resolution, before generation runs.
     fun generatedSources(path: String) = generate.map { it.destination.get().dir(path) }
     core.pluginManager.apply("java-library")
@@ -62,7 +53,7 @@ afterEvaluate {
     core.tasks.named(api.compileJavaTaskName) { dependsOn(generate) }
     core.tasks.named("javadoc") { dependsOn(generate) }
     api.resources.srcDir(generatedSources("api/resources"))
-    for (module in (listOf(core, builder) + LibraryBackend.values().map(binding::adapterModule)).distinct()) {
+    for (module in (listOf(core, builder) + backends.map(binding::adapterModule)).distinct()) {
         module.extensions.add("jparserLibraryCoordinates", reference.marker() + ("builderPath" to builder.path))
     }
     val apiJar = core.tasks.named<Jar>("jar") { archiveBaseName.set(apiArtifact) }
@@ -131,27 +122,21 @@ afterEvaluate {
         // A prebuilt SDK may already include a generated header. Match LibraryArchive.write.
         val headers = mutableMapOf<String, File>()
         eachFile {
-            val previous = headers.putIfAbsent(path, file)
-            if (previous != null) {
-                require(Files.mismatch(previous.toPath(), file.toPath()) == -1L) { "Conflicting archive entry $path" }
-                exclude()
-            }
+            if (!LibraryArchive.includeEntry(headers, path, file)) exclude()
         }
     }
     publishArtifact("headers", "$id-headers", headersJar)
 
     val nativeTasks = mutableMapOf<String, TaskProvider<NativeBuild>>()
-    for (variant in NativeVariant.values()) {
-        val label = variant.taskSuffix
+    for (nativeRequest in plan.requests()) {
+        val native = nativeRequest.build()
+        val variant = nativeRequest.variant()
+        val label = nativeRequest.label()
         val mode = variant.linkage
-        val component = variant.component
-        val native = sdk.nativeBuild(variant)
-        val requiredSdks = library.dependencies().map { LibraryPublication.dependencyArtifact(it, component) }
+        val component = nativeRequest.component()
+        val requiredSdks = nativeRequest.dependencies()
         val classpath = configurations.create("jparser${label}Dependencies") { isCanBeConsumed = false }
-        val compileInputs = if (variant == NativeVariant.WEB_STATIC) library.dependencies().map {
-            LibraryPublication.dependencyArtifact(it, "headers")
-        } else requiredSdks
-        compileInputs.forEach { dependencies.add(classpath.name, it) }
+        nativeRequest.prerequisites().forEach { dependencies.add(classpath.name, it) }
         fun NativeProjectTask.nativeInputs() {
             builderDirectory.set(layout.projectDirectory)
             generated.set(output)
@@ -165,17 +150,17 @@ afterEvaluate {
             group = "jParser"
             description = "Writes the configured $label CMake project for $id."
             nativeInputs()
-            destination.set(layout.buildDirectory.dir("cmake/${variant.directoryName}"))
+            destination.fileValue(nativeRequest.project())
         }
         val task = tasks.register<NativeBuild>("buildNative$label") {
             group = "jParser"
             description = "Builds the $label native SDK for $id."
             nativeInputs()
             cmakeProject.set(projectFiles.flatMap { it.destination })
-            workDirectory.fileValue(sdk.nativeWorkDirectory(variant))
-            destination.fileValue(sdk.nativeInstallDirectory(variant))
+            workDirectory.fileValue(nativeRequest.work())
+            destination.fileValue(nativeRequest.install())
         }
-        nativeTasks[variant.directoryName] = task
+        nativeTasks[label] = task
         if (mode != "web") {
             val artifact = "$id-$component"
             val jar = tasks.register<Jar>("native${label}Jar") {
@@ -186,8 +171,8 @@ afterEvaluate {
         }
     }
 
-    LibraryBackend.values().map(binding::adapterModule).distinct().forEach(::configureBindingAttributes)
-    for (backend in LibraryBackend.values()) {
+    backends.map(binding::adapterModule).distinct().forEach(::configureBindingAttributes)
+    for (backend in backends) {
         val target = backend.directory
         val owner = binding.adapterModule(backend)
         owner.pluginManager.apply("java-library")
@@ -258,13 +243,15 @@ afterEvaluate {
             val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
             val sharedTarget = if (backend == LibraryBackend.CPP) "$platform-shared" else platform
             if ((desktop || backend == LibraryBackend.CPP) && elements.attributes.getAttribute(bindingTarget) == sharedTarget) {
-                val imported = sdk.nativeBuild(NativeVariant.SHARED).prebuilt
+                val imported = plan.requests().firstOrNull {
+                    it.platform() == platform && it.variant() == NativeVariant.SHARED && backend in it.backends()
+                }?.build()?.prebuilt.orEmpty()
                 if (imported["kind"] == "shared") {
                     val binary = builder.file(imported.getValue("file"))
                     val dependency = tasks.register<Jar>("${target}PrebuiltJar") {
                         archiveBaseName.set(artifact)
                         archiveClassifier.set("$sharedTarget-prebuilt")
-                        includeArchive(sdk.artifacts().prebuiltRuntime(binary, platform))
+                        includeArchive(plan.artifacts().prebuiltRuntime(binary, platform))
                     }
                     elements.outgoing.artifact(dependency)
                     owner.tasks.named("assemble") { dependsOn(dependency) }
@@ -276,43 +263,41 @@ afterEvaluate {
                 mapToOptional()
             }
         }
-        if (owner == builder) {
-            // Single-project libraries have no binding leaves to supply the native JARs.
-            val modes = when (backend) {
-                LibraryBackend.WEB -> listOf(NativeVariant.WEB_JS, NativeVariant.WEB)
-                LibraryBackend.CPP -> listOf(NativeVariant.STATIC, NativeVariant.SHARED)
-                else -> listOf(NativeVariant.SHARED)
-            }
-            for (mode in modes) {
-                val classifier = backend.nativeClassifier(mode, platform)
-                val task = when (backend) {
-                    LibraryBackend.WEB -> "${classifier}Jar"
-                    LibraryBackend.CPP -> "${mode.directoryName}SdkJar"
-                    else -> "desktopJar"
-                }
-                val build = nativeTasks.getValue(mode.directoryName)
-                val payload = tasks.register<Jar>(target + task.replaceFirstChar(Char::uppercaseChar)) {
-                    group = "build"
-                    archiveBaseName.set(artifact)
+        if (owner != builder) evaluationDependsOn(owner.path)
+        val archives = owner.extensions.findByType<BindingArchives>()
+        val optional = mutableSetOf<String>()
+        if (owner == builder || archives != null) {
+            for (payload in plan.payloads(backend)) {
+                val classifier = payload.classifier()
+                val artifactJar = archives?.register?.invoke(payload) ?: tasks.register<Jar>(
+                    target + payload.name().replaceFirstChar(Char::uppercaseChar) + "Jar"
+                ) {
+                    archiveBaseName.set(payload.artifact())
                     archiveClassifier.set(classifier)
-                    dependsOn(generate, build)
-                    includeArchive(artifacts.get().nativePackage(backend, mode, build.get().destination.get().asFile))
+                    includeArchive(payload.archive())
                 }
-                val elements = configurations.consumable("${target}Native-${classifier}Elements") {
+                artifactJar.configure {
+                    group = "build"
+                    dependsOn(builder.tasks.named(payload.producerTask()))
+                }
+                val elements = if (owner == builder) "${target}Native-${classifier}Elements" else "${payload.name()}Natives"
+                owner.configurations.consumable(elements) {
                     attributes.attribute(bindingTarget, classifier)
-                    outgoing.artifact(payload)
-                }
-                tasks.named("assemble") { dependsOn(payload) }
-                publishNativeVariant(elements.get())
+                    outgoing.artifact(artifactJar)
+                }.get()
+                if (payload.optional() && payload.platform() !in additionalTargets && classifier !in additionalTargets) {
+                    optional += classifier
+                } else owner.tasks.named("assemble") { dependsOn(artifactJar) }
             }
-        } else {
-            // Publication metadata needs the leaf's outgoing variants even with configuration on demand.
-            evaluationDependsOn(owner.path)
-            for (elements in owner.configurations.toList()) {
-                val requestedTarget = elements.attributes.getAttribute(bindingTarget)
-                if (elements.isCanBeConsumed && requestedTarget != null && requestedTarget != bindingsOnly) {
-                    publishNativeVariant(elements)
-                }
+        }
+        for (elements in owner.configurations.toList()) {
+            val requestedTarget = elements.attributes.getAttribute(bindingTarget)
+            if (elements.isCanBeConsumed && requestedTarget != null && requestedTarget != bindingsOnly &&
+                (owner != builder || elements.name.startsWith("${target}Native-"))) {
+                if (requestedTarget in optional) {
+                    val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
+                    configureVariant(elements, Usage.JAVA_RUNTIME, desktop, if (desktop) requirements + runtime else upstream)
+                } else publishNativeVariant(elements)
             }
         }
         extensions.getByType<PublishingExtension>().publications.create<MavenPublication>(target) {
@@ -337,7 +322,7 @@ afterEvaluate {
         val debug = mode == NativeVariant.SHARED_DEBUG
         val name = if (debug) "runtimeDesktopDebug" else "runtimeDesktop"
         val artifact = "$id-runtime-$platform" + if (debug) "-debug" else ""
-        val build = nativeTasks.getValue(mode.directoryName)
+        val build = nativeTasks[mode.taskSuffix] ?: continue
         val runtime = tasks.register<Jar>("${name}Jar") {
             archiveBaseName.set(artifact)
             dependsOn(build)
@@ -350,29 +335,33 @@ afterEvaluate {
     tasks.register<CheckBindings>("verifyBindingHeadings") {
         generated.set(output)
         adapterSources.set(adapterRoots)
-        for (backend in LibraryBackend.values()) publishedSources.from(tasks.named<Jar>("${backend.directory}SourcesJar").flatMap { it.archiveFile })
+        for (backend in backends) publishedSources.from(tasks.named<Jar>("${backend.directory}SourcesJar").flatMap { it.archiveFile })
     }
 
-    fun stage(name: String, publications: List<String>) = tasks.register("stage$name") {
-        group = "publishing"
-        dependsOn(publications.map { "publish${it.replaceFirstChar(Char::uppercaseChar)}PublicationToStagingRepository" })
+    val published = extensions.getByType<PublishingExtension>().publications.names
+    val stages = mutableListOf<TaskProvider<Task>>()
+    fun stage(name: String, publications: List<String>) {
+        val enabled = publications.filter { it in published }
+        if (enabled.none { it !in listOf("api", "headers", "recipe") }) return
+        stages += tasks.register("stage$name") {
+            group = "publishing"
+            dependsOn(enabled.map { "publish${it.replaceFirstChar(Char::uppercaseChar)}PublicationToStagingRepository" })
+        }
     }
-    for (mode in listOf("Static", "Shared", "StaticDebug", "SharedDebug")) {
+    for (mode in listOf("Static", "Shared", "StaticDebug", "SharedDebug", "WebStatic")) {
         stage("Native$mode", listOf("api", "recipe", "headers", "native$mode"))
     }
-    stage("Jni", listOf("api", "jni", "runtimeDesktop", "nativeShared"))
-    stage("Ffm", listOf("api", "ffm", "runtimeDesktop", "nativeShared"))
-    stage("Web", listOf("api", "headers", "web"))
-    stage("WebJs", listOf("api", "web"))
+    if (LibraryBackend.JNI in backends) stage("Jni", listOf("api", "jni", "runtimeDesktop", "nativeShared"))
+    if (LibraryBackend.FFM in backends) stage("Ffm", listOf("api", "ffm", "runtimeDesktop", "nativeShared"))
+    if ("wasm" in selection.webFormats()) stage("Web", listOf("api", "headers", "web"))
+    if ("js" in selection.webFormats()) stage("WebJs", listOf("api", "web"))
     stage("TeaVm", listOf("api", "web"))
     stage("Cpp", listOf("api", "recipe", "cpp"))
-    stage("NativeWebStatic", listOf("api", "recipe", "headers", "nativeWebStatic"))
     val release = listOf("api", "recipe", "headers", "nativeStatic", "nativeShared")
     stage("NativeReleaseSdk", release)
-    stage("NativeSdk", release + listOf("nativeStaticDebug", "nativeSharedDebug"))
+    stage("NativeSdk", release + listOf("nativeStaticDebug", "nativeSharedDebug", "runtimeDesktopDebug"))
     tasks.register("stageLibrary") {
         group = "publishing"
-        dependsOn("stageJni", "stageFfm", "stageWeb", "stageNativeWebStatic", "stageNativeSdk", "publishRuntimeDesktopDebugPublicationToStagingRepository")
-        dependsOn("stageTeaVm", "stageCpp")
+        dependsOn(stages)
     }
 }

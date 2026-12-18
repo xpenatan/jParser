@@ -22,6 +22,7 @@ final class IdlTypeResolver {
             "NativeBools", "boolean[]", "NativeOctets", "octet[]", "NativeShorts", "short[]",
             "NativeInts", "long[]", "NativeLongs", "long long[]", "NativeFloats", "float[]", "NativeDoubles", "double[]");
 
+    private static final String OBJECT_ARRAY = "NativeObjects_";
     private final IdlFile file;
     private final LibraryDefinition library;
     private final Map<String, Ref> references;
@@ -51,7 +52,7 @@ final class IdlTypeResolver {
             }
         }
         for (var owner : file.classes()) {
-            if (owner.has("JavaType") || configuredMapping(owner.name()) != null || owner.name().equals("NativeObjects"))
+            if (owner.has("JavaType") || configuredMapping(owner.name()) != null || owner.name().equals("NativeObjects") || owner.name().startsWith(OBJECT_ARRAY))
                 transferClasses.put(owner.name(), owner);
         }
         for (var owner : transferClasses.values()) transfer(owner.name(), owner);
@@ -101,7 +102,7 @@ final class IdlTypeResolver {
     }
 
     private static boolean sdkType(String name) {
-        return STANDARD_TRANSFERS.containsKey(name) || name.equals("NativeObjects");
+        return STANDARD_TRANSFERS.containsKey(name) || name.equals("NativeObjects") || name.startsWith(OBJECT_ARRAY);
     }
 
     private Type transfer(String name, IdlNode use) {
@@ -112,12 +113,22 @@ final class IdlTypeResolver {
         IdlNode site = declaration == null ? use : declaration;
         String mapping = declaration == null ? null : declaration.value("JavaType");
         if (mapping == null) mapping = configuredMapping(name);
+        if (name.startsWith(OBJECT_ARRAY)) {
+            String element = name.substring(OBJECT_ARRAY.length());
+            var reference = references.get(element);
+            if (reference == null || reference.isEnum() || callbackNames.contains(element) || transferClasses.containsKey(element))
+                throw error(site, name + " requires a declared object element, for example NativeObjects_Item for Item");
+            if (mapping != null && !mapping.equals(element + "[]")) throw error(site, "Conflicting element type for " + name);
+            mapping = element + "[]";
+            if (declaration != null && !inferObjectArray(declaration).equals(arrayType(element, site)))
+                throw error(site, "Inconsistent at(index) element for " + name);
+        }
         if (mapping == null && declaration == null)
-            throw error(site, "Set javaType(\"NativeObjects\", \"YourElement[]\") to bind an SDK object array");
+            throw error(site, "NativeObjects needs an element type. Use NativeObjects_Item for a declared Item");
         Type type = mapping == null ? inferObjectArray(declaration) : projection(mapping, site);
         if (declaration == null) {
             String element = "";
-            if (name.equals("NativeObjects")) {
+            if (name.equals("NativeObjects") || name.startsWith(OBJECT_ARRAY)) {
                 if (type.ref() == null || !type.ref().isObjectArray()) throw error(site, "NativeObjects requires an array of a declared object type");
                 String pointer = type.ref().cppType();
                 element = pointer.substring(0, pointer.length() - 1);

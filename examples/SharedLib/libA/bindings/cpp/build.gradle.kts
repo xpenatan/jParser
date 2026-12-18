@@ -1,5 +1,5 @@
-import com.github.xpenatan.jparser.api.NativePlatform
-import com.github.xpenatan.jparser.gradle.bindingTarget
+import com.github.xpenatan.jparser.gradle.bindingArchives
+import com.github.xpenatan.jparser.gradle.includeArchive
 
 plugins {
     `java-library`
@@ -11,34 +11,10 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-val builder = parent!!.parent!!.project("builder")
-val host = NativePlatform.current()
-val nativeFile = System.mapLibraryName("corelib")
-val sharedDir = if (host.startsWith("windows-")) "bin" else "lib"
-
-val staticSdkJar = tasks.register<Jar>("staticSdkJar") {
-    dependsOn("${builder.path}:buildNativeStatic")
-    archiveBaseName.set("corelib-cpp")
-    archiveClassifier.set("$host-static")
-    from(builder.layout.buildDirectory.dir("jParser/static"))
+bindingArchives { native ->
+    tasks.register<Jar>("${native.name()}Jar") {
+        archiveBaseName.set(native.artifact())
+        archiveClassifier.set(native.classifier())
+        includeArchive(native.archive())
+    }
 }
-
-val sharedSdkJar = tasks.register<Jar>("sharedSdkJar") {
-    dependsOn("${builder.path}:buildNativeShared")
-    archiveBaseName.set("corelib-cpp")
-    archiveClassifier.set("$host-shared")
-    manifest.attributes(NativePlatform.MANIFEST_PLATFORM to host)
-    from(builder.layout.buildDirectory.file("jParser/shared/$sharedDir/$nativeFile"))
-}
-
-configurations.consumable("staticNatives") {
-    attributes.attribute(bindingTarget, "$host-static")
-    outgoing.artifact(staticSdkJar)
-}
-
-configurations.consumable("sharedNatives") {
-    attributes.attribute(bindingTarget, "$host-shared")
-    outgoing.artifact(sharedSdkJar)
-}
-
-tasks.assemble { dependsOn(staticSdkJar, sharedSdkJar) }

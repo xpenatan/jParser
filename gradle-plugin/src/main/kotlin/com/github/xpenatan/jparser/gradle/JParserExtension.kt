@@ -3,6 +3,7 @@ package com.github.xpenatan.jparser.gradle
 import com.github.xpenatan.jparser.model.LibraryDefinition
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.NativeBuilds
+import com.github.xpenatan.jparser.builder.NativeBuildOptions
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import com.github.xpenatan.jparser.builder.NativeVariant
 import org.gradle.api.GradleException
@@ -87,7 +88,8 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
 
     private fun bindingModule(backend: LibraryBackend, legacy: Provider<String>): Provider<String> =
         bindingsModulePath.map { parent ->
-            val path = "$parent/${backend.directory}"
+            val path = if (backend == LibraryBackend.WEB && findLibraryModule("$parent/teavm") != null)
+                "$parent/teavm" else "$parent/${backend.directory}"
             if (findLibraryModule(parent) == null && findLibraryModule(legacy.get()) != null) legacy.get() else path
         }
 
@@ -106,6 +108,31 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
             }
             "$parent/$leaf"
         }
+
+    fun shared(configure: JParserExtension.() -> Unit) {
+        configureLibrary.add { shared {} }
+        configure()
+    }
+
+    fun jni(configure: JniScope.() -> Unit) {
+        configureLibrary.add { jni { JniScope(it).configure() } }
+    }
+
+    fun ffm(configure: DesktopScope<NativeBuildOptions>.() -> Unit) {
+        configureLibrary.add { ffm { DesktopScope(it).configure() } }
+    }
+
+    fun cpp(configure: CppScope.() -> Unit) {
+        configureLibrary.add { cpp { CppScope(it).configure() } }
+    }
+
+    fun teavm(configure: TeaVmScope.() -> Unit) {
+        configureLibrary.add { teavm { TeaVmScope(it).configure() } }
+    }
+
+    fun prebuiltSdk(directory: Provider<*>, engine: String) {
+        configureLibrary.add { prebuiltSdk(directory.orNull?.let(builder::file), engine) }
+    }
 
     fun cppSourcePath(directory: Any) = cppSourceDir.set(builder.file(directory))
 

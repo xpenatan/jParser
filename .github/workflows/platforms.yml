@@ -1,0 +1,38 @@
+name: Platform examples
+
+on:
+  push:
+    branches: [library-targets-webidl, master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-examples-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: corretto
+          cache: gradle
+      - name: Verify SDK and module layout
+        run: bash ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
+      - name: Run JNI, FFM and both C++ linkage modes
+        run: bash ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples

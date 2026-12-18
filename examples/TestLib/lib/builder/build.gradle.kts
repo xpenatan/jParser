@@ -1,44 +1,59 @@
-import com.github.xpenatan.jparser.builder.NativeVariant
-
 plugins {
     id("com.github.xpenatan.jParser")
 }
 
-val engineSdk = providers.gradleProperty("testlibEngine").map { file(it) }
-
 jParser {
-    mavenGroup.set("example.testlib")
-    libName.set("testlib")
-    facadeName.set("TestLib")
-    idlFile.set(layout.projectDirectory.file("src/main/cpp/TestLib.idl"))
-    javaType("NativeObjects", "SampleValue[]")
-    packageName.set("demo.testlib")
-    nativeHeader.set("testlib/TestLib.hpp")
+    shared {
+        mavenGroup.set("example.testlib")
+        libName.set("testlib")
+        packageName.set("demo.testlib")
+        facadeName.set("TestLib")
+        idlFile.set(file("src/main/cpp/TestLib.idl"))
+        nativeHeader.set("testlib/TestLib.hpp")
+        prebuiltSdk(providers.gradleProperty("testlibEngine"), "testlib_engine")
 
-    if (engineSdk.isPresent) {
-        val sdk = engineSdk.get()
-        val windows = hostPlatform.startsWith("windows")
-        val archive = if (windows) "testlib_engine_static.lib" else "libtestlib_engine_static.a"
-        val library = sdk.resolve(if (windows) "bin" else "lib").resolve(System.mapLibraryName("testlib_engine_shared"))
-        val importLibrary = if (windows) sdk.resolve("lib/testlib_engine_shared.lib") else null
-        prebuilt(hostPlatform, "static", sdk.resolve("lib/$archive"), sdk.resolve("include"))
-        prebuilt(hostPlatform, "shared", library, sdk.resolve("include"), importLibrary)
-    } else {
-        cppSourcePath(file("src/main/cpp/source/TestLib"))
-        nativeBuild {
-            common {
-                addCppSource(file("src/main/cpp/source/extensions"))
-                cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc")
-                cppExclude("**/benchmarks/**")
-                define("TESTLIB_ENABLE_VALIDATION", "1")
-            }
-            platform("web") {
-                cppFlags("-Wall")
-            }
-            variant(NativeVariant.WEB) {
-                linkerFlags("-sASSERTIONS=1")
-            }
+        cppSourcePath("src/main/cpp/source/TestLib")
+        addCppSource("src/main/cpp/source/extensions")
+        cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc")
+        cppExclude("**/benchmarks/**")
+        define("TESTLIB_ENABLE_VALIDATION", "1")
+    }
+
+    jni {
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    ffm {
+        windows {}
+        linux {}
+        macos {}
+    }
+
+    cpp {
+        shared {
+            staticLibrary()
+            sharedLibrary()
         }
+
+        windows {}
+        linux {}
+        macos {}
+
+        android { staticLibrary() }
+        ios { staticLibrary() }
+        web {
+            staticLibrary()
+            cppFlags("-Wall")
+        }
+    }
+
+    teavm {
+        shared { cppFlags("-Wall") }
+        js {}
+        wasm { linkerFlags("-sASSERTIONS=1") }
     }
 }
 

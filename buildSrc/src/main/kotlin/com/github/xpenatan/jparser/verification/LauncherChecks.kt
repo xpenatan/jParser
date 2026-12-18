@@ -80,7 +80,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 doLast {
                     val result = console.toString(Charsets.UTF_8).trim()
                     check(result == "pass") { "Expected pass from ${app.mainClass.get()}, got: $result" }
-                    logger.lifecycle(result)
+                    logger.lifecycle("${sample.name} ${launcher.path.substringAfter(":platform:")} $run $result")
                 }
                 javaLauncher.set(app.javaLauncher)
                 args(app.args.orEmpty())
@@ -93,6 +93,20 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
             val launcher = platform.project(backend)
             consoleCheck(launcher, "checkGame", "run")
             consoleCheck(launcher, "checkCombinedGame", "runCombined")
+        }
+        val cpp = platform.project("desktop:cpp")
+        for (mode in listOf("Static", "Shared")) {
+            cpp.tasks.withType(Exec::class.java).matching { it.name == "runJNative$mode" }.configureEach {
+                val console = ByteArrayOutputStream()
+                standardOutput = console
+                doLast {
+                    val result = console.toString(Charsets.UTF_8).trim()
+                    logger.lifecycle("${sample.name} desktop:cpp $mode $result")
+                    check(result.lines().count { it.trim() == "pass" } == 1 && result.lines().none { it.trim() == "fail" }) {
+                        "${sample.name} C++ $mode did not report a single successful run"
+                    }
+                }
+            }
         }
         for (target in listOf("js", "wasm")) {
             val web = platform.project("web:$target")

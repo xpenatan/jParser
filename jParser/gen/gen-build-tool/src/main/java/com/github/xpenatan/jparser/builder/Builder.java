@@ -33,6 +33,7 @@ public final class Builder {
     private File emscriptenDirectory;
     private File bindingsRoot;
     private File source;
+    private LibraryTargets.Selection targets;
     private final NativeBuilds nativeBuilds = new NativeBuilds();
     private File base;
     private File core;
@@ -75,6 +76,19 @@ public final class Builder {
     public static Builder library(File directory, String name, String javaPackage, String nativeHeader) {
         return new Builder(directory, name, javaPackage, nativeHeader);
     }
+
+    private LibraryTargets.Selection targets() {
+        if (targets == null) targets = new LibraryTargets.Selection();
+        return targets;
+    }
+
+    public Builder shared(Consumer<Builder> configure) { targets(); configure.accept(this); return this; }
+    public Builder jni(Consumer<LibraryTargets.Jni> configure) { configure.accept(targets().jni); return this; }
+    public Builder ffm(Consumer<LibraryTargets.Desktop<NativeBuildOptions>> configure) { configure.accept(targets().ffm); return this; }
+    public Builder cpp(Consumer<LibraryTargets.Cpp> configure) { configure.accept(targets().cpp); return this; }
+    public Builder teavm(Consumer<LibraryTargets.TeaVm> configure) { configure.accept(targets().teavm); return this; }
+
+    public LibraryPlan plan() { return new LibraryPlan(this, output, core, adapterSources(), targets); }
 
     public static GameBuilder game(Collection<? extends File> apiClasspath) { return new GameBuilder(apiClasspath); }
 
@@ -296,6 +310,18 @@ public final class Builder {
         return this;
     }
 
+    /** Optional desktop engine installation containing include/, lib/ and (on Windows) bin/. */
+    public Builder prebuiltSdk(File sdk, String engine) {
+        if (sdk == null) return this;
+        boolean windows = hostPlatform().startsWith("windows-");
+        var headers = new File(sdk, "include");
+        var archive = new File(sdk, "lib/" + (windows ? engine + "_static.lib" : "lib" + engine + "_static.a"));
+        var runtime = new File(sdk, (windows ? "bin/" : "lib/") + System.mapLibraryName(engine + "_shared"));
+        var imports = windows ? new File(sdk, "lib/" + engine + "_shared.lib") : null;
+        prebuilt(hostPlatform(), NativeVariant.STATIC, archive, headers);
+        return prebuilt(hostPlatform(), NativeVariant.SHARED, runtime, headers, imports);
+    }
+
     public Builder prebuilt(String platform, NativeVariant variant, File binary, File headers) {
         return prebuilt(platform, variant, binary, headers, null);
     }
@@ -340,20 +366,32 @@ public final class Builder {
     public File generate() { return generate(new File(output, "generated/jparser")); }
 
     public File generate(File destination) {
-        return LibraryBindings.generate(directory, definition(), publication, resolve(destination), core, adapterSources());
+        return plan().bindings().generate(resolve(destination));
     }
 
     public LibraryArtifacts artifacts() { return artifacts(new File(output, "generated/jparser")); }
 
     public LibraryArtifacts artifacts(File generated) {
-        return new LibraryArtifacts(name, resolve(generated), publicHeaders(), core, adapterSources(), host);
+        return plan().artifacts(resolve(generated));
     }
 
     public NativeBuild nativeBuild(NativeVariant variant) {
         String platform = variant.isWeb() ? "web" : hostPlatform();
+        if (targets != null) return hostRequest(variant).build();
+        return compileRequest(null, platform, variant);
+    }
+
+    private LibraryPlan.Request hostRequest(NativeVariant variant) {
+        return plan().requests().stream().filter(r -> r.variant() == variant && r.label().equals(variant.getTaskSuffix()))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("No unique " + variant + " request. Select a target through plan().require(...)"));
+    }
+
+    NativeBuild compileRequest(LibraryPlan.Target selection, String platform, NativeVariant variant) {
         var options = nativeBuilds.resolve(platform, variant);
+        if (targets != null) targets.options(selection, options);
         return new NativeBuild(variant, target, relative(source), binaryFor(platform, variant), features,
-                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags);
+                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags,
+                platform, Set.of(LibraryBackend.values()));
     }
 
     /** Writes the configured CMake source directory and bindings without invoking the native toolchain. */
@@ -372,7 +410,7 @@ public final class Builder {
 
     public File nativeInstallDirectory(NativeVariant variant) {
         if (variant == NativeVariant.WEB || variant == NativeVariant.WEB_JS) {
-            File root = emscriptenDirectory == null ? new File(bindingsRoot, "web/build/emscripten") : emscriptenDirectory;
+            File root = emscriptenDirectory == null ? new File(bindingsRoot, (new File(bindingsRoot, "teavm").isDirectory() ? "teavm" : "web") + "/build/emscripten") : emscriptenDirectory;
             return new File(root, variant.getDirectoryName());
         }
         return new File(output, "jParser/" + variant.getDirectoryName());

@@ -20,6 +20,39 @@ class BuilderTest {
     @TempDir Path directory;
 
     @Test
+    void infersMultipleObjectArraysWithoutPerLibraryMappings() throws Exception {
+        var builder = counter();
+        Path idl = directory.resolve("src/main/cpp/counter.idl");
+        String library = """
+                interface Lists {
+                    static void submit([Ref] NativeObjects_Item items);
+                    static void compare([Ref] NativeObjects_Item left, [Ref] NativeObjects_Other right);
+                };
+
+                interface Other {
+                    void Other();
+                };
+
+                interface Item {
+                    void Item();
+                };
+                """;
+        Files.writeString(idl, library);
+        Path output = builder.generate().toPath();
+        String merged = Files.readString(output.resolve("webidl/library.idl"));
+        assertEquals(1, merged.lines().filter("interface NativeObjects_Item {"::equals).count());
+        assertTrue(merged.contains("Other at(unsigned long index)"));
+        assertTrue(Files.readString(output.resolve("webidl/check.cpp"))
+                .contains("using NativeObjects_Other = jparser::NativeObjects<Other>;"));
+        var method = LibraryReader.read(directory, builder.definition()).forOwner("Lists").get(1);
+        assertEquals("demo.counter.Item[]", method.parameters().get(0).javaType());
+        assertEquals("demo.counter.Other[]", method.parameters().get(1).javaType());
+        Files.writeString(idl, library.replace("NativeObjects_Other", "NativeObjects_Unknown"));
+        var error = assertThrows(IllegalArgumentException.class, builder::generate);
+        assertTrue(error.getMessage().contains("counter.idl:3:") && error.getMessage().contains("Unknown"));
+    }
+
+    @Test
     void rejectsCreatingAndRebuildingACombinedWebProject() throws Exception {
         var game = Builder.game(List.of());
         Path project = directory.resolve("project");

@@ -1,0 +1,113 @@
+package com.github.xpenatan.jparser.builder;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static com.github.xpenatan.jparser.builder.NativeVariant.*;
+import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.JNI;
+import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.FFM;
+import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.CPP;
+import static com.github.xpenatan.jparser.builder.tool.LibraryBackend.TEAVM;
+import static org.junit.jupiter.api.Assertions.*;
+
+class LibraryPlanTest {
+    @TempDir Path root;
+
+    private Builder library() throws Exception {
+        var directory = Files.createDirectories(root.resolve("builder"));
+        var source = Files.createDirectories(directory.resolve("src/main/cpp"));
+        Files.writeString(source.resolve("counter.idl"), """
+                interface Counter {
+                    void Counter(long value);
+                    long read();
+                };
+                """);
+        return Builder.library(directory.toFile(), "counter", "example", "Counter.hpp");
+    }
+
+    @Test
+    void resolvesAllTargetsAndReplacementLinkageWithoutCompilers() throws Exception {
+        var sdk = library();
+        sdk.cpp(cpp -> {
+            cpp.windows();
+            cpp.linux();
+            cpp.macos();
+            cpp.android(t -> t.staticLibrary());
+            cpp.ios(t -> t.staticLibrary());
+            cpp.web(t -> t.staticLibrary());
+            cpp.shared(t -> { t.sharedLibrary(); t.staticLibrary(); t.staticLibrary(); });
+        });
+        sdk.jni(j -> { j.windows(); j.linux(); j.macos(); j.android(); });
+        sdk.ffm(f -> { f.windows(); f.linux(); f.macos(); });
+        sdk.teavm(t -> { t.js(); t.wasm(); });
+        var plan = sdk.plan();
+        assertEquals(18, plan.targets().size());
+        assertEquals(Set.of(JNI, FFM, CPP, TEAVM), plan.bindings().backends());
+        assertEquals(Set.of("js", "wasm"), plan.bindings().webFormats());
+        assertEquals(4, plan.requests().stream().filter(r -> r.mobile() && r.backends().contains(JNI)).count());
+        assertEquals(3, plan.requests().stream().filter(r -> r.platform().startsWith("ios-")).count());
+        assertEquals(Set.of(JNI, FFM, CPP), plan.requests().stream().filter(r -> r.label().equals("Shared")).findFirst().orElseThrow().backends());
+        assertEquals("web-static", plan.request(plan.require(CPP, "web", WEB_STATIC), null).classifier(CPP));
+        assertEquals("android-arm64-v8a", plan.request(plan.require(JNI, "android", SHARED), "arm64-v8a").platform());
+        assertThrows(IllegalArgumentException.class, () -> plan.require(JNI, "ios", SHARED));
+        assertThrows(IllegalArgumentException.class, () -> plan.require(CPP, "android", SHARED));
+        assertThrows(UnsupportedOperationException.class, () -> plan.targets().clear());
+    }
+
+    @Test
+    void defaultsAndErrorsAreScoped() throws Exception {
+        var sdk = library().shared(b -> b.define("VERSION", "1"));
+        assertTrue(sdk.plan().requests().isEmpty());
+        sdk.cpp(c -> { c.windows(); c.macos(); c.linux(); });
+        assertTrue(sdk.plan().targets().stream().allMatch(t -> t.variant() == STATIC));
+        sdk.cpp(c -> c.web(t -> t.sharedLibrary()));
+        assertTrue(assertThrows(IllegalArgumentException.class, sdk::plan).getMessage().contains("cpp.web"));
+    }
+
+    @Test
+    void isolatesDifferentFlagsAndMergesScopesInOrder() throws Exception {
+        var sdk = library();
+        sdk.ffm(f -> { f.windows(); f.linux(); f.macos(); });
+        sdk.jni(j -> {
+            j.windows(t -> t.define("PLATFORM", "3"));
+            j.linux(t -> t.define("PLATFORM", "3"));
+            j.macos(t -> t.define("PLATFORM", "3"));
+            j.shared(t -> { t.define("PLATFORM", "2"); t.cppFlags("-DINNER"); });
+        });
+        sdk.shared(b -> b.cppFlags("-DOUTER").define("PLATFORM", "1"));
+        var plan = sdk.plan();
+        var jni = plan.requests().stream().filter(r -> r.backends().contains(JNI) && r.variant() == SHARED).findFirst().orElseThrow();
+        var ffm = plan.requests().stream().filter(r -> r.backends().contains(FFM) && r.variant() == SHARED).findFirst().orElseThrow();
+        assertNotEquals(jni.install(), ffm.install());
+        assertFalse(ffm.build().getBackends().contains(JNI));
+        File output = plan.generateBindings();
+        jni.build().generateCMake(sdk.getDirectory(), output, java.util.List.of(), jni.project());
+        String cmake = Files.readString(jni.project().toPath().resolve("CMakeLists.txt"));
+        assertTrue(cmake.contains("PLATFORM=3") && !cmake.contains("PLATFORM=1") && !cmake.contains("PLATFORM=2"));
+        assertTrue(cmake.indexOf("-DOUTER") >= 0 && cmake.indexOf("-DINNER") > cmake.indexOf("-DOUTER"));
+    }
+
+    @Test
+    void removesOnlyOwnedAdapterFilesAndGeneratesOnlyRequestedLoaders() throws Exception {
+        var sdk = library().jni(j -> j.windows());
+        var output = sdk.generate().toPath();
+        assertTrue(Files.isDirectory(output.resolve("jni")));
+        for (String folder : new String[]{"cpp", "ffm", "web"}) assertFalse(Files.exists(output.resolve(folder)));
+        Path handwritten = sdk.adapterSource(JNI).toPath().resolve("User.java");
+        Files.writeString(handwritten, "// user");
+        var js = library().teavm(t -> t.js());
+        js.generate();
+        assertTrue(Files.isDirectory(output.resolve("web/loaders/js")));
+        assertFalse(Files.exists(output.resolve("web/loaders/wasm")));
+        assertTrue(ModuleJavaSources.ownedFiles("counter", sdk.adapterSource(JNI)).isEmpty());
+        assertTrue(Files.exists(handwritten));
+        assertFalse(Files.exists(output.resolve("jni")));
+        library().teavm(t -> t.wasm()).generate();
+        assertFalse(Files.exists(output.resolve("web/loaders/js")));
+        assertTrue(Files.isDirectory(output.resolve("web/loaders/wasm")));
+    }
+}

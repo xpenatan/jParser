@@ -10,6 +10,16 @@ plugins {
     id("jparser-sdk")
 }
 
+tasks.register("verifyDesktopExamples") {
+    group = "verification"
+    description = "Run all three apps on JNI, FFM and statically and dynamically linked jNative executables."
+    for (example in exampleGames) {
+        val desktop = "${example.path}:app:platform:desktop"
+        dependsOn("$desktop:jni:checkGame", "$desktop:ffm:checkGame",
+            "$desktop:cpp:runJNativeStatic", "$desktop:cpp:runJNativeShared")
+    }
+}
+
 val verification = sourceSets.create("verification")
 // Resolve the published Java SDK independently of the Kotlin DSL plugin's classpath.
 val standaloneRuntime = configurations.create("standaloneTools") {
@@ -102,7 +112,7 @@ val verifyExamples = tasks.register("verifyExamples") {
         dependsOn("$cpp:runJNativeStatic", "$cpp:runJNativeShared")
     }
     for (builder in project(":examples").subprojects.filter { it.name == "builder" }) {
-        val web = "${builder.parent!!.path}:bindings:web"
+        val web = "${builder.parent!!.path}:bindings:teavm"
         dependsOn("$web:jsJar", "$web:wasmJar")
     }
     dependsOn(":examples:TestLib:app:platform:desktop:ffm:verifyDistributionFailures",
@@ -161,7 +171,7 @@ tasks.register("verifyGradleLayout") {
             "**/gradlew", "**/gradlew.bat", "**/gradle-wrapper.properties")
         exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**", "**/.git/**", "**/.idea/**")
     }
-    val libraryModules = listOf("base", "builder", "core", "bindings:jni", "bindings:ffm", "bindings:web", "bindings:cpp")
+    val libraryModules = listOf("base", "builder", "core", "bindings:jni", "bindings:ffm", "bindings:teavm", "bindings:cpp")
     val libraryPaths = project(":examples").subprojects.filter { it.name == "builder" }.flatMap { builder ->
         libraryModules.map { "${builder.parent!!.path}:$it" }
     }
@@ -273,9 +283,9 @@ tasks.register("verifyStandaloneBuilder") {
             logger.lifecycle("Matched ${expected.size} generated files in $second")
         }
         compare(library.layout.buildDirectory.dir("generated/jparser").get().asFile, standalone.resolve("build/standalone/generated/jparser"))
-        for (module in listOf("core", "bindings/jni", "bindings/ffm", "bindings/web", "bindings/cpp")) {
+        for (module in listOf("core", "bindings/jni", "bindings/ffm", "bindings/teavm", "bindings/cpp")) {
             val sources = "../$module/src/main/java"
-            compare(library.projectDir.resolve(sources), standalone.resolve(sources))
+            compare(library.projectDir.resolve(sources), standalone.resolve(sources.replace("bindings/teavm/", "bindings/web/")))
         }
         compare(checks.publishedGame.resolve("platform/desktop/cpp/build/generated/jparser/jnative"), standalone.resolve("build/game/bindings"))
     }

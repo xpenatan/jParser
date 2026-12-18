@@ -21,11 +21,14 @@ public record BinderInput(String idl, String cppAliases) {
             cpp.append("using jparser::").append(name).append(";\n");
             included++;
         }
-        String element = sdkTypes.get("NativeObjects");
-        if (element != null) {
-            var objects = IdlParser.parse("NativeObjects.idl", resource("NativeObjects.idl.in").replace("@ELEMENT@", element));
+        for (var entry : new java.util.TreeMap<>(sdkTypes).entrySet()) {
+            String element = entry.getValue();
+            if (element.isEmpty()) continue;
+            String name = entry.getKey();
+            var objects = IdlParser.parse(name + ".idl", resource("NativeObjects.idl.in")
+                    .replace("NativeObjects", name).replace("@ELEMENT@", element));
             idl.append("\n\n").append(objects.textOf(objects.classes().get(0)));
-            cpp.append("using NativeObjects = jparser::NativeObjects<").append(element).append(">;\n");
+            cpp.append("using ").append(name).append(" = jparser::NativeObjects<").append(element).append(">;\n");
             included++;
         }
         if (included != sdkTypes.size()) throw new IOException("Incomplete SDK transfer declarations");

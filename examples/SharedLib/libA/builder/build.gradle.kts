@@ -3,12 +3,45 @@ plugins {
 }
 
 jParser {
-    mavenGroup.set("example.shared")
-    libName.set("corelib")
-    cppSourcePath(file("src/main/cpp/source"))
-    packageName.set("demo.shared.corelib")
-    apiArtifact.set("corelib-core")
-    nativeHeader.set("corelib/State.hpp")
-    facadeName.set("CoreApi")
-    webMain.set(true)
+    shared {
+        mavenGroup.set("example.shared")
+        libName.set("corelib")
+        cppSourcePath("src/main/cpp/source")
+        packageName.set("demo.shared.corelib")
+        apiArtifact.set("corelib-core")
+        nativeHeader.set("corelib/State.hpp")
+        facadeName.set("CoreApi")
+        webMain.set(true)
+    }
+
+    jni {
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    ffm {
+        windows {}
+        linux {}
+        macos {}
+    }
+
+    cpp {
+        shared {
+            staticLibrary()
+            sharedLibrary()
+        }
+        windows {}
+        linux {}
+        macos {}
+        android { staticLibrary() }
+        ios { staticLibrary() }
+        web { staticLibrary() }
+    }
+
+    teavm {
+        js {}
+        wasm {}
+    }
 }

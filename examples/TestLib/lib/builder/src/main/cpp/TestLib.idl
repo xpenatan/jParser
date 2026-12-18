@@ -301,6 +301,6 @@ interface SampleValues {
     void SampleValues();
     [Operator="[]", Ref] SampleValue at(long index);
     void store(long index, [Ref] SampleValue value);
-    static long sumObjects([Ref] NativeObjects values);
+    static long sumObjects([Ref] NativeObjects_SampleValue values);
     static long readBoth([Const, Ref] SampleValue left, [Const, Ref] SampleValue right);
 };

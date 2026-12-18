@@ -10,6 +10,8 @@ import com.github.xpenatan.jparser.builder.io.BuildProcess;
 import com.github.xpenatan.jparser.builder.sdk.NativeSdkArchives;
 import com.github.xpenatan.jparser.builder.sdk.NativeSdkPackage;
 import com.github.xpenatan.jparser.model.RecipeIO;
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
+import java.util.Set;
 import java.io.File;
 import java.io.IOException;
 import java.io.Serializable;
@@ -26,6 +28,8 @@ import java.util.stream.Collectors;
 /** Native inputs and build steps for one library variant. */
 public final class NativeBuild implements Serializable {
     private final NativeVariant variant;
+    private final String platform;
+    private final Set<LibraryBackend> backends;
     private final String cmakeTarget;
     private final String sourcePath;
     private final List<String> additionalSources;
@@ -36,11 +40,15 @@ public final class NativeBuild implements Serializable {
     private final Map<String, String> features;
 
     public NativeBuild(NativeVariant variant, String cmakeTarget, String sourcePath, Map<String, String> prebuilt, Map<String, String> features) {
-        this(variant, cmakeTarget, sourcePath, prebuilt, features, List.of(), List.of(), List.of(), List.of());
+        this(variant, cmakeTarget, sourcePath, prebuilt, features, List.of(), List.of(), List.of(), List.of(),
+                variant.isWeb() ? "web" : Builder.hostPlatform(), Set.of(LibraryBackend.values()));
     }
 
     NativeBuild(NativeVariant variant, String cmakeTarget, String sourcePath, Map<String, String> prebuilt,
-                Map<String, String> features, List<String> additionalSources, List<String> includes, List<String> excludes, List<NativeFlag> flags) {
+                Map<String, String> features, List<String> additionalSources, List<String> includes, List<String> excludes, List<NativeFlag> flags,
+                String platform, Set<LibraryBackend> backends) {
+        this.platform = platform;
+        this.backends = Set.copyOf(backends);
         this.variant = variant;
         this.cmakeTarget = cmakeTarget;
         this.sourcePath = sourcePath;
@@ -52,6 +60,19 @@ public final class NativeBuild implements Serializable {
         this.features = Collections.unmodifiableMap(new LinkedHashMap<>(features));
     }
 
+    NativeBuild withBackends(Set<LibraryBackend> selected) {
+        return new NativeBuild(variant, cmakeTarget, sourcePath, prebuilt, features, additionalSources, includes, excludes, flags, platform, selected);
+    }
+
+    boolean sameInputs(NativeBuild other) {
+        return variant == other.variant && platform.equals(other.platform) && cmakeTarget.equals(other.cmakeTarget)
+                && prebuilt.equals(other.prebuilt) && sourcePath.equals(other.sourcePath) && features.equals(other.features)
+                && additionalSources.equals(other.additionalSources) && includes.equals(other.includes)
+                && excludes.equals(other.excludes) && flags.equals(other.flags);
+    }
+
+    public String getPlatform() { return platform; }
+    public Set<LibraryBackend> getBackends() { return backends; }
     public NativeVariant getVariant() { return variant; }
     public String getCmakeTarget() { return cmakeTarget; }
     public String getSourcePath() { return sourcePath; }
@@ -106,6 +127,9 @@ public final class NativeBuild implements Serializable {
             }
             if (project == null) throw new IllegalArgumentException("No source project or prebuilt " + model.library() + " SDK for " + variant);
             settings.put("JP_NAME", model.library());
+            for (var backend : LibraryBackend.values()) {
+                settings.put("JP_" + backend.name(), backends.contains(backend) ? "ON" : "OFF");
+            }
             settings.put("JP_TARGET", cmakeTarget);
             settings.put("JP_PROJECT", path(project));
             settings.put("JP_GENERATED", path(generated));
@@ -206,6 +230,7 @@ public final class NativeBuild implements Serializable {
                 Files.write(stage.toPath().resolve("abi-options.txt"), abiFlags);
                 if (!variant.isWeb()) {
                     var bridge = stage.toPath().resolve("bridge");
+                    Files.createDirectories(bridge);
                     var definitions = new LinkedHashMap<String, String>();
                     for (var flag : flags) {
                         if (flag.kind() == NativeFlag.Kind.DEFINE) {

@@ -1,5 +1,5 @@
-import com.github.xpenatan.jparser.api.NativePlatform
-import com.github.xpenatan.jparser.gradle.bindingTarget
+import com.github.xpenatan.jparser.gradle.bindingArchives
+import com.github.xpenatan.jparser.gradle.includeArchive
 
 plugins {
     `java-library`
@@ -11,23 +11,10 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
-val builder = parent!!.parent!!.project("builder")
-val host = NativePlatform.current()
-val nativeFile = System.mapLibraryName("reader")
-val sharedDir = if (host.startsWith("windows-")) "bin" else "lib"
-
-val desktopJar = tasks.register<Jar>("desktopJar") {
-    dependsOn("${builder.path}:buildNativeShared")
-    archiveBaseName.set("reader-jni")
-    archiveClassifier.set(host)
-
-    manifest.attributes(NativePlatform.MANIFEST_PLATFORM to host)
-    from(builder.layout.buildDirectory.file("jParser/shared/$sharedDir/$nativeFile"))
+bindingArchives { native ->
+    tasks.register<Jar>("${native.name()}Jar") {
+        archiveBaseName.set(native.artifact())
+        archiveClassifier.set(native.classifier())
+        includeArchive(native.archive())
+    }
 }
-
-configurations.consumable("desktopNatives") {
-    attributes.attribute(bindingTarget, host)
-    outgoing.artifact(desktopJar)
-}
-
-tasks.assemble { dependsOn(desktopJar) }

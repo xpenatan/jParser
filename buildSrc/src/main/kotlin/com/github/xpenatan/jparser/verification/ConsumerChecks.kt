@@ -104,7 +104,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             }
             val desktop = entries("testlib-runtime-$platform")
             fun webEntries(classifier: String): List<String> {
-                val module = project(":examples:TestLib:lib:bindings:web")
+                val module = project(":examples:TestLib:lib:bindings:teavm")
                 val jar = module.tasks.named<Jar>("${classifier}Jar").get().archiveFile.get().asFile
                 val staged = repo.resolve("testlib-web/$version/testlib-web-$version-$classifier.jar")
                 check(Files.mismatch(jar.toPath(), staged.toPath()) == -1L)
@@ -237,11 +237,11 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             """.trimIndent() + "\n")
             customLibrary.resolve("adapters/jni/build.gradle.kts").appendText("\n" + """
                 configurations.consumable("additionalDesktopNatives") {
-                    attributes.attribute(bindingTarget, "$foreignTarget")
+                    attributes.attribute(com.github.xpenatan.jparser.gradle.bindingTarget, "$foreignTarget")
                     outgoing.artifact(file("../../imports/${importedJni.name}")) { classifier = "$foreignTarget" }
                 }
             """.trimIndent())
-            customLibrary.resolve("adapters/web/build.gradle.kts").writeText("""
+            customLibrary.resolve("adapters/teavm/build.gradle.kts").writeText("""
                 plugins { `java-library` }
 
                 val jsJar = tasks.register<Jar>("jsJar") {
@@ -298,7 +298,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             settings.writeText(settings.readText() + """
 
                 project(":bindings:jni").apply { projectDir = file("bindings/jni"); name = "TestLib-jni" }
-                project(":bindings:web").apply { projectDir = file("bindings/web"); name = "browser" }
+                project(":bindings:teavm").apply { projectDir = file("bindings/teavm"); name = "browser" }
             """.trimIndent())
             val builder = project(":examples:TestLib:lib:builder").buildFile.readText()
             migratedLibrary.resolve("builder/build.gradle.kts").writeText(builder + """
@@ -315,7 +315,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     verifyTestLibLayout.configure {
         args(":bindings:ffm:jar", ":bindings:browser:wasmJar")
         doLast {
-            check(migratedLibrary.resolve("bindings/web/build/emscripten/web_wasm/lib/testlib.wasm").isFile)
+            check(migratedLibrary.resolve("bindings/teavm/build/emscripten/web_wasm/lib/testlib.wasm").isFile)
             for ((module, adapter) in mapOf("bindings/jni" to "Jni", "bindings/ffm" to "Ffm")) {
                 val source = migratedLibrary.resolve("$module/src/main/java/demo/testlib/TestLib$adapter.java")
                 check(source.isFile) { "Expected generated source in $source" }
@@ -327,7 +327,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
 
     val verifyCleanBindings = externalTask(project, "verifyCleanGeneratedBindings", migratedLibrary, ":builder:clean", verifyTestLibLayout)
     verifyCleanBindings.configure {
-        val roots = listOf("core", "bindings/jni", "bindings/ffm", "bindings/web", "bindings/cpp").map {
+        val roots = listOf("core", "bindings/jni", "bindings/ffm", "bindings/teavm", "bindings/cpp").map {
             migratedLibrary.resolve("$it/src/main/java")
         }
         val handwritten = roots.first().resolve("demo/testlib/GameHelper.java")
@@ -504,11 +504,12 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             }
             fun digest(file: File) = MessageDigest.getInstance("SHA-256").digest(file.readBytes()).toList()
             fun adapterDigests(): List<List<Byte>> {
-                val adapters = listOf("jni", "ffm", "web", "cpp")
+                val adapters = listOf("jni", "ffm", "teavm", "cpp")
                 val tasks = adapters.map { ":bindings:$it:jar" }
                 command(editLibrary, gradleCommand(tasks.first()) + tasks.drop(1))
                 return adapters.map { backend ->
-                    digest(editLibrary.resolve("bindings/$backend/build/libs/testlib-$backend-0.1.0.jar"))
+                    val suffix = if (backend == "teavm") "web" else backend
+                    digest(editLibrary.resolve("bindings/$backend/build/libs/testlib-$suffix-0.1.0.jar"))
                 }
             }
             val original = source.readText()

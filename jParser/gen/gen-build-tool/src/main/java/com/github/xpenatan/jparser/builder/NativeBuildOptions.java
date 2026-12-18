@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Objects;
 
 /** Implementation sources and toolchain options for a native build. */
-public final class NativeBuildOptions {
+public class NativeBuildOptions {
     final List<File> sources = new ArrayList<>();
     final List<String> includes = new ArrayList<>();
     final List<String> excludes = new ArrayList<>();
@@ -15,6 +15,7 @@ public final class NativeBuildOptions {
     NativeBuildOptions() {}
 
     public void addCppSource(File directory) { sources.add(Objects.requireNonNull(directory)); }
+    public void addCppSource(String directory) { addCppSource(new File(directory)); }
     public void cppInclude(String... patterns) { includes.addAll(List.of(patterns)); }
     public void cppExclude(String... patterns) { excludes.addAll(List.of(patterns)); }
 

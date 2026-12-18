@@ -3,12 +3,45 @@ plugins {
 }
 
 jParser {
-    mavenGroup.set("example.manual")
-    libName.set("manual")
-    cppSourcePath(file("src/main/cpp/source/ManualLib"))
-    packageName.set("demo.manual")
-    nativeHeader.set("math/math.h")
-    facadeName.set("MathLibrary")
-    bindSymbol("ManualMath.internal_native_echoBits(J)J", "jp_manual_v1_echo_bits")
-    bindSymbol("ManualMath.packedVersion()I", "jp_manual_v1_packed_version")
+    shared {
+        mavenGroup.set("example.manual")
+        libName.set("manual")
+        cppSourcePath("src/main/cpp/source/ManualLib")
+        packageName.set("demo.manual")
+        nativeHeader.set("math/math.h")
+        facadeName.set("MathLibrary")
+        bindSymbol("ManualMath.internal_native_echoBits(J)J", "jp_manual_v1_echo_bits")
+        bindSymbol("ManualMath.packedVersion()I", "jp_manual_v1_packed_version")
+    }
+
+    jni {
+        windows {}
+        linux {}
+        macos {}
+        android {}
+    }
+
+    ffm {
+        windows {}
+        linux {}
+        macos {}
+    }
+
+    cpp {
+        shared {
+            staticLibrary()
+            sharedLibrary()
+        }
+        windows {}
+        linux {}
+        macos {}
+        android { staticLibrary() }
+        ios { staticLibrary() }
+        web { staticLibrary() }
+    }
+
+    teavm {
+        js {}
+        wasm {}
+    }
 }
