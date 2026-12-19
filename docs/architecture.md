@@ -715,7 +715,7 @@ The `web/cpp` launcher passes `nativeTarget.set("web")` to the consumer, then gi
 
 The Android JNI launchers select the `android-<abi>` classifier and keep Android build outputs separate for each ABI. The [binary check](../checks/src/main/java/demo/tools/AndroidBinaryCheck.java) verifies the ELF class and machine type in the C++ executable and every shared library inside the APK. [AndroidCheck](../checks/src/main/java/demo/tools/AndroidCheck.java) installs the APK, starts the activity with a unique run ID and accepts only its fresh logcat result. The Android C++ launchers link the SDK for the same ABI and [run the executable through adb](../examples/TestLib/app/platform/android/cpp/build.gradle.kts).
 
-iOS uses the C++ static SDK. The simulator launches each executable with `xcrun simctl spawn`. The device target links an unsigned program with the iPhone SDK. See [the mobile commands](../README.md#android) and [CI workflow](../.github/workflows/platforms.yml).
+iOS uses the C++ static SDK. The simulator launches each executable with `xcrun simctl spawn`. The device target links an unsigned program with the iPhone SDK. See [the mobile commands](../README.md#android) and [CI workflow](../.github/workflows/build_and_upload.yml).
 
 ### jNative
 

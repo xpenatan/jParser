@@ -180,7 +180,7 @@ The simulator runs each C++ executable through `xcrun simctl spawn`. The device 
 
 The [plugin](gradle-plugin/build.gradle.kts) registers both entry points as Kotlin classes. The unpublished [checks module](checks/build.gradle.kts) owns the test programs. `:gradle-plugin:check` enforces one `build.gradle.kts` per module, keeps scripts out of `src` and limits `gradle-plugin/src` to `main`.
 
-A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [platform workflow](.github/workflows/platforms.yml) builds and runs all three JNI apps in Debug and Release on Ubuntu and macOS. It also runs the default desktop matrix and the iOS checks on macOS.
+A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [shared workflow](.github/workflows/build_and_upload.yml) runs all three examples with JNI Debug and Release, default JNI, FFM and both C++ linkage modes on Windows, Linux and macOS (Intel and Apple Silicon). It also checks WebIDL, runs the browser and iOS simulator apps, links iOS device executables and verifies Android builds for ARM64 and x86-64.
 
 | Task | What it checks |
 | --- | --- |
@@ -195,10 +195,16 @@ A successful app prints `pass` after its checks finish. A failure reports `fail`
 
 Run the mobile tasks separately with the toolchain and device options above.
 
-## Snapshots
+## Snapshots and releases
 
 Run `./gradlew :prepareSnapshot` to stage the Maven artifacts locally in `build/snapshot-deploy`. The default version is the first seven characters of the Git commit followed by `-SNAPSHOT`. Local edits use the same version until the commit changes.
 
-The [Build workflow](.github/workflows/build.yml) checks pushes to `master` and pull requests targeting `master`. To publish a verified snapshot, manually run **Build** on `master` and enable **Upload the verified commit snapshot**. Automatic builds only run the checks.
+All three workflows call [Build and Upload](.github/workflows/build_and_upload.yml). Publication waits for the SDK, Maven consumer and platform checks to pass.
+
+| Workflow | Trigger | Result |
+| --- | --- | --- |
+| [Build Snapshot](.github/workflows/snapshot.yml) | Push to `master` | Publish the commit snapshot. |
+| [Pull Request](.github/workflows/pullrequest.yml) | Pull request targeting `master` | Run checks only. |
+| [Dispatch Build](.github/workflows/dispatch_build.yml) | Manual run on `master` | Publish a snapshot by default. Enable `isRelease` to publish the `jParserRelease` version from [the version catalog](gradle/libs.versions.toml) and tag the commit after publication. |
 
 See the [architecture and examples](docs/architecture.md) for the Java and Gradle APIs and [native packaging](docs/native-packaging.md) for the classifier JAR layouts.

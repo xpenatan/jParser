@@ -1,0 +1,22 @@
+name: Dispatch Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      isRelease:
+        description: Is this a release build?
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload:
+    if: github.ref == 'refs/heads/master'
+    uses: ./.github/workflows/build_and_upload.yml
+    with:
+      isRelease: ${{ inputs.isRelease }}
+      shouldUpload: true
+    secrets: inherit
