@@ -232,7 +232,7 @@ All three workflows call [Build and Upload](.github/workflows/build_and_upload.y
 
 | Workflow | Trigger | Result |
 | --- | --- | --- |
-| [Build Snapshot](.github/workflows/snapshot.yml) | Push to `master` | Publish the commit snapshot. |
+| [Build Snapshot](.github/workflows/snapshot.yml) | Push to `master` | Cancel any earlier snapshot run for the branch and publish the new commit's snapshot after validation. |
 | [Pull Request](.github/workflows/pullrequest.yml) | Pull request targeting `master` | Run checks only. |
 | [Dispatch Build](.github/workflows/dispatch_build.yml) | Manual run on `master` | Publish a snapshot by default. Enable `isRelease` to publish the `jParserRelease` version from [the version catalog](gradle/libs.versions.toml) and tag the commit after publication. |
 
