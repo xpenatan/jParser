@@ -221,13 +221,14 @@ Run the mobile tasks separately with the toolchain and device options above.
 
 Run `./gradlew :prepareSnapshot` to stage the Maven artifacts locally in `build/snapshot-deploy`. The default version is the first seven characters of the Git commit followed by `-SNAPSHOT`. Local edits use the same version until the commit changes.
 
-All three workflows call [Build and Upload](.github/workflows/build_and_upload.yml). Three jobs run in parallel without saving or restoring Gradle caches through GitHub Actions. Publication waits for all three to pass.
+All three workflows call [Build and Upload](.github/workflows/build_and_upload.yml). The platform checks run in parallel without saving or restoring Gradle caches through GitHub Actions. Publication waits for every platform to pass.
 
 | Runner | Checks |
 | --- | --- |
 | Linux | SDK build, Maven consumers, Linux desktop, WebIDL and browser apps in Chrome |
 | Windows | Windows desktop and Android APKs and C++ executables for ARM64 and x86-64 |
-| macOS | Apple Silicon desktop, iOS simulator runs, iOS simulator and device linking, and Intel desktop under Rosetta |
+| macOS desktop | Apple Silicon and Intel desktop checks on separate native runners |
+| iOS | Dedicated Mac for simulator runs, simulator and device linking, and static SDK checks |
 
 | Workflow | Trigger | Result |
 | --- | --- | --- |

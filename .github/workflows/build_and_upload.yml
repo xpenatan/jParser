@@ -37,18 +37,18 @@ jobs:
         run: ./gradlew :gradle-plugin:verifyPublishedTestLibFfm
       - &verifySdk
         name: Verify SDK and module layout
-        run: &verifySdkCommand ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
+        run: ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
       - &jniDebug
         name: Build and run JNI Debug examples
-        run: &jniDebugCommand ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=debug jni_debug_build :gradle-plugin:verifyJniExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=debug jni_debug_build :gradle-plugin:verifyJniExamples
       - &jniRelease
         name: Build and run JNI Release examples
         if: success() || failure()
-        run: &jniReleaseCommand ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=release jni_release_build :gradle-plugin:verifyJniExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=release jni_release_build :gradle-plugin:verifyJniExamples
       - &desktopExamples
         name: Run default JNI, FFM and both C++ linkage modes
         if: success() || failure()
-        run: &desktopCommand ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples
       - uses: emscripten-core/setup-emsdk@v16
         with:
           version: '7.0.3'
@@ -83,9 +83,19 @@ jobs:
         run: ./gradlew --max-workers=2 --continue --stacktrace :buildAndroidExamples -PandroidAbi=x86_64
 
   macos:
-    name: macOS and iOS
-    runs-on: macos-15
-    timeout-minutes: 120
+    name: macOS ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Apple Silicon
+            runner: macos-15
+            arch: arm64
+          - platform: Intel
+            runner: macos-26-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
     steps:
@@ -95,6 +105,23 @@ jobs:
       - *jniDebug
       - *jniRelease
       - *desktopExamples
+      - name: Check the architecture of each macOS executable
+        run: |
+          for example in TestLib ManualLib SharedLib; do
+            for mode in static shared; do
+              xcrun lipo "examples/$example/app/platform/desktop/cpp/build/dist/jnative-$mode/cpp" -verify_arch "${{ matrix.arch }}"
+            done
+          done
+
+  ios:
+    name: iOS
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - *checkout
+      - *java
       - name: Build the simulator apps before booting iOS
         run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget="ios-simulator-$(uname -m)" :buildIosExamples
       - name: Run TestLib, ManualLib and SharedLib on an iPhone simulator
@@ -130,39 +157,10 @@ jobs:
             xcrun lipo "$RUNNER_TEMP/$target.a" -verify_arch "${target##*-}"
             echo "TestLib $target static SDK pass"
           done
-      - name: Clear ARM64 build outputs before the Intel checks
-        run: |
-          ./gradlew :clean
-          ./gradlew --stop
-      - name: Select Intel Java for Rosetta
-        uses: actions/setup-java@v5
-        with:
-          java-version: '25'
-          distribution: corretto
-          architecture: x64
-      - name: Verify the Intel JVM and select x86-64 for CMake
-        run: |
-          java -XshowSettings:properties -version 2>&1 | grep -F 'os.arch = x86_64'
-          echo "CMAKE_APPLE_SILICON_PROCESSOR=x86_64" >> "$GITHUB_ENV"
-      - name: Verify the SDK on Intel macOS
-        run: *verifySdkCommand
-      - name: Run JNI Debug examples under Rosetta
-        run: *jniDebugCommand
-      - name: Run JNI Release examples under Rosetta
-        run: *jniReleaseCommand
-      - name: Run desktop examples under Rosetta
-        run: *desktopCommand
-      - name: Verify Intel C++ executables
-        run: |
-          for example in TestLib ManualLib SharedLib; do
-            for mode in static shared; do
-              xcrun lipo "examples/$example/app/platform/desktop/cpp/build/dist/jnative-$mode/cpp" -verify_arch x86_64
-            done
-          done
 
   publish:
     name: Publish ${{ inputs.isRelease && 'release' || 'snapshot' }}
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, ios]
     if: success() && inputs.shouldUpload && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     steps:
