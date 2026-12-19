@@ -65,7 +65,7 @@ Use `:examples:TestLib:lib:builder:describeBindings` to see the planned targets,
 | C++ web | Emscripten static archive and final-link inputs | jNative builds a browser executable with Emscripten |
 | TeaVM | Java adapter plus JavaScript or Wasm and its JS glue | TeaVM JavaScript and Wasm GC apps in Chromium |
 
-Each example calls jNative directly from its own `app/core` module. The [C++ launcher](examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) passes the application classpath, bindings and prepared SDK to [TestLib’s Java build](examples/TestLib/app/core/src/main/java/demo/game/BuildTestLibApp.java). The build selects the entry point and compiles the executable. Static linking embeds the selected library. Shared linking distributes the library next to the executable. SharedLib mixes both by default. Pass `-PallStatic` to link its four libraries statically.
+Each C++ platform launcher calls jNative directly. The [C++ launcher](examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) passes the application classpath, bindings and prepared SDK to [TestLib’s Java build](examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/BuildTestLibApp.java). The build selects the entry point and compiles the executable. Static linking embeds the selected library. Shared linking distributes the library next to the executable. SharedLib mixes both by default. Pass `-PallStatic` to link its four libraries statically.
 
 ## Build and run
 

@@ -14,6 +14,7 @@ import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
@@ -123,10 +124,16 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     tasks.named("verifyExamples") {
         doLast {
             for (sample in project(":examples").childProjects.values) {
-                val core = sample.project("app:core").extensions.getByType<SourceSetContainer>().getByName("main")
-                val builder = "demo/game/Build${sample.name}App.class"
-                check(core.output.classesDirs.none { it.resolve(builder).exists() }) {
-                    "The game must exclude its host build program: $builder"
+                val builder = "Build${sample.name}App"
+                val core = sample.project("app:core")
+                check(core.fileTree("src/main/java") { include("**/$builder.java") }.isEmpty) {
+                    "$builder belongs in the C++ platform launchers"
+                }
+                for (target in listOf("desktop", "android", "ios", "web")) {
+                    val cpp = sample.project("app:platform:$target:cpp")
+                    val program = cpp.fileTree("src/main/java") { include("**/$builder.java") }.singleFile
+                    val compile = cpp.tasks.named<JavaCompile>("compileJava").get()
+                    check(program !in compile.source) { "${cpp.path} must exclude $program from game compilation" }
                 }
                 val sources = sample.file("app/core/src/main/resources")
                 for (target in listOf("js", "wasm")) {

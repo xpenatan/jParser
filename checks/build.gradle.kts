@@ -25,5 +25,5 @@ tasks.withType<JavaCompile>().configureEach {
 }
 tasks.named<JavaCompile>(sdk.compileJavaTaskName) {
     dependsOn(":prepareSnapshot")
-    source(rootProject.file("examples/TestLib/app/core/src/main/java/demo/game/BuildTestLibApp.java"))
+    source(rootProject.file("examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/BuildTestLibApp.java"))
 }

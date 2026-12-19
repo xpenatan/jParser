@@ -4,8 +4,11 @@ import com.github.xpenatan.jparser.gradle.PrepareGameSdk
 plugins { id("com.github.xpenatan.jParser.consumer") }
 
 val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
-val buildProgram = gameCore.file("src/main/java/demo/game/BuildTestLibApp.java")
+val buildProgram = file("src/main/java/demo/web/BuildTestLibApp.java")
 val nativeCompiler = configurations.create("nativeCompiler") { isCanBeConsumed = false }
+
+configurations.compileOnly { extendsFrom(nativeCompiler) }
+tasks.compileJava { exclude { it.file == buildProgram } }
 
 dependencies {
     implementation(project(gameCore.path))

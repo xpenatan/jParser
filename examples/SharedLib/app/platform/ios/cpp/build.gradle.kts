@@ -4,8 +4,11 @@ import java.time.Duration
 plugins { id("com.github.xpenatan.jParser.consumer") }
 
 val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
-val buildProgram = gameCore.file("src/main/java/demo/game/BuildSharedLibApp.java")
+val buildProgram = file("src/main/java/demo/ios/BuildSharedLibApp.java")
 val nativeCompiler = configurations.create("nativeCompiler") { isCanBeConsumed = false }
+
+configurations.compileOnly { extendsFrom(nativeCompiler) }
+tasks.compileJava { exclude { it.file == buildProgram } }
 
 dependencies {
     implementation(project(gameCore.path))
