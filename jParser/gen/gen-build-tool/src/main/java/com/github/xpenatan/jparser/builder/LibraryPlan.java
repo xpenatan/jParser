@@ -91,7 +91,7 @@ public final class LibraryPlan {
         List<Payload> result = new ArrayList<>();
         for (var request : requests) {
             if (!request.backends().contains(backend)) continue;
-            if (!request.variant().getConfiguration().equals("Release")) continue;
+            if (request.variant() == NativeVariant.STATIC_DEBUG || request.variant() == NativeVariant.SHARED_DEBUG) continue;
             String classifier = request.classifier(backend);
             boolean extra = request.mobile() || request.variant() == NativeVariant.WEB_STATIC;
             String name = extra ? Character.toLowerCase(request.label().charAt(0)) + request.label().substring(1)

@@ -176,6 +176,18 @@ public final class Builder {
         return this;
     }
 
+    /** Set the library-wide default for native debug information. */
+    public Builder debugSymbols(boolean enabled) {
+        nativeBuilds.common(options -> options.debugSymbols(enabled));
+        return this;
+    }
+
+    /** Use the toolchain and user-supplied options for all symbol settings. */
+    public Builder customDebugSymbols() {
+        nativeBuilds.common(NativeBuildOptions::customDebugSymbols);
+        return this;
+    }
+
     /** Adds compiler arguments for C sources in all native variants, one argument per string. */
     public Builder cFlags(String... values) {
         return cFlags(null, values);
@@ -433,7 +445,7 @@ public final class Builder {
         }
         if (targets != null) targets.options(selection, options);
         return new NativeBuild(variant, target, relative(source), binaryFor(platform, variant), features,
-                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags, options.cmake,
+                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags, options.cmake, options.debugSymbols,
                 platform, Set.of(LibraryBackend.values()));
     }
 

@@ -54,6 +54,7 @@ public final class BuildLib {
 
         library.jni("debug", jni -> {
             jni.cmake("-DCMAKE_BUILD_TYPE=Debug");
+            jni.shared(options -> options.debugSymbols(true));
             jni.windows();
             jni.linux();
             jni.macos();
@@ -79,7 +80,7 @@ public final class BuildLib {
                 s.staticLibrary();
                 s.sharedLibrary();
             });
-            cpp.windows();
+            cpp.windows(w -> w.cmake("-DCMAKE_BUILD_TYPE=Release"));
             cpp.linux();
             cpp.macos();
             cpp.android(t -> t.staticLibrary());

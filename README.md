@@ -51,6 +51,28 @@ An empty target block enables the target. Omit a target to skip it. `shared` set
 
 `web {}` generates a Java browser binding backed by an Emscripten Wasm library. Add compiler and linker options directly in `web`. `cpp { web { staticLibrary() } }` supplies the static SDK for a jNative browser app. You can enable either path or both.
 
+### Native debug symbols
+
+JNI, FFM, C++ and web bindings inherit the toolchain’s build type, C++ standard and native debug settings unless you set them. For example, `jni { linux {} }` leaves all three choices to CMake and the compiler. Missing compiler tools and unsupported settings fail the build.
+
+```kotlin
+jParser {
+    shared { debugSymbols(true) }
+    jni {
+        windows {}
+        android { debugSymbols(false) }
+    }
+    cpp {
+        shared { debugSymbols(false) }
+        linux { debugSymbols(true) }
+        ios {}
+    }
+    web { debugSymbols(false) }
+}
+```
+
+Use `customDebugSymbols()` to cancel an inherited symbol setting and use your toolchain or explicit flags. See [native symbol settings and Java examples](docs/architecture.md#native-debug-symbols).
+
 ### Named builds
 
 Repeat `jni`, `ffm`, `cpp` or `web` with a name to add independent build tasks. TestLib, ManualLib and all four SharedLib builders include these blocks alongside the default `jni { ... }`.
@@ -102,7 +124,7 @@ Each C++ platform launcher calls jNative directly. The [C++ launcher](examples/T
 
 ## Build and run
 
-Use JDK 25 and the repository wrapper. On Windows use `.\gradlew.bat`. The published Builder SDK targets Java 17. Native builds use CMake and a C++ compiler. The library default is C++17. TestLib selects C++20 for `<=>`.
+Use JDK 25 and the repository wrapper. On Windows use `.\gradlew.bat`. The published Builder SDK targets Java 17. Native builds use CMake and a C++ compiler. Use `cppStandard` if your library requires a particular standard. TestLib selects C++20 for `<=>`.
 
 To build TestLib for desktop JNI, run one task from the checkout root.
 

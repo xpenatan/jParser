@@ -14,6 +14,8 @@ public class NativeBuildOptions {
     final List<String> excludes = new ArrayList<>();
     final List<NativeFlag> flags = new ArrayList<>();
     final Map<String, String> cmake = new LinkedHashMap<>();
+    // Unset scopes inherit the enclosing policy, including an explicit opt-out.
+    DebugSymbols debugSymbols;
 
     NativeBuildOptions() {}
 
@@ -36,6 +38,16 @@ public class NativeBuildOptions {
             }
             cmake.put(key, value);
         }
+    }
+
+    /** Select native debug information without changing the CMake build type. */
+    public void debugSymbols(boolean enabled) {
+        debugSymbols = enabled ? DebugSymbols.FULL : DebugSymbols.NONE;
+    }
+
+    /** Leave all symbol decisions to the toolchain and explicit compile, link and CMake options. */
+    public void customDebugSymbols() {
+        debugSymbols = DebugSymbols.TOOLCHAIN;
     }
 
     public void define(String name, String value) {
@@ -65,5 +77,6 @@ public class NativeBuildOptions {
         excludes.addAll(other.excludes);
         flags.addAll(other.flags);
         cmake.putAll(other.cmake);
+        if (other.debugSymbols != null) debugSymbols = other.debugSymbols;
     }
 }

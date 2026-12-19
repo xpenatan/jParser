@@ -48,7 +48,7 @@ jParser {
             staticLibrary()
             sharedLibrary()
         }
-        windows {}
+        windows { cmake("-DCMAKE_BUILD_TYPE=Release") }
         linux {}
         macos {}
         android { staticLibrary() }

@@ -181,6 +181,8 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     fun cFlags(variant: NativeVariant, vararg values: String) { configureLibrary.add { cFlags(variant, *values) } }
 
     fun cmake(vararg arguments: String) { configureLibrary.add { cmake(*arguments) } }
+    fun debugSymbols(enabled: Boolean) { configureLibrary.add { debugSymbols(enabled) } }
+    fun customDebugSymbols() { configureLibrary.add { customDebugSymbols() } }
     fun cppStandard(standard: Int) { configureLibrary.add { cppStandard(standard) } }
     fun cppFlags(vararg values: String) { configureLibrary.add { cppFlags(*values) } }
     fun cppFlags(variant: NativeVariant, vararg values: String) { configureLibrary.add { cppFlags(variant, *values) } }

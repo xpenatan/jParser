@@ -29,6 +29,7 @@ jParser {
 
     jni("debug") {
         cmake("-DCMAKE_BUILD_TYPE=Debug")
+        shared { debugSymbols(true) }
         windows {}
         linux {}
         macos {}
@@ -55,7 +56,7 @@ jParser {
             sharedLibrary()
         }
 
-        windows {}
+        windows { cmake("-DCMAKE_BUILD_TYPE=Release") }
         linux {}
         macos {}
 

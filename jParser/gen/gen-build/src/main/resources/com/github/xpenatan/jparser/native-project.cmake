@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 # @BUILDER_SETTINGS@
+if(DEFINED JP_DEBUG_SYMBOLS AND POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+endif()
 project(jparser_binding LANGUAGES C CXX)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(BUILD_SHARED_LIBS OFF)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # @BUILDER_OPTIONS@
 # Visual Studio and Xcode share target-wide flags between C and C++ in a mixed target.
 # Set options on each source in its owning directory for these generators.
@@ -37,6 +39,40 @@ if(jp_c_flags OR jp_cxx_flags)
         cmake_language(DEFER CALL jp_apply_source_flags "${CMAKE_CURRENT_SOURCE_DIR}")
     else()
         add_compile_options("$<$<COMPILE_LANGUAGE:C>:${jp_c_flags}>" "$<$<COMPILE_LANGUAGE:CXX>:${jp_cxx_flags}>")
+    endif()
+endif()
+# Apply the policy to both the implementation and generated C/C++ sources.
+# A static SDK must control debug information at compile time, before archiving.
+if(DEFINED JP_DEBUG_SYMBOLS)
+    if(MSVC)
+        # Also handle pre-3.25 CMake and cached /Zi flags from an earlier configuration.
+        string(TOUPPER "${CMAKE_BUILD_TYPE}" jp_config)
+        foreach(lang IN ITEMS C CXX)
+            foreach(var IN ITEMS CMAKE_${lang}_FLAGS CMAKE_${lang}_FLAGS_${jp_config})
+                string(REGEX REPLACE "(^| )[/-]Z[7iI]( |$)" " " ${var} "${${var}}")
+            endforeach()
+        endforeach()
+        set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
+        if(JP_DEBUG_SYMBOLS STREQUAL "FULL")
+            # /Z7 keeps a static SDK self-contained. A DLL gets a linker PDB.
+            add_compile_options(/Z7)
+            add_link_options(/DEBUG:FULL)
+        else()
+            add_link_options(/DEBUG:NONE)
+        endif()
+    elseif(JP_DEBUG_SYMBOLS STREQUAL "FULL")
+        add_compile_options(-g)
+        add_link_options(-g)
+    else()
+        # Android toolchains can inject -g even into optimized Release compilations.
+        add_compile_options(-g0)
+        if(EMSCRIPTEN)
+            add_link_options(-g0)
+        elseif(APPLE)
+            add_link_options("LINKER:-S")
+        else()
+            add_link_options("LINKER:--strip-debug")
+        endif()
     endif()
 endif()
 include("${JP_DEPENDENCIES}")
@@ -130,6 +166,17 @@ else()
         set_target_properties(jp_binding PROPERTIES INSTALL_RPATH "@loader_path")
     endif()
     install(TARGETS jp_binding RUNTIME DESTINATION bin LIBRARY DESTINATION lib ARCHIVE DESTINATION lib)
+    if(JP_LINKAGE STREQUAL "SHARED" AND JP_DEBUG_SYMBOLS STREQUAL "FULL")
+        if(MSVC)
+            install(FILES "$<TARGET_PDB_FILE:jp_binding>" DESTINATION symbols)
+        elseif(APPLE)
+            find_program(jp_dsymutil dsymutil REQUIRED)
+            add_custom_command(TARGET jp_binding POST_BUILD
+                COMMAND "${jp_dsymutil}" "$<TARGET_FILE:jp_binding>" -o "$<TARGET_FILE:jp_binding>.dSYM"
+                VERBATIM)
+            install(DIRECTORY "$<TARGET_FILE:jp_binding>.dSYM" DESTINATION symbols)
+        endif()
+    endif()
     if(JP_LINKAGE STREQUAL "SHARED")
         if(MSVC)
             target_sources(jp_binding PRIVATE "${JP_GENERATED}/abi/src/${JP_NAME}.def")
@@ -199,5 +246,11 @@ if(MSVC)
 else()
     set(crt "system")
 endif()
+# Record the actual build configuration, including the empty single-config case.
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/jparser-$<CONFIG>.name" CONTENT "$<CONFIG>\n")
+add_custom_target(jp_configuration ALL
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+        "${CMAKE_BINARY_DIR}/jparser-$<CONFIG>.name" "${CMAKE_BINARY_DIR}/jparser-configuration.txt"
+    VERBATIM)
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/jparser-$<CONFIG>.properties"
     CONTENT "compiler=${CMAKE_CXX_COMPILER_ID}\ncompilerVersion=${CMAKE_CXX_COMPILER_VERSION}\ncrt=${crt}\n")

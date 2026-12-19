@@ -5,12 +5,12 @@ import java.util.Map;
 
 /** Native SDK variants supported by the Builder and the Gradle tasks. */
 public enum NativeVariant {
-    STATIC("Static", "static", "Release", "static"),
-    SHARED("Shared", "shared", "Release", "shared"),
+    STATIC("Static", "static", "", "static"),
+    SHARED("Shared", "shared", "", "shared"),
     STATIC_DEBUG("StaticDebug", "static", "Debug", "static-debug"),
     SHARED_DEBUG("SharedDebug", "shared", "Debug", "shared-debug"),
-    WEB("Web", "web", "Release", "web"),
-    WEB_STATIC("WebStatic", "static", "Release", "web-static");
+    WEB("Web", "web", "", "web"),
+    WEB_STATIC("WebStatic", "static", "", "web-static");
 
     private final String taskSuffix;
     private final String linkage;
@@ -32,6 +32,7 @@ public enum NativeVariant {
         return linkage;
     }
 
+    /** Explicit variant configuration, or empty to let the generator choose. */
     public String getConfiguration() {
         return configuration;
     }

@@ -9,6 +9,8 @@ import com.github.xpenatan.jparser.builder.NativeBuildOptions
 open class DesktopScope<T : NativeBuildOptions> internal constructor(private val targets: LibraryTargets.Desktop<T>) {
     fun shared(configure: @JParserDsl T.() -> Unit) = targets.shared(configure)
     fun cmake(vararg arguments: String) = targets.cmake(*arguments)
+    fun debugSymbols(enabled: Boolean) = targets.debugSymbols(enabled)
+    fun customDebugSymbols() = targets.customDebugSymbols()
     fun windows(configure: @JParserDsl T.() -> Unit = {}) = targets.windows(configure)
     fun linux(configure: @JParserDsl T.() -> Unit = {}) = targets.linux(configure)
     fun macos(configure: @JParserDsl T.() -> Unit = {}) = targets.macos(configure)

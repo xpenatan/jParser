@@ -128,8 +128,10 @@ final class CombinedNativeBuild {
                                 Set<String> symbols, Set<String> options, String resourcePath) {
         String config = toolchain.configuration();
         var script = new StringBuilder("cmake_minimum_required(VERSION 3.24)\n");
-        script.append("set(CMAKE_BUILD_TYPE ").append(config).append(")\nset(CMAKE_CONFIGURATION_TYPES ").append(config).append(")\n");
-        script.append("project(jparser_combined LANGUAGES C CXX)\nset(CMAKE_CXX_STANDARD 17)\ninclude(imports.cmake)\n");
+        if (!config.isEmpty()) {
+            script.append("set(CMAKE_BUILD_TYPE ").append(config).append(")\nset(CMAKE_CONFIGURATION_TYPES ").append(config).append(")\n");
+        }
+        script.append("project(jparser_combined LANGUAGES C CXX)\ninclude(imports.cmake)\n");
         script.append("if(NOT CMAKE_CXX_COMPILER_ID STREQUAL ").append(CMakeProject.literal(toolchain.compiler()))
                 .append(" OR NOT CMAKE_CXX_COMPILER_VERSION MATCHES ").append(CMakeProject.literal("^" + toolchain.compilerMajor() + "([.]|$)"))
                 .append(")\n    message(FATAL_ERROR \"Compiler incompatible with selected jParser static SDKs\")\nendif()\n");
@@ -173,9 +175,9 @@ final class CombinedNativeBuild {
             String config = props.getProperty("configuration");
             String objects = new File(work, "objects").getAbsolutePath();
             BuildProcess.run(List.of("cmake", "-S", project.getAbsolutePath(), "-B", objects), Map.of());
-            BuildProcess.run(List.of("cmake", "--build", objects, "--config", config, "--parallel", "4"), Map.of());
+            BuildProcess.run(CMakeProject.command("--build", objects, config, "--parallel", "4"), Map.of());
             return BuildFiles.temporary(stage -> {
-                BuildProcess.run(List.of("cmake", "--install", objects, "--config", config, "--prefix", stage.getAbsolutePath()), Map.of());
+                BuildProcess.run(CMakeProject.command("--install", objects, config, "--prefix", stage.getAbsolutePath()), Map.of());
                 return new LibraryArchive(List.of(new ArchiveInput(stage))).write(jar);
             });
         });

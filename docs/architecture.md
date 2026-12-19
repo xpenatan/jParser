@@ -142,7 +142,7 @@ library.cpp(cpp -> {
         s.staticLibrary();
         s.sharedLibrary();
     });
-    cpp.windows();
+    cpp.windows(w -> w.cmake("-DCMAKE_BUILD_TYPE=Release"));
     cpp.linux();
     cpp.macos();
     cpp.android(t -> t.staticLibrary());
@@ -482,7 +482,7 @@ jParser {
             sharedLibrary()
         }
 
-        windows {}
+        windows { cmake("-DCMAKE_BUILD_TYPE=Release") }
         linux {}
         macos {}
 
@@ -526,7 +526,7 @@ The [TestLib Gradle builder](../examples/TestLib/lib/builder/build.gradle.kts) d
 | `cpp` | Both linkages on desktop, static on Android, iOS and web |
 | `web` | One Java adapter and the native Wasm library with any required JavaScript glue |
 
-Each scope accepts `define`, `cFlags`, `cppFlags`, `linkerFlags`, `cppStandard`, `addCppSource`, `cppInclude` and `cppExclude`. Pass one toolchain argument per string. Flags accumulate from outer to inner scope. The most specific definition or C++ language standard wins. Static SDKs can carry linker flags for the final application. TestLib requires C++20 for its three-way comparison.
+Each scope accepts `define`, `cFlags`, `cppFlags`, `linkerFlags`, `cppStandard`, `addCppSource`, `cppInclude` and `cppExclude`. Pass one toolchain argument per string. Flags accumulate from outer to inner scope. The most specific definition or C++ language standard wins. Static SDKs can carry linker flags for the final application. TestLib requires C++20 for its three-way comparison. SharedLib’s reader and writer declare C++17 because the generated dependency check uses `std::string_view`. The examples select Release for Windows C++ libraries to match the C runtime of the jNative launchers. Their unnamed JNI and FFM blocks leave the build type to the toolchain.
 
 Use `plan.describe()` in the Java Builder to inspect the plan for the current host. The `shared {}` block supplies defaults and creates no tasks of its own. Configure platform and variant options inside the corresponding binding blocks. The SDK rejects ambiguous combinations and unsupported linkages such as `cpp.web.sharedLibrary()`.
 
@@ -556,6 +556,70 @@ var install = plan.buildNative(target, plan.generateBindings(), List.of());
 ```
 
 On Windows x64, this produces a separate install under `jParser/jni_fast_math/shared` in the builder output directory. The native classifier is `windows-x86_64-fast_math`. All JNI blocks use the same generated Java binding.
+
+### Native debug symbols
+
+When a setting is absent from every scope, the toolchain chooses the build type, C++ standard and debug information. This applies to JNI, FFM, C++ and web, including static archives. Neither a block name nor a CMake build type selects a jParser symbol policy. For example, `cmake("-DCMAKE_BUILD_TYPE=Release")` requests Release with the toolchain’s own symbol settings.
+
+`request.build().getConfiguration()` is empty when the build type is unspecified. The installed `sdk.properties` records the configuration CMake actually built. A single-configuration generator can legitimately leave this empty. Configuration and compiler errors fail the build.
+
+| Setting | Result |
+| --- | --- |
+| `debugSymbols(false)` | Disable native debug info for C, C++ and the binding link. Keep the exports and relocation symbols required to load or link the library. |
+| `debugSymbols(true)` | Generate native debug info. MSVC uses embedded information in objects and a separate PDB for a DLL. A macOS shared library gets a dSYM bundle. |
+| `customDebugSymbols()` | Cancel an inherited symbol setting. As with an unset policy, jParser adds no symbol flags, stripping or sidecar installation. |
+
+The most specific setting wins. Library-wide `shared` applies first, followed by the backend's defaults and the selected platform. A direct `web` block configures the browser binding. The `web` block inside `cpp` configures the C++ static library for Emscripten.
+
+For example, keep symbols for desktop JNI, disable them on Android and request only line tables for iOS with Clang.
+
+```kotlin
+jParser {
+    shared { debugSymbols(true) }
+    jni {
+        windows {}
+        linux {}
+        macos {}
+        android { debugSymbols(false) }
+    }
+    cpp {
+        shared { debugSymbols(false) }
+        linux {}
+        ios {
+            customDebugSymbols()
+            cFlags("-gline-tables-only")
+            cppFlags("-gline-tables-only")
+        }
+    }
+}
+```
+
+The Java Builder accepts the same settings.
+
+```java
+library.shared(s -> s.debugSymbols(true));
+library.jni(jni -> {
+    jni.windows();
+    jni.linux();
+    jni.macos();
+    jni.android(a -> a.debugSymbols(false));
+});
+library.cpp(cpp -> {
+    cpp.shared(s -> s.debugSymbols(false));
+    cpp.linux();
+    cpp.ios(ios -> {
+        ios.customDebugSymbols();
+        ios.cFlags("-gline-tables-only");
+        ios.cppFlags("-gline-tables-only");
+    });
+});
+```
+
+Use `request.build().getDebugSymbols()` to inspect the resolved policy. `TOOLCHAIN` means jParser leaves symbol handling to your tools. Combine `cFlags`, `cppFlags`, `linkerFlags` and `cmake` as needed. Ordinary flags still accumulate. Put toolchain-specific flags in the relevant platform block.
+
+For managed builds, look for separate PDB or dSYM files in `symbols/` under the native install directory, for example `build/jParser/jni_debug/shared/symbols/` for TestLib. The runtime classifier keeps its normal binary layout. Static library objects carry their own debug information. The final application controls its own link and symbol packaging. Imported prebuilt files are left intact.
+
+### Exporting CMake projects
 
 **Generate CMake without compiling.** Call `library.generateCMake(NativeVariant.STATIC)` from Java or run the named Gradle task below. Gradle writes `examples/TestLib/lib/builder/build/cmake/static/CMakeLists.txt` and `CMakePresets.json`. Java writes `cmake/<variant>/` under the Builder's configured output directory. The project references native sources and generated bindings in the current checkout. Regenerate it after moving the checkout or changing the Builder settings.
 

@@ -36,7 +36,7 @@ final class GameSdk {
             var generators = new LinkedHashSet<String>();
             for (var sdk : sdks) {
                 generators.add(sdk.generator());
-                if (!sdk.configuration().equals(variant.getConfiguration())) {
+                if (!variant.getConfiguration().isEmpty() && !sdk.configuration().equals(variant.getConfiguration())) {
                     throw new IllegalArgumentException("Incompatible " + sdk.name() + " SDK: expected " + variant.getConfiguration() + " but got " + sdk.configuration());
                 }
                 if (!sdk.abi().equals(api.get(sdk.name()).getProperty("abi"))) {

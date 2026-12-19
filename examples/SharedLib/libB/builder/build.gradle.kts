@@ -6,6 +6,7 @@ jParser {
     shared {
         mavenGroup.set("example.shared")
         libName.set("writer")
+        cppStandard(17)
         cppSourcePath("src/main/cpp/source")
         packageName.set("demo.shared.writer")
         apiArtifact.set("writer-core")
@@ -50,7 +51,7 @@ jParser {
             staticLibrary()
             sharedLibrary()
         }
-        windows {}
+        windows { cmake("-DCMAKE_BUILD_TYPE=Release") }
         linux {}
         macos {}
         android { staticLibrary() }

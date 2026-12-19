@@ -35,6 +35,8 @@ public final class LibraryTargets {
 
         public void shared(Consumer<T> configure) { configure.accept(defaults); }
         public void cmake(String... arguments) { defaults.cmake(arguments); }
+        public void debugSymbols(boolean enabled) { defaults.debugSymbols(enabled); }
+        public void customDebugSymbols() { defaults.customDebugSymbols(); }
 
         final void select(String name, Consumer<T> configure) {
             configure.accept(targets.computeIfAbsent(name, key -> options.get()));

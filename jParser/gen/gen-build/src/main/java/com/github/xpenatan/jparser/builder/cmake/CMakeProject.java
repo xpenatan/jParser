@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,6 +13,13 @@ import java.util.Map;
 /** Renders a standalone CMake source tree with the same configuration used by the native build. */
 public final class CMakeProject {
     private CMakeProject() {}
+
+    public static List<String> command(String action, String objects, String configuration, String... options) {
+        var command = new ArrayList<>(List.of("cmake", action, objects));
+        if (!configuration.isEmpty()) command.addAll(List.of("--config", configuration));
+        command.addAll(List.of(options));
+        return command;
+    }
 
     public static String literal(String value) {
         String delimiter = "=";
@@ -34,8 +42,10 @@ public final class CMakeProject {
             if (name.equals("CMAKE_MAKE_PROGRAM")) preamble.append(" CACHE FILEPATH \"Native build tool\"");
             preamble.append(")\n");
         });
-        preamble.append("set(CMAKE_BUILD_TYPE ").append(configuration).append(")\n");
-        preamble.append("set(CMAKE_CONFIGURATION_TYPES ").append(configuration).append(")\n");
+        if (!configuration.isEmpty()) {
+            preamble.append("set(CMAKE_BUILD_TYPE ").append(configuration).append(")\n");
+            preamble.append("set(CMAKE_CONFIGURATION_TYPES ").append(configuration).append(")\n");
+        }
         if (settings.containsKey("JP_WEB_EXPORTS")) {
             preamble.append("""
                     if(NOT CMAKE_TOOLCHAIN_FILE)
@@ -66,7 +76,7 @@ public final class CMakeProject {
         var build = new LinkedHashMap<String, String>();
         build.put("name", "library");
         build.put("configurePreset", "library");
-        build.put("configuration", configuration);
+        if (!configuration.isEmpty()) build.put("configuration", configuration);
         var presets = new LinkedHashMap<String, Object>();
         presets.put("version", 3);
         presets.put("configurePresets", List.of(configure));

@@ -91,7 +91,8 @@ public final class NativeSdkArchives {
             }
         }
         String version = info.getProperty("compilerVersion", "");
-        if (!version.matches("[0-9]+(\\.[0-9]+)*") || List.of("abi", "compiler", "crt", "configuration").stream()
+        if (!version.matches("[0-9]+(\\.[0-9]+)*") || !info.containsKey("configuration")
+                || List.of("abi", "compiler", "crt").stream()
                 .anyMatch(key -> info.getProperty(key, "").isEmpty())) {
             throw new IOException("Incomplete ABI or compiler metadata for " + name + " " + platform + "/" + linkage + " in " + archive);
         }

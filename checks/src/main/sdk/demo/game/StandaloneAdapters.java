@@ -36,7 +36,8 @@ public final class StandaloneAdapters {
             if (!mode.equals(plan.request(host, null).build().getConfiguration())) throw new AssertionError(host);
         }
         Files.write(output.toPath().resolve("plan.txt"), plan.describe());
-        File shared = library.buildNative(NativeVariant.SHARED);
+        var jni = plan.require(LibraryBackend.JNI, Builder.hostPlatform().split("-")[0], NativeVariant.SHARED);
+        File shared = plan.buildNative(jni, plan.generateBindings(), List.of());
         LibraryArtifacts artifacts = library.artifacts();
         File desktopRuntime = artifacts.desktopRuntime(shared).write(new File(output, "testlib-runtime.jar"));
         var game = Builder.game(List.of(new File(output, "core.jar")));

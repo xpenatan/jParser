@@ -75,6 +75,11 @@ class LibraryPlanTest {
         assertTrue(plan.describe().stream().anyMatch(line -> line.startsWith("archive counter-cpp:web-static ")));
         assertFalse(Files.exists(root.resolve("builder/build")));
         assertEquals(Set.of(JNI, FFM, CPP, LibraryBackend.WEB), plan.bindings().backends());
+        for (var request : plan.requests()) {
+            boolean debug = request.variant() == SHARED_DEBUG || request.variant() == STATIC_DEBUG;
+            assertEquals(debug ? "Debug" : "", request.build().getConfiguration(), request::label);
+            assertEquals(DebugSymbols.TOOLCHAIN, request.build().getDebugSymbols(), request::label);
+        }
         assertEquals("wasm", plan.request(plan.require(LibraryBackend.WEB, "web", WEB), null).classifier(LibraryBackend.WEB));
         var tasks = plan.requests().stream().map(LibraryPlan.Request::producerTask).toList();
         assertEquals(tasks.size(), Set.copyOf(tasks).size());
@@ -117,9 +122,12 @@ class LibraryPlanTest {
         var release = plan.request(plan.require(JNI, "release", os, SHARED), null);
         var android = plan.request(plan.require(JNI, "release", "android", SHARED), "arm64-v8a");
         assertEquals(Set.of(JNI), plan.bindings().backends());
-        assertEquals("Release", debug.build().getConfiguration());
+        assertEquals("", debug.build().getConfiguration());
         assertEquals("Debug", release.build().getConfiguration());
         assertEquals("RelWithDebInfo", android.build().getConfiguration());
+        assertEquals(DebugSymbols.TOOLCHAIN, debug.build().getDebugSymbols());
+        assertEquals(DebugSymbols.TOOLCHAIN, release.build().getDebugSymbols());
+        assertEquals(DebugSymbols.TOOLCHAIN, android.build().getDebugSymbols());
         assertEquals("red", android.build().getCmakeDefinitions().get("COLOR"));
         assertEquals("green", release.build().getCmakeDefinitions().get("COLOR"));
         assertEquals("blue", debug.build().getCmakeDefinitions().get("COLOR"));
@@ -137,9 +145,18 @@ class LibraryPlanTest {
             var project = request.project().toPath();
             var cmake = Files.readString(project.resolve("CMakeLists.txt"));
             assertEquals(request == release, cmake.contains("TRACE=1"));
-            assertTrue(cmake.contains("set(CMAKE_BUILD_TYPE " + request.build().getConfiguration() + ")"));
+            assertFalse(cmake.contains("set(JP_DEBUG_SYMBOLS "));
+            assertFalse(cmake.contains("set(CMAKE_CXX_STANDARD "));
+            assertFalse(cmake.contains("set(CMAKE_CXX_STANDARD_REQUIRED "));
             var preset = Files.readString(project.resolve("CMakePresets.json"));
-            assertTrue(preset.contains("\"configuration\": \"" + request.build().getConfiguration() + "\""));
+            if (request == debug) {
+                assertFalse(cmake.contains("set(CMAKE_BUILD_TYPE "));
+                assertFalse(cmake.contains("set(CMAKE_CONFIGURATION_TYPES "));
+                assertFalse(preset.contains("\"configuration\""));
+            } else {
+                assertTrue(cmake.contains("set(CMAKE_BUILD_TYPE Debug)"));
+                assertTrue(preset.contains("\"configuration\": \"Debug\""));
+            }
             assertTrue(preset.contains("\"COLOR\": \"" + request.build().getCmakeDefinitions().get("COLOR") + "\""));
         }
     }
@@ -207,6 +224,66 @@ class LibraryPlanTest {
     }
 
     @Test
+    void symbolOverridesAreIndependentOfConfigurationAndBlockOrder() throws Exception {
+        var sdk = library()
+                .jni(j -> {
+                    j.android(a -> a.debugSymbols(false));
+                    j.windows(); j.linux(); j.macos();
+                })
+                .ffm(f -> {
+                    f.shared(o -> o.debugSymbols(false));
+                    f.windows(); f.linux(); f.macos();
+                })
+                .cpp(c -> {
+                    c.ios(o -> o.debugSymbols(true));
+                    c.android(); c.web();
+                    c.shared(o -> o.debugSymbols(false));
+                })
+                .web(w -> w.customDebugSymbols())
+                .shared(s -> s.debugSymbols(true));
+        var plan = sdk.plan();
+        String os = Builder.hostPlatform().split("-")[0];
+        var jni = plan.request(plan.require(JNI, os, SHARED), null);
+        var ffm = plan.request(plan.require(FFM, os, SHARED), null);
+        assertEquals(DebugSymbols.FULL, jni.build().getDebugSymbols());
+        assertEquals(DebugSymbols.NONE, ffm.build().getDebugSymbols());
+        assertNotEquals(jni.install(), ffm.install());
+        assertNotEquals(jni.producerTask(), ffm.producerTask());
+        assertEquals(DebugSymbols.NONE, plan.request(plan.require(JNI, "android", SHARED), "arm64-v8a").build().getDebugSymbols());
+        assertEquals(DebugSymbols.NONE, plan.request(plan.require(CPP, "android", STATIC), "x86_64").build().getDebugSymbols());
+        assertEquals(DebugSymbols.FULL, plan.request(plan.require(CPP, "ios", STATIC), "arm64").build().getDebugSymbols());
+        assertEquals(DebugSymbols.NONE, plan.request(plan.require(CPP, "web", WEB_STATIC), null).build().getDebugSymbols());
+        assertEquals(DebugSymbols.TOOLCHAIN, plan.request(plan.require(LibraryBackend.WEB, "web", WEB), null).build().getDebugSymbols());
+        assertEquals("", jni.build().getConfiguration());
+        assertTrue(plan.describe().stream().anyMatch(line -> line.contains("debugSymbols=TOOLCHAIN")));
+    }
+
+    @Test
+    void customSymbolsUseTheRequestedCompilerAndLinkerOptions() throws Exception {
+        var sdk = library().debugSymbols(false).cpp(c -> {
+            c.debugSymbols(true);
+            c.ios(o -> {
+                o.customDebugSymbols();
+                o.cFlags("-gline-tables-only");
+                o.cppFlags("-gdwarf-4");
+                o.linkerFlags("-Wl,-map,library.map");
+            });
+        });
+        var plan = sdk.plan();
+        var request = plan.request(plan.require(CPP, "ios", STATIC), "arm64");
+        var build = request.build();
+        assertEquals(DebugSymbols.TOOLCHAIN, build.getDebugSymbols());
+        build.generateCMake(sdk.getDirectory(), plan.generateBindings(), List.of(), request.project());
+        String cmake = Files.readString(request.project().toPath().resolve("CMakeLists.txt"));
+        assertFalse(cmake.contains("set(JP_DEBUG_SYMBOLS "));
+        assertTrue(cmake.contains("list(APPEND jp_c_flags [=[-gline-tables-only]=])"));
+        assertTrue(cmake.contains("list(APPEND jp_cxx_flags [=[-gdwarf-4]=])"));
+        assertTrue(cmake.contains("add_link_options([=[-Wl,-map,library.map]=])"));
+        assertEquals(DebugSymbols.TOOLCHAIN, library().customDebugSymbols().nativeBuild(SHARED).getDebugSymbols());
+        assertEquals(DebugSymbols.NONE, library().debugSymbols(false).nativeBuild(SHARED_DEBUG).getDebugSymbols());
+    }
+
+    @Test
     void defaultsAndErrorsAreScoped() throws Exception {
         var sdk = library().shared(b -> b.define("VERSION", "1"));
         assertTrue(sdk.plan().requests().isEmpty());
@@ -268,8 +345,8 @@ class LibraryPlanTest {
     }
 
     @Test
-    void reportsThreeWayComparisonAtTheDeclarationUnlessCpp20IsSelected() throws Exception {
-        var sdk = library().cpp(c -> { c.windows(); c.linux(); c.macos(); });
+    void reportsThreeWayComparisonWhenAnIncompatibleStandardIsSelected() throws Exception {
+        var sdk = library().cppStandard(17).cpp(c -> { c.windows(); c.linux(); c.macos(); });
         Files.writeString(root.resolve("builder/src/main/cpp/counter.idl"), """
                 interface Counter {
                     void Counter(long value);

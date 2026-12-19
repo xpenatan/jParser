@@ -80,6 +80,10 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
 
             // The first build does not even register another binding module.
             verify("only-jni", "jni", "jni { $os {} }", "jni_build")
+            val implicit = directory.resolve("builder/build/jParser/shared/sdk.properties")
+                .readLines().single { it.startsWith("configuration=") }.substringAfter('=')
+            val project = directory.resolve("builder/build/cmake/shared/CMakeLists.txt").readText()
+            check("set(CMAKE_BUILD_TYPE " !in project && "set(JP_DEBUG_SYMBOLS " !in project)
             handwritten.writeText("package demo.manual; class User {}\n")
             verify("only-ffm", "ffm", "ffm { $os {} }", "ffm_build")
             check(handwritten.readText().contains("class User"))
@@ -99,14 +103,19 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             val script = directory.resolve("builder/build.gradle.kts")
             val options = """cmake("-DCMAKE_BUILD_TYPE=Debug", "-DJPAR_TEST_TOGGLE=ON")"""
             val blocks = shared + """
+                shared { debugSymbols(true) }
                 jni("debug") {
                     $os {}
                 }
                 jni("release") {
                     $options
-                    $os { define("NAMED_BLOCK", "1") }
+                    $os {
+                        define("NAMED_BLOCK", "1")
+                        debugSymbols(false)
+                    }
                 }
                 jni("fastMath") {
+                    shared { customDebugSymbols() }
                     $os { cmake("-DCMAKE_BUILD_TYPE=Release") }
                 }
             }
@@ -117,10 +126,17 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             directory.parentFile.resolve("named-jni.log").writeText(named)
             check(named.lineSequence().count { it.startsWith("> Task :builder:api_generate_sources") } == 1)
             check(named.lineSequence().count { it.startsWith("> Task :bindings:jni:compileJava") } == 1)
-            for ((name, config) in mapOf("debug" to "Release", "release" to "Debug", "fast_math" to "Release")) {
+            for ((name, config) in mapOf("debug" to implicit, "release" to "Debug", "fast_math" to "Release")) {
                 val root = directory.resolve("builder/build")
                 val cmake = root.resolve("cmake/jni_${name}/shared/CMakeLists.txt").readText()
                 check(("NAMED_BLOCK=1" in cmake) == (name == "release"))
+                val symbols = mapOf("debug" to "FULL", "release" to "NONE")[name]
+                if (symbols == null) check("set(JP_DEBUG_SYMBOLS " !in cmake)
+                else check("set(JP_DEBUG_SYMBOLS [=[$symbols]=])" in cmake) { "Wrong symbol settings for $name" }
+                if (windows) {
+                    val pdb = root.resolve("jParser/jni_${name}/shared/symbols/manual.pdb")
+                    check(pdb.isFile == (symbols == "FULL")) { "Unexpected PDB selection for $name" }
+                }
                 val sdk = root.resolve("jParser/jni_${name}/shared/sdk.properties")
                 check("configuration=$config" in sdk.readLines()) { "Unexpected CMake configuration for $name" }
                 val classifier = "${Builder.hostPlatform()}-$name"
@@ -131,12 +147,17 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
                     check(jar.manifest.mainAttributes.getValue("JParser-Classifier") == "manual-jni:$classifier")
                 }
             }
+            // Changing only the symbol policy must reconfigure and replace the previous install.
+            script.writeText(blocks.replace("debugSymbols(true)", "debugSymbols(false)"))
+            val noSymbols = command(directory, gradleCommand(":builder:jni_debug_build") + "--console=plain")
+            check(noSymbols.lineSequence().any { it.trim() == "> Task :builder:jni_debug_compile_shared" })
+            check(!directory.resolve("builder/build/jParser/jni_debug/shared/symbols").exists())
             val cache = directory.resolve("builder/build/tmp/native/jni_release/shared/objects/CMakeCache.txt")
             check("JPAR_TEST_TOGGLE:" in cache.readText())
             script.writeText(blocks.replace(options, ""))
             val rebuilt = command(directory, gradleCommand(":builder:jni_release_build") + "--console=plain")
             check("JPAR_TEST_TOGGLE:" !in cache.readText())
-            check("configuration=Release" in directory.resolve("builder/build/jParser/jni_release/shared/sdk.properties").readLines())
+            check("configuration=$implicit" in directory.resolve("builder/build/jParser/jni_release/shared/sdk.properties").readLines())
             check(":builder:jni_debug_compile_shared" !in rebuilt && ":builder:jni_fast_math_compile_shared" !in rebuilt)
             logger.lifecycle("ManualLib independent named JNI builds pass")
 

@@ -32,7 +32,7 @@ For TestLib on Windows x64, the builder reads these files relative to `examples/
 
 | Binding | Native inputs |
 |---|---|
-| Default JNI and FFM | `builder/build/jParser/shared/bin/testlib.dll`. |
+| Default JNI and FFM | `builder/build/jParser/jni-shared/bin/testlib.dll`. |
 | Named JNI builds | `builder/build/jParser/jni_debug/shared/bin/testlib.dll` and `builder/build/jParser/jni_release/shared/bin/testlib.dll`. |
 | Web Wasm | `bindings/web/build/emscripten/web_wasm/lib/testlib.js` and `testlib.wasm` in the same directory. |
 | C++ | The installed contents of `builder/build/jParser/static/` for the static classifier, or `builder/build/jParser/shared/bin/testlib.dll` for the shared classifier. |
