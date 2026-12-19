@@ -115,9 +115,9 @@ public final class LibraryPlan {
         public NativeVariant variant() { return build.getVariant(); }
         public boolean mobile() { return MobileToolchain.mobile(platform()); }
 
-        /** A native build shared across bindings has one producer, independent of declaration order. */
+        /** Identical native inputs use one of the selected backends, in stable enum order. */
         public String taskName(String action) {
-            String block = backends.size() == 1 ? backends.iterator().next().getDirectory() : "shared";
+            String block = EnumSet.copyOf(backends).iterator().next().getDirectory();
             if (!blockName.isEmpty()) block += "_" + blockName;
             String target = mobile() || variant() == NativeVariant.WEB_STATIC ? "_" + platform().replace('-', '_') : "";
             String output = switch (variant()) {

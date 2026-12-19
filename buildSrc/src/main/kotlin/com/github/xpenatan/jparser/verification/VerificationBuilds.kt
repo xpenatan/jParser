@@ -17,7 +17,6 @@ class VerificationBuilds(private val plugin: Project) {
     val toolsRepo = output.resolve("snapshot-deploy")
     val exampleRepo = output.resolve("testlib-repo")
     val snapshot = plugin.version.toString()
-    val testlibSdk = ":examples:TestLib:lib:builder:shared_stage_native_sdk"
     val windows = System.getProperty("os.name").startsWith("Windows")
     val mac = System.getProperty("os.name").startsWith("Mac")
     val nativeName = System.mapLibraryName("testlib")

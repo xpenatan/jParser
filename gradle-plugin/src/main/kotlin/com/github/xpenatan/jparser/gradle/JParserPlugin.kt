@@ -11,7 +11,6 @@ import java.io.File
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.Task
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.attributes.Category
 import org.gradle.api.attributes.LibraryElements
@@ -56,15 +55,8 @@ private fun Project.configureLibrary(binding: JParserExtension) {
     val core = binding.libraryModule(binding.moduleCoreSuffix.get())
     val coreJava = core.layout.projectDirectory.dir("src/main/java")
     val adapterRoots = selection.sources()
-    tasks.register("shared_describe_bindings") {
-        group = "jParser"
-        description = "Show the SDK's selected targets, native inputs and classified outputs."
-        val lines = plan.describe()
-        doLast { lines.forEach { logger.lifecycle(it) } }
-    }
-    val generate = tasks.register<GenerateBindings>("shared_generate_bindings") {
-        group = "jParser"
-        description = "Generates the common API and all enabled binding sources without compiling them."
+    // A single internal producer owns the API and adapter trees, including stale source cleanup.
+    val generate = tasks.register<GenerateBindings>("api_generate_sources") {
         request.set(selection)
         classifiers.set(plan.classifiers())
         for (backend in LibraryBackend.values()) {
@@ -131,7 +123,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         }
     }
 
-    fun sourcesJar(part: String, contents: Jar.() -> Unit) = tasks.register<Jar>(if (part == "api") "shared_api_sources_jar" else "${part}_sources_jar") {
+    fun sourcesJar(part: String, contents: Jar.() -> Unit) = tasks.register<Jar>("${part}_sources_jar") {
         archiveBaseName.set("$id-$part")
         archiveClassifier.set("sources")
         contents()
@@ -141,13 +133,13 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         dependsOn(generate)
         from(api.allSource)
     })
-    val recipeJar = tasks.register<Jar>("shared_recipe_jar") {
+    val recipeJar = tasks.register<Jar>("recipe_jar") {
         archiveBaseName.set(reference.recipeArtifact)
         dependsOn(generate)
         includeArchive(artifacts.get().recipe())
     }
     publishArtifact("recipe", reference.recipeArtifact, recipeJar)
-    val headersJar = tasks.register<Jar>("shared_headers_jar") {
+    val headersJar = tasks.register<Jar>("headers_jar") {
         archiveBaseName.set("$id-headers")
         dependsOn(generate)
         includeArchive(artifacts.get().headers())
@@ -352,7 +344,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         tasks.named("clean") { dependsOn(cleanSources) }
         if (owner != builder) owner.tasks.named("clean") { dependsOn(cleanSources) }
     }
-    cleanBindings(core, "shared", coreJava.asFile)
+    cleanBindings(core, "api", coreJava.asFile)
     for ((backend, root) in adapterRoots) cleanBindings(binding.adapterModule(backend), backend.directory, root)
 
     // Publish the desktop runtime separately from the Java binding classes.
@@ -361,7 +353,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         val name = if (debug) "runtimeDesktopDebug" else "runtimeDesktop"
         val artifact = "$id-runtime-$platform" + if (debug) "-debug" else ""
         val build = nativeTasks[mode.taskSuffix] ?: continue
-        val runtime = tasks.register<Jar>("shared_${name.taskSuffix()}_jar") {
+        val runtime = tasks.register<Jar>("${name.taskSuffix()}_jar") {
             archiveBaseName.set(artifact)
             dependsOn(build)
             includeArchive(artifacts.get().desktopRuntime(build.get().destination.get().asFile))
@@ -370,34 +362,30 @@ private fun Project.configureLibrary(binding: JParserExtension) {
         publishArtifact(name, artifact, runtime, requires)
     }
     core.tasks.named<JavaCompile>("compileJava") { options.release.set(LibraryArtifacts.API_RELEASE) }
-    tasks.register<CheckBindings>("shared_verify_binding_headings") {
-        generated.set(output)
-        adapterSources.set(adapterRoots)
-        for (backend in backends) publishedSources.from(tasks.named<Jar>("${backend.directory}_sources_jar").flatMap { it.archiveFile })
-    }
 
     val published = extensions.getByType<PublishingExtension>().publications.names
-    val stages = mutableListOf<TaskProvider<Task>>()
     fun stage(name: String, publications: List<String>) {
         val enabled = publications.filter { it in published }
         if (enabled.none { it !in listOf("api", "headers", "recipe") }) return
-        stages += tasks.register(name) {
+        tasks.register(name) {
             group = "publishing"
             dependsOn(enabled.map { "publish${it.replaceFirstChar(Char::uppercaseChar)}PublicationToStagingRepository" })
         }
     }
-    for (mode in listOf("Static", "Shared", "StaticDebug", "SharedDebug", "WebStatic")) {
-        stage("shared_stage_native_${mode.taskSuffix()}", listOf("api", "recipe", "headers", "native$mode"))
-    }
     if (LibraryBackend.JNI in backends) stage("jni_stage", listOf("api", "jni", "runtimeDesktop", "nativeShared"))
     if (LibraryBackend.FFM in backends) stage("ffm_stage", listOf("api", "ffm", "runtimeDesktop", "nativeShared"))
     if (LibraryBackend.WEB in backends) stage("web_stage", listOf("api", "web", "headers"))
-    stage("cpp_stage", listOf("api", "recipe", "cpp"))
-    val release = listOf("api", "recipe", "headers", "nativeStatic", "nativeShared")
-    stage("shared_stage_native_release_sdk", release)
-    stage("shared_stage_native_sdk", release + listOf("nativeStaticDebug", "nativeSharedDebug", "runtimeDesktopDebug"))
-    tasks.register("shared_stage_library") {
-        group = "publishing"
-        dependsOn(stages)
+    if (LibraryBackend.CPP in backends) {
+        stage("cpp_stage", listOf("api", "recipe", "cpp"))
+        for (request in plan.requests()) {
+            if (LibraryBackend.CPP !in request.backends() || request.blockName().isNotEmpty() || request.mobile()) continue
+            val name = when (request.variant()) {
+                NativeVariant.STATIC -> "cpp_stage_static"
+                NativeVariant.SHARED -> "cpp_stage_shared"
+                NativeVariant.WEB_STATIC -> "cpp_web_stage_static"
+                else -> continue
+            }
+            stage(name, listOf("api", "recipe", "headers", "native${request.label()}"))
+        }
     }
 }

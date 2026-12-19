@@ -193,8 +193,8 @@ Desktop consumers can depend directly on the host’s desktop JNI or FFM coordin
 .\gradlew.bat :examples:TestLib:lib:builder:jni_stage
 .\gradlew.bat :examples:TestLib:lib:builder:ffm_stage
 .\gradlew.bat :examples:TestLib:lib:builder:web_stage
-.\gradlew.bat :examples:TestLib:lib:builder:shared_stage_native_static
-.\gradlew.bat :examples:TestLib:lib:builder:shared_stage_native_web_static
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_stage_static
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_web_stage_static
 ```
 
 Run `:verifyExamples` for the per-library game paths, `:gradle-plugin:verifyCombinedNatives` for the combined desktop runs and `:gradle-plugin:verifyPublishedNativePackaging` for an independent game consuming staged Maven artifacts. The included-build check runs TestLib from source and inspects its installed application distribution. The browser checks load each native distribution and repeat the run with a missing payload to exercise error reporting. On desktop TestLib also exercises callbacks, exceptions and data transfer.

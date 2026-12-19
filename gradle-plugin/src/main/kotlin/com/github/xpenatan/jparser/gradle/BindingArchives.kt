@@ -11,7 +11,7 @@ import org.gradle.kotlin.dsl.register
 // Publication and included-build identifiers retain their Gradle and Maven names.
 internal fun String.taskSuffix() = replace(Regex("([a-z0-9])([A-Z])"), "$1_$2").replace('-', '_').lowercase()
 
-internal fun sourceBundleTask(part: String) = "shared_bundle_${part.taskSuffix()}"
+internal fun sourceBundleTask(part: String) = "${part.taskSuffix()}_bundle"
 
 internal fun Jar.includeArchive(archive: LibraryArchive) {
     manifest.attributes(archive.manifestAttributes)

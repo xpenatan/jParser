@@ -26,7 +26,8 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
             exclude("build/**", "buildSrc/build/**", "**/.gradle/**", "**/.kotlin/**", "**/.git/**", "**/.idea/**")
         }
         val libraryModules = listOf("base", "builder", "core", "bindings:jni", "bindings:ffm", "bindings:web", "bindings:cpp")
-        val libraryPaths = project(":examples").subprojects.filter { it.name == "builder" }.flatMap { builder ->
+        val builders = project(":examples").subprojects.filter { it.name == "builder" }
+        val libraryPaths = builders.flatMap { builder ->
             libraryModules.map { "${builder.parent!!.path}:$it" }
         }
         // Core and the generated binding modules should expose the same standard Java lifecycle.
@@ -34,7 +35,10 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
             val core = rootProject.project(path.substringBefore(":bindings:") + ":core")
             rootProject.project(path).tasks.names - core.tasks.names
         }.filterValues { it.isNotEmpty() }
-        val libraryPlatforms = project(":examples").subprojects.filter { it.name == "builder" }.map { it.parent!!.file("platform") }
+        val sharedTasks = builders.flatMap { builder ->
+            builder.tasks.names.filter { it.startsWith("shared_") }.map { "${builder.path}:$it" }
+        }
+        val libraryPlatforms = builders.map { it.parent!!.file("platform") }
         val launcherPaths = exampleGames.flatMap { example ->
             listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "android:jni", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
         }
@@ -82,6 +86,7 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
             check(exampleTests.isEmpty) { "Exercise examples through their main launchers. Found example test sources: ${exampleTests.files}" }
             check(repeatedNames.isEmpty()) { "Example modules repeat a parent name: ${repeatedNames.joinToString()}" }
             check(bindingTasks.isEmpty()) { "Register binding tasks in the library builder. Found $bindingTasks" }
+            check(sharedTasks.isEmpty()) { "The shared block only supplies defaults. Found $sharedTasks" }
             for ((projectPath, script) in required) {
                 val expected = rootDir.resolve(projectPath.drop(1).replace(':', '/')).resolve("build.gradle.kts")
                 check(script.isFile && script == expected) { "$projectPath must use $expected" }

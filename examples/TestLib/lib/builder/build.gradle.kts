@@ -76,12 +76,3 @@ jParser {
 dependencies {
     implementation("com.github.xpenatan.jParser:gen-build-tool:${jParser.toolVersion}")
 }
-
-tasks.register<JavaExec>("shared_build_with_sdk") {
-    group = "jParser"
-    description = "Runs TestLib's standalone Java Builder and assembles its static SDK."
-    classpath = sourceSets.main.get().runtimeClasspath
-    mainClass.set("demo.testlib.build.BuildLib")
-    workingDir(projectDir)
-    args(providers.gradleProperty("testlibEngine").map { listOf(it) }.orElse(emptyList()).get())
-}

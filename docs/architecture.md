@@ -298,7 +298,7 @@ Each binding module applies only `java-library`. The builder plugin configures J
 
 A desktop JNI launcher can declare `implementation(project(":lib:bindings:jni"))` or `implementation("example.testlib:testlib-jni:0.1.0")`. The consumer plugin selects the Java binding and host native classifier at runtime. Combined launches select the Java binding and the game binary. Each library in a multi-library source build should have a distinct Gradle group.
 
-A library can also apply the plugin in one Gradle project. In that layout `:shared_generate_bindings` writes the same outputs, `:jar` packages the portable API and `:jni_jar`, `:ffm_jar`, `:web_jar` and `:cpp_jar` package the adapters. Separate target projects are an authoring choice. A library with several public modules can set `apiArtifact` to its existing Maven artifact name. The Gradle builder uses `project.group` as its default Maven group and falls back to the Java package when the group is empty.
+A library can also apply the plugin in one Gradle project. In that layout each backend build generates its inputs automatically. `:jar` packages the portable API and `:jni_jar`, `:ffm_jar`, `:web_jar` and `:cpp_jar` package the adapters. Separate target projects are an authoring choice. A library with several public modules can set `apiArtifact` to its existing Maven artifact name. The Gradle builder uses `project.group` as its default Maven group and falls back to the Java package when the group is empty.
 
 ### The example game
 
@@ -528,7 +528,7 @@ The [TestLib Gradle builder](../examples/TestLib/lib/builder/build.gradle.kts) d
 
 Each scope accepts `define`, `cFlags`, `cppFlags`, `linkerFlags`, `cppStandard`, `addCppSource`, `cppInclude` and `cppExclude`. Pass one toolchain argument per string. Flags accumulate from outer to inner scope. The most specific definition or C++ language standard wins. Static SDKs can carry linker flags for the final application. TestLib requires C++20 for its three-way comparison.
 
-Run `:examples:TestLib:lib:builder:shared_describe_bindings` to see the plan for the current host. Configure platform and variant options inside the corresponding binding blocks. The SDK rejects ambiguous combinations and unsupported linkages such as `cpp.web.sharedLibrary()`.
+Use `plan.describe()` in the Java Builder to inspect the plan for the current host. The `shared {}` block supplies defaults and creates no tasks of its own. Configure platform and variant options inside the corresponding binding blocks. The SDK rejects ambiguous combinations and unsupported linkages such as `cpp.web.sharedLibrary()`.
 
 **Named builds.** Each named `jni`, `ffm`, `cpp` or `web` block inherits library-wide settings and declares its own targets. Names become snake_case in tasks, directories and classifiers. For example, `jni("fastMath")` adds `jni_fast_math_build` for the chosen desktop host and `jni_fast_math_android_arm64_v8a_build` if it declares Android. Names must be unique within a backend after normalization. You can reuse a name across backends.
 
@@ -589,18 +589,17 @@ Java applications use `com.github.xpenatan.jparser.loader.JParserLibraryLoader`.
 
 `:verifyExamples` runs the three examples on desktop and in Chromium. The integration suite also starts FFM in a fresh JVM with an incomplete or incompatible SDK, checks the exit status and diagnostic, and tests a missing native library in the browser. JUnit covers the Java Builder SDK in `:jParser:gen:gen-build-tool:test`.
 
-`:examples:TestLib:lib:builder:shared_build_with_sdk` runs the Java `BuildLib` entry point. Pass `-PtestlibEngine=<installation>` for a prebuilt desktop engine, or supply the installation path as the first argument to `BuildLib.main`. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK and runs the Java entry points without Kotlin on the classpath. It compares the resolved targets, native inputs, archive entries, manifests and generated source trees with the Gradle build. `:gradle-plugin:verifyPrebuiltInputs` also runs the standalone builder using just TestLib's IDL and the prebuilt engine installation.
+Run [BuildLib](../examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) from `examples/TestLib/lib/builder` with the Java Builder SDK on the classpath. For a prebuilt desktop engine, pass the installation path to `BuildLib.main` or use `-PtestlibEngine=<installation>` with a Gradle backend build. `:gradle-plugin:verifyStandaloneBuilder` stages the Maven SDK and runs the Java entry points without Kotlin on the classpath. It compares the resolved targets, native inputs, archive entries, manifests and generated source trees with the Gradle build. `:gradle-plugin:verifyPrebuiltInputs` also runs the standalone builder using just TestLib's IDL and the prebuilt engine installation.
 
-Run one builder command from the checkout root for the desired output. Each build includes generation, Java compilation and native packaging. Use `shared_generate_bindings` for sources alone and `shared_stage_library` to stage the Maven publications.
+Run one builder command from the checkout root for the desired output. Each build includes generation, Java compilation and native packaging. Stage Maven publications with the corresponding `jni_stage`, `ffm_stage`, `cpp_stage` or `web_stage` task.
 
 ```powershell
-.\gradlew.bat :examples:TestLib:lib:builder:shared_generate_bindings
 .\gradlew.bat :examples:TestLib:lib:builder:jni_build
 .\gradlew.bat :examples:TestLib:lib:builder:ffm_build
 .\gradlew.bat :examples:TestLib:lib:builder:cpp_build
 .\gradlew.bat :examples:TestLib:lib:builder:web_build
 .\gradlew.bat :examples:TestLib:lib:builder:cpp_web_build
-.\gradlew.bat :examples:TestLib:lib:builder:shared_stage_library
+.\gradlew.bat :examples:TestLib:lib:builder:jni_stage
 ```
 
 Each launcher builds the library inputs it needs and runs the game in the same Gradle invocation.
@@ -616,7 +615,7 @@ Each launcher builds the library inputs it needs and runs the game in the same G
 
 The plugin integration tasks `:gradle-plugin:verifyIsolatedJNativeStatic` and `:gradle-plugin:verifyIsolatedJNativeShared` exercise static and shared native SDK linkage in a disposable consumer. [TestLib C++ launcher](../examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/CppMain.java)
 
-To stage all four SharedLib libraries, run `./gradlew -p examples/SharedLib shared_stage_library`. To stage just the core and label libraries, run `./gradlew :examples:SharedLib:libA:builder:shared_stage_library :examples:SharedLib:libD:builder:shared_stage_library`.
+To stage JNI for all four SharedLib libraries, run `./gradlew -p examples/SharedLib jni_stage`. To stage JNI for the core and label libraries only, run `./gradlew :examples:SharedLib:libA:builder:jni_stage :examples:SharedLib:libD:builder:jni_stage`.
 
 ## Binding
 

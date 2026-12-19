@@ -306,7 +306,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         dependsOn("verifySharedLibJNativeStatic")
         val extensions = mapOf("libB" to "writer", "libC" to "reader")
         for (module in extensions.keys) {
-            dependsOn(":examples:SharedLib:$module:builder:shared_compile_shared", ":examples:SharedLib:$module:builder:cpp_compile_static")
+            dependsOn(":examples:SharedLib:$module:builder:cpp_build")
         }
         doLast {
             for ((module, id) in extensions) {

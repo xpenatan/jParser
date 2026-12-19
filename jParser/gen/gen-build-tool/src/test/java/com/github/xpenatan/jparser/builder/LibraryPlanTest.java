@@ -78,14 +78,19 @@ class LibraryPlanTest {
         assertEquals("wasm", plan.request(plan.require(LibraryBackend.WEB, "web", WEB), null).classifier(LibraryBackend.WEB));
         var tasks = plan.requests().stream().map(LibraryPlan.Request::producerTask).toList();
         assertEquals(tasks.size(), Set.copyOf(tasks).size());
-        assertTrue(tasks.containsAll(List.of("shared_compile_shared", "cpp_compile_static", "cpp_web_compile_static",
+        assertTrue(tasks.stream().noneMatch(name -> name.startsWith("shared_")));
+        assertTrue(tasks.containsAll(List.of("jni_compile_shared", "cpp_compile_static", "cpp_web_compile_static",
                 "jni_android_arm64_v8a_compile_shared", "cpp_ios_simulator_x86_64_compile_static", "web_compile_wasm")));
         for (var backend : plan.bindings().backends()) {
             for (var payload : plan.payloads(backend)) assertTrue(tasks.contains(payload.producerTask()));
         }
         assertEquals(4, plan.requests().stream().filter(r -> r.mobile() && r.backends().contains(JNI)).count());
         assertEquals(3, plan.requests().stream().filter(r -> r.platform().startsWith("ios-")).count());
-        assertEquals(Set.of(JNI, FFM, CPP), plan.requests().stream().filter(r -> r.label().equals("Shared")).findFirst().orElseThrow().backends());
+        var merged = plan.requests().stream().filter(r -> r.label().equals("Shared")).findFirst().orElseThrow();
+        assertEquals(Set.of(JNI, FFM, CPP), merged.backends());
+        for (var backend : merged.backends()) {
+            assertTrue(plan.payloads(backend).stream().anyMatch(payload -> payload.producerTask().equals(merged.producerTask())));
+        }
         assertEquals("web-static", plan.request(plan.require(CPP, "web", WEB_STATIC), null).classifier(CPP));
         assertEquals("android-arm64-v8a", plan.request(plan.require(JNI, "android", SHARED), "arm64-v8a").platform());
         assertThrows(IllegalArgumentException.class, () -> plan.require(JNI, "ios", SHARED));

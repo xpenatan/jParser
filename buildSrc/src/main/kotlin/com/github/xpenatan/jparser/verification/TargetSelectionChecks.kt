@@ -1,6 +1,8 @@
 package com.github.xpenatan.jparser.verification
 
 import com.github.xpenatan.jparser.builder.Builder
+import com.github.xpenatan.jparser.builder.LibraryBindings
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import org.gradle.api.Project
 import java.util.jar.JarFile
 
@@ -27,12 +29,15 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
                 directory.resolve("settings.gradle.kts").writeText(settings)
                 directory.resolve("builder/build.gradle.kts").writeText(shared + "    $scope\n}\n")
                 val report = command(directory, gradleCommand(":builder:$build") +
-                    listOf(":builder:shared_verify_binding_headings", ":builder:tasks", "--all", "--console=plain"))
+                    listOf(":builder:${backend}_sources_jar", ":builder:tasks", "--all", "--console=plain"))
                 directory.parentFile.resolve("$name.log").writeText(report)
                 check(directory.resolve("core/src/main/java/demo/manual/MathLibrary.java").isFile)
                 val bindingJar = bindings.resolve("$backend/build/libs/manual-$backend-0.1.0.jar")
                 JarFile(bindingJar).use { check(it.getEntry("demo/manual/MathLibrary.class") != null) }
-                check(report.contains("> Task :builder:shared_generate_bindings"))
+                val sources = directory.resolve("builder/build/libs/manual-$backend-0.1.0-sources.jar")
+                val selected = LibraryBackend.values().single { it.directory == backend }
+                LibraryBindings.verify(generated, listOf(sources), mapOf(selected to bindings.resolve("$backend/src/main/java")))
+                check(report.lineSequence().none { it.startsWith("shared_") || ":builder:shared_" in it })
                 check(report.contains("> Task :builder:$build"))
                 check(!report.contains("> Task :builder:publish"))
                 val availableBuilds = report.lineSequence().map { it.substringBefore(" - ") }
@@ -110,7 +115,7 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             val named = command(directory, gradleCommand(":builder:jni_debug_build") +
                 listOf(":builder:jni_release_build", ":builder:jni_fast_math_build", ":builder:jni_stage", "--console=plain"))
             directory.parentFile.resolve("named-jni.log").writeText(named)
-            check(named.lineSequence().count { it.startsWith("> Task :builder:shared_generate_bindings") } == 1)
+            check(named.lineSequence().count { it.startsWith("> Task :builder:api_generate_sources") } == 1)
             check(named.lineSequence().count { it.startsWith("> Task :bindings:jni:compileJava") } == 1)
             for ((name, config) in mapOf("debug" to "Release", "release" to "Debug", "fast_math" to "Release")) {
                 val root = directory.resolve("builder/build")
@@ -140,7 +145,7 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             val invalid = runCatching { sdk.plan() }.exceptionOrNull()
             check(invalid is IllegalArgumentException && "cpp.web" in invalid.message.orEmpty())
             directory.resolve("builder/build.gradle.kts").writeText(shared + "    cpp { web { sharedLibrary() } }\n}\n")
-            val error = runCatching { command(directory, gradleCommand(":builder:shared_describe_bindings")) }.exceptionOrNull()
+            val error = runCatching { command(directory, gradleCommand(":builder:tasks")) }.exceptionOrNull()
             check(error is IllegalStateException && invalid.message!! in error.message.orEmpty()) {
                 "Gradle did not report the SDK error '${invalid.message}'. Received $error"
             }

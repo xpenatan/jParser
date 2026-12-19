@@ -47,7 +47,7 @@ jParser {
 
 An empty target block enables the target. Omit a target to skip it. `shared` sets defaults and enables nothing by itself. A local linkage choice replaces the inherited set, so these three C++ cross-compilation targets each produce just a static library. C++ defaults to static linking when neither scope specifies linkage.
 
-Use `:examples:TestLib:lib:builder:shared_describe_bindings` to see the planned targets, flags, dependencies and archives. Desktop compilation uses the host OS. Cross-compilers are needed only for tasks that build their targets.
+`shared {}` supplies defaults. Each backend block adds its own build tasks. Use `./gradlew :examples:TestLib:lib:builder:tasks --group jParser` to list the host and web builds. Desktop compilation uses the host OS. Cross-compilers are needed only for tasks that build their targets.
 
 `web {}` generates a Java browser binding backed by an Emscripten Wasm library. Add compiler and linker options directly in `web`. `cpp { web { staticLibrary() } }` supplies the static SDK for a jNative browser app. You can enable either path or both.
 
@@ -124,8 +124,6 @@ Choose a task under `lib → builder → Tasks → jParser`. Cross-compilation t
 | `web_build` | TeaVM Java adapter and native Wasm library with its glue |
 | `cpp_web_build` | jNative imports and the static Emscripten SDK |
 | `jni_android_arm64_v8a_build` | JNI Java classes and the Android ARM64 shared library |
-| `shared_generate_bindings` | Common API and all enabled binding sources, without compilation |
-| `shared_build_with_sdk` | TestLib’s standalone Java Builder example |
 
 ```sh
 ./gradlew :build :gradle-plugin:verifyGradleLayout

@@ -1,6 +1,10 @@
 package com.github.xpenatan.jparser.verification
 
+import com.github.xpenatan.jparser.builder.LibraryBindings
+import com.github.xpenatan.jparser.gradle.JParserExtension
 import org.gradle.api.Project
+import org.gradle.api.tasks.bundling.Jar
+import org.gradle.kotlin.dsl.getByType
 import org.gradle.api.tasks.JavaExec
 import org.gradle.kotlin.dsl.register
 
@@ -102,15 +106,29 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
         dependsOn("verifySharedLibJNativeStatic")
     }
 
+    fun verifyLibraryHeadings(example: String) = tasks.register("verify${example}BindingHeadings") {
+        val builder = project(":examples:$example:lib:builder")
+        val sources = builder.tasks.withType(Jar::class.java).matching {
+            it.name.endsWith("_sources_jar") && it.name != "api_sources_jar"
+        }
+        dependsOn(sources)
+        doLast {
+            val bindings = builder.extensions.getByType<JParserExtension>().sdk().plan().bindings()
+            LibraryBindings.verify(builder.layout.buildDirectory.dir("generated/jparser").get().asFile,
+                sources.map { it.archiveFile.get().asFile }, bindings.sources())
+        }
+    }
+    val manualHeadings = verifyLibraryHeadings("ManualLib")
+    val testHeadings = verifyLibraryHeadings("TestLib")
+
     tasks.register("verifyBaseMethodOverrides") {
         group = "verification"
-        dependsOn("verifyBindingsWithoutIdl", ":examples:ManualLib:lib:builder:shared_verify_binding_headings")
+        dependsOn("verifyBindingsWithoutIdl", manualHeadings)
     }
 
     tasks.register("verifyBindingHeadings") {
         group = "verification"
-        dependsOn(":examples:TestLib:lib:builder:shared_verify_binding_headings", ":examples:ManualLib:lib:builder:shared_verify_binding_headings",
-            "verifyGameBindingHeadings")
+        dependsOn(testHeadings, manualHeadings, "verifyGameBindingHeadings")
     }
 
     tasks.register("verifyJParser") {
