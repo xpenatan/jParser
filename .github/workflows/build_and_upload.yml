@@ -29,7 +29,7 @@ jobs:
           cache: gradle
       - name: Build
         run: ./gradlew :build :gradle-plugin:verifyGradleLayout
-      - name: Resolve the staged library and verify plugin markers
+      - name: Resolve the staged library and verify the plugin marker
         run: ./gradlew --no-watch-fs :gradle-plugin:verifySnapshotConsumer
       - name: Run the published JNI binding
         run: ./gradlew :gradle-plugin:verifyPublishedTestLibJni

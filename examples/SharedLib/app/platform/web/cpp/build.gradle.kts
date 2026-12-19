@@ -1,7 +1,8 @@
+import com.github.xpenatan.jparser.builder.Builder
+import com.github.xpenatan.jparser.builder.NativeVariant
 import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain
-import com.github.xpenatan.jparser.gradle.PrepareGameSdk
 
-plugins { id("com.github.xpenatan.jParser.consumer") }
+plugins { java }
 
 val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
 val buildProgram = file("src/main/java/demo/web/BuildSharedLibApp.java")
@@ -12,36 +13,60 @@ tasks.compileJava { exclude { it.file == buildProgram } }
 
 dependencies {
     implementation(project(gameCore.path))
-    implementation("example.shared:writer-cpp:0.1.0")
-    implementation("example.shared:reader-cpp:0.1.0")
-    implementation("example.shared:label-cpp:0.1.0")
+    implementation(project(":examples:SharedLib:libB:bindings:cpp"))
+    implementation(project(":examples:SharedLib:libC:bindings:cpp"))
+    implementation(project(":examples:SharedLib:libD:bindings:cpp"))
     nativeCompiler(libs.jnative.core)
 }
 
-jParser {
-    sourceSet.set("main")
-    nativeTarget.set("web")
+val platform = "web"
+val bindings = configurations.runtimeClasspath.get()
+val staticSdks = bindings.incoming.artifactView {
+    withVariantReselection()
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "$platform-static")
+    }
+}.files.filter { it.name.endsWith("-$platform-static.jar") }
+
+val imports = layout.buildDirectory.dir("generated/jparser/jnative")
+val generateJNativeBindings = tasks.register("generateJNativeBindings") {
+    inputs.files(bindings, staticSdks)
+    outputs.dir(imports)
+    doLast { Builder.game(bindings.files).generateBindings(staticSdks.files, imports.get().asFile) }
+}
+sourceSets.main { java.srcDir(generateJNativeBindings.map { imports.get().dir("java") }) }
+
+val prepared = layout.buildDirectory.dir("jparser/web_static")
+val prepare = tasks.register("prepareJNativeWebStaticSdk") {
+    inputs.files(bindings, staticSdks, generateJNativeBindings)
+    inputs.property("platform", platform)
+    outputs.dir(prepared)
+    doLast {
+        Builder.game(bindings.files).prepareSdk(platform, NativeVariant.WEB_STATIC, staticSdks.files,
+            imports.get().asFile, prepared.get().asFile, emptyMap(), emptyMap())
+    }
 }
 
-val work = layout.buildDirectory.dir(jParser.nativeTarget)
+val work = layout.buildDirectory.dir("web")
 val buildJNativeStatic = tasks.register<JavaExec>("buildJNativeStatic") {
     group = "application"
     val app = sourceSets.main.get().runtimeClasspath
-    val prepare = tasks.named<PrepareGameSdk>("prepareJNativeWebStaticSdk")
-    val bindings = prepare.flatMap { it.bindings }
-    val sdk = prepare.flatMap { it.destination }
+    val generated = generateJNativeBindings.map { imports.get().asFile }
+    val sdk = prepare.map { prepared.get().asFile }
     classpath = nativeCompiler
     mainClass.set(buildProgram.absolutePath)
     inputs.file(buildProgram)
     doFirst { environment(EmscriptenToolchain.environmentForBuild()) }
     inputs.files(app)
-    inputs.dir(bindings)
+    inputs.dir(generated)
     inputs.dir(sdk)
     outputs.dir(work.map { it.dir("dist") })
     outputs.file(work.map { it.file("artifact.txt") })
     args("index")
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(work.get().asFile.path, bindings.get().asFile.path, sdk.get().asFile.path, app.asPath)
+        listOf(work.get().asFile.path, generated.get().path, sdk.get().path, app.asPath)
     })
 }
 

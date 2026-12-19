@@ -1,5 +1,9 @@
 package com.github.xpenatan.jparser.verification
 
+import com.github.xpenatan.jparser.builder.Builder
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend
+import com.github.xpenatan.jparser.gradle.bindingTarget
+import com.github.xpenatan.jparser.gradle.bindingsOnly
 import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain
 import com.github.xpenatan.jparser.generator.BindingVerifier
 import com.github.xpenatan.jparser.model.RecipeIO
@@ -10,6 +14,8 @@ import java.nio.file.Files
 import java.util.Properties
 import java.util.jar.JarFile
 import org.gradle.api.Project
+import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.attributes.Usage
 import org.gradle.api.plugins.JavaApplication
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.JavaExec
@@ -25,7 +31,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         group = "verification"
         val platforms = project(":examples:SharedLib:app:platform")
         val launchers = listOf("desktop:jni", "desktop:ffm").map { platforms.project(it) }
-        val payloads = launchers.map { it.tasks.named("assembleCombinedNatives") }
+        val payloads = launchers.map { tasks.named("combineSharedLib${it.name.uppercase()}") }
         inputs.files(payloads)
         doLast {
             val members = listOf("corelib", "writer", "reader", "label")
@@ -72,11 +78,28 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     val jniVariant = providers.gradleProperty("jniVariant").orNull
     for (sample in project(":examples").childProjects.values) {
         val platform = sample.project("app:platform")
+        fun bindingClasses(launcher: Project) = launcher.configurations.getByName("runtimeClasspath").incoming.artifactView {
+            withVariantReselection()
+            attributes {
+                attribute(bindingTarget, bindingsOnly)
+                attribute(Usage.USAGE_ATTRIBUTE, launcher.objects.named(Usage::class.java, Usage.JAVA_RUNTIME))
+                attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, launcher.objects.named(LibraryElements::class.java, LibraryElements.JAR))
+            }
+        }.files
+        val producers = sample.subprojects.filter { it.name == "builder" }
         fun consoleCheck(launcher: Project, taskName: String, run: String) {
             launcher.tasks.register<JavaExec>(taskName) {
                 group = "verification"
-                val app = launcher.tasks.named<JavaExec>(run).get()
-                classpath = app.classpath
+                val app = launcher.tasks.named<JavaExec>("run").get()
+                if (run == "run") {
+                    val name = if (launcher.name == "jni" && jniVariant != null) "jni_$jniVariant" else launcher.name
+                    dependsOn(producers.map { "${it.path}:${name}_build" })
+                    classpath = app.classpath
+                } else {
+                    val main = launcher.extensions.getByType<SourceSetContainer>().getByName("main")
+                    val combined = project(":gradle-plugin").tasks.named("combine${sample.name}${launcher.name.uppercase()}")
+                    classpath = main.output + bindingClasses(launcher) + launcher.files(combined)
+                }
                 mainClass.set(app.mainClass)
                 val console = ByteArrayOutputStream()
                 standardOutput = console
@@ -94,6 +117,21 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         }
         for (backend in listOf("desktop:jni", "desktop:ffm")) {
             val launcher = platform.project(backend)
+            // Combined linking is a separate SDK integration test, never part of the application's run task.
+            val kind = LibraryBackend.valueOf(launcher.name.uppercase())
+            tasks.register("combine${sample.name}$kind") {
+                val runtime = bindingClasses(launcher)
+                val archives = files(producers.map { it.tasks.named("cpp_package_static_sdk") })
+                val recipes = files(producers.map { it.tasks.named("recipe_jar") })
+                val output = verificationBuild.resolve("combined/${sample.name}/$kind/game_native-runtime.jar")
+                inputs.files(runtime, recipes, archives)
+                outputs.file(output)
+                doLast {
+                    val game = Builder.game(runtime.files)
+                    val cmake = game.generateCombinedCMake("game_native", kind, recipes.files, archives.files, temporaryDir.resolve("cmake"))
+                    game.buildCombinedNatives(cmake, temporaryDir.resolve("objects"), output)
+                }
+            }
             consoleCheck(launcher, "checkGame", "run")
             consoleCheck(launcher, "checkCombinedGame", "runCombined")
         }
@@ -102,7 +140,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 doFirst {
                     val runtime = classpath.files
                     for (builder in sample.subprojects.filter { it.name == "builder" }) {
-                        val jar = builder.tasks.named<Jar>("jni_${jniVariant}_desktop_jar").get().archiveFile.get().asFile
+                        val jar = builder.parent!!.project("bindings:jni").tasks.named<Jar>("jni_${jniVariant}_desktop_jar").get().archiveFile.get().asFile
                         check(jar in runtime) { "Missing ${jar.name} from ${sample.name} runtime" }
                         val sdk = builder.layout.buildDirectory.file("jParser/jni_$jniVariant/shared/sdk.properties").get().asFile
                         val configuration = Properties().apply { sdk.inputStream().use(::load) }.getProperty("configuration")
@@ -206,6 +244,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     fun verifyFfmSdkFailure(game: Project, taskName: String, library: String, vararg diagnostic: String, missingBinary: Boolean = false) =
         game.tasks.register<JavaExec>(taskName) {
             group = "verification"
+            dependsOn(game.tasks.named("checkGame"))
             val launcher = game.tasks.named<JavaExec>("run").get()
             val sdk = launcher.classpath.filter { it.name.startsWith("$library-ffm-") && it.name.endsWith("-${com.github.xpenatan.jparser.builder.Builder.hostPlatform()}.jar") }
             val replacement = temporaryDir.resolve("sdk")
@@ -253,8 +292,9 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     val missingLibrary = verifyFfmSdkFailure(testlibFfm, "verifyMissingLibrarySdk", "testlib",
         "FileNotFoundException: /$nativeName", missingBinary = true)
     val conflictingProvider = testlibFfm.tasks.register<JavaExec>("verifyConflictingRuntimeProviders") {
+        dependsOn(testlibFfm.tasks.named("checkGame"))
         val separate = testlibFfm.tasks.named<JavaExec>("run").get()
-        val combined = testlibFfm.tasks.named<JavaExec>("runCombined").get()
+        val combined = testlibFfm.tasks.named<JavaExec>("checkCombinedGame").get()
         classpath = separate.classpath + combined.classpath
         mainClass.set(separate.mainClass)
         jvmArgs(testlibFfm.extensions.getByType<JavaApplication>().applicationDefaultJvmArgs)

@@ -103,13 +103,13 @@ The name labels the tasks and native JARs. The `cmake` line selects the build ty
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run -PjniVariant=release
 ```
 
-Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. Each launch builds its selected libraries automatically. Omit `-PjniVariant` to use the unnamed JNI block.
+Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. Each launch uses the native JAR from the matching builder task. Omit `-PjniVariant` to use the unnamed JNI block.
 
 See [native build settings](docs/architecture.md#native-build-settings) for platform overrides and the Java Builder API.
 
 ## One app, multiple bindings
 
-[TestLib](examples/TestLib), [ManualLib](examples/ManualLib) and [SharedLib](examples/SharedLib) each run their own portable Java checks from `app/core`. Every launcher has one `build.gradle.kts`. The application chooses the entry point and compiler. The `com.github.xpenatan.jParser.consumer` plugin supplies binding and SDK inputs.
+[TestLib](examples/TestLib), [ManualLib](examples/ManualLib) and [SharedLib](examples/SharedLib) each run their own portable Java checks from `app/core`. Every launcher has one `build.gradle.kts`. The application chooses the entry point and compiler. Only library builders apply jParser. Desktop Java apps get the binding classes and the existing host classifier through an ordinary project dependency.
 
 | Binding | Library output | Example launchers |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ To build TestLib for desktop JNI, run one task from the checkout root.
 ./gradlew :examples:TestLib:lib:builder:jni_build
 ```
 
-The builder generates the enabled sources, compiles the common API and JNI binding, and packages the host library. Find the Java JAR and the host classifier JAR under `examples/TestLib/lib/bindings/jni/build/libs`. Each binding module applies only `java-library`. The [builder](examples/TestLib/lib/builder/build.gradle.kts) owns the build settings and tasks.
+The builder generates the enabled sources, compiles the common API and JNI binding, and packages the host library. Find the Java JAR and the host classifier JAR under `examples/TestLib/lib/bindings/jni/build/libs`. The [builder](examples/TestLib/lib/builder/build.gradle.kts) owns generation and native compilation. The [JNI binding](examples/TestLib/lib/bindings/jni/build.gradle.kts) declares its classifier JARs and adds the selected host archive to `runtimeElements`. A desktop app needs only `implementation(project(":examples:TestLib:lib:bindings:jni"))` for the binding.
 
 Choose a task under `lib → builder → Tasks → jParser`. Cross-compilation tasks appear under `jParser targets`.
 
@@ -152,10 +152,12 @@ Choose a task under `lib → builder → Tasks → jParser`. Cross-compilation t
 ./gradlew :verifyDesktopExamples
 ```
 
-Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bindings/{jni,ffm,cpp,web}` modules. Edit the original inputs. Generation and cleanup preserve handwritten files. To run an individual desktop launcher, substitute the desired example name in these commands.
+Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bindings/{jni,ffm,cpp,web}` modules. Edit the original inputs. Generation and cleanup preserve handwritten files. The Java launchers use `implementation(project(...))` for the binding and load its existing host native JAR. Run the matching builder after a clean or a native source change. The JNI and FFM `run` tasks compile Java as needed and never invoke CMake. A missing native JAR fails the launch. To build all examples, including SharedLib’s four libraries, use `./gradlew jni_build` or `./gradlew ffm_build`.
 
 ```sh
+./gradlew :examples:TestLib:lib:builder:jni_build
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run
+./gradlew :examples:TestLib:lib:builder:ffm_build
 ./gradlew :examples:TestLib:app:platform:desktop:ffm:run
 ./gradlew :examples:TestLib:app:platform:desktop:cpp:runJNativeStatic
 ./gradlew :examples:TestLib:app:platform:desktop:cpp:runJNativeShared
@@ -198,7 +200,7 @@ The simulator runs each C++ executable through `xcrun simctl spawn`. The device 
 
 ## Verify the checkout
 
-The [plugin](gradle-plugin/build.gradle.kts) registers both entry points as Kotlin classes. The unpublished [checks module](checks/build.gradle.kts) owns the test programs. `:gradle-plugin:check` enforces one `build.gradle.kts` per module, keeps scripts out of `src` and limits `gradle-plugin/src` to `main`.
+The [plugin](gradle-plugin/build.gradle.kts) registers `com.github.xpenatan.jParser` for library builders. The unpublished [checks module](checks/build.gradle.kts) owns the test programs. `:gradle-plugin:check` enforces one `build.gradle.kts` per module, keeps scripts out of `src` and limits `gradle-plugin/src` to `main`.
 
 A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [shared workflow](.github/workflows/build_and_upload.yml) runs all three examples with JNI Debug and Release, default JNI, FFM and both C++ linkage modes on Windows, Linux and macOS (Intel and Apple Silicon). It also checks WebIDL, runs the browser and iOS simulator apps, links iOS device executables and verifies Android builds for ARM64 and x86-64.
 

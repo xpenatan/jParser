@@ -35,8 +35,8 @@ configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
 
 dependencies {
     implementation(project(gameCore.path))
-    implementation("example.shared:writer-jni:0.1.0")
-    implementation("example.shared:reader-jni:0.1.0")
-    implementation("example.shared:label-jni:0.1.0")
-    implementation("example.shared:corelib-jni:0.1.0")
+    implementation(project(":examples:SharedLib:libB:bindings:jni"))
+    implementation(project(":examples:SharedLib:libC:bindings:jni"))
+    implementation(project(":examples:SharedLib:libD:bindings:jni"))
+    implementation(project(":examples:SharedLib:libA:bindings:jni"))
 }

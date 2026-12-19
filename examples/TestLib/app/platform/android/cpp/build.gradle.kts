@@ -1,8 +1,9 @@
-import com.github.xpenatan.jparser.gradle.PrepareGameSdk
+import com.github.xpenatan.jparser.builder.Builder
+import com.github.xpenatan.jparser.builder.NativeVariant
 import java.time.Duration
 import java.util.UUID
 
-plugins { id("com.github.xpenatan.jParser.consumer") }
+plugins { java }
 
 val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
 val buildProgram = file("src/main/java/demo/android/BuildTestLibApp.java")
@@ -13,35 +14,59 @@ tasks.compileJava { exclude { it.file == buildProgram } }
 
 dependencies {
     implementation(project(gameCore.path))
-    implementation("example.testlib:testlib-cpp:0.1.0")
+    implementation(project(":examples:TestLib:lib:bindings:cpp"))
     nativeCompiler(libs.jnative.core)
 }
 
 val abi = providers.gradleProperty("androidAbi").orElse("x86_64")
-jParser {
-    sourceSet.set("main")
-    nativeTarget.set(abi.map { "android-$it" })
+val appName = "testlib"
+val platform = "android-${abi.get()}"
+val bindings = configurations.runtimeClasspath.get()
+val staticSdks = bindings.incoming.artifactView {
+    withVariantReselection()
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "$platform-static")
+    }
+}.files.filter { it.name.endsWith("-$platform-static.jar") }
+
+val imports = layout.buildDirectory.dir("generated/jparser/jnative")
+val generateJNativeBindings = tasks.register("generateJNativeBindings") {
+    inputs.files(bindings, staticSdks)
+    outputs.dir(imports)
+    doLast { Builder.game(bindings.files).generateBindings(staticSdks.files, imports.get().asFile) }
+}
+sourceSets.main { java.srcDir(generateJNativeBindings.map { imports.get().dir("java") }) }
+
+val prepared = layout.buildDirectory.dir("jparser/static")
+val prepare = tasks.register("prepareJNativeStaticSdk") {
+    inputs.files(bindings, staticSdks, generateJNativeBindings)
+    inputs.property("platform", platform)
+    outputs.dir(prepared)
+    doLast {
+        Builder.game(bindings.files).prepareSdk(platform, NativeVariant.STATIC, staticSdks.files,
+            imports.get().asFile, prepared.get().asFile, emptyMap(), emptyMap())
+    }
 }
 
-val appName = "testlib"
 val work = layout.buildDirectory.dir(abi)
 val buildJNativeStatic = tasks.register<JavaExec>("buildJNativeStatic") {
     group = "application"
     val app = sourceSets.main.get().runtimeClasspath
-    val prepare = tasks.named<PrepareGameSdk>("prepareJNativeStaticSdk")
-    val bindings = prepare.flatMap { it.bindings }
-    val sdk = prepare.flatMap { it.destination }
+    val generated = generateJNativeBindings.map { imports.get().asFile }
+    val sdk = prepare.map { prepared.get().asFile }
     classpath = nativeCompiler
     mainClass.set(buildProgram.absolutePath)
     inputs.file(buildProgram)
     inputs.files(app)
-    inputs.dir(bindings)
+    inputs.dir(generated)
     inputs.dir(sdk)
     outputs.dir(work.map { it.dir("dist") })
     outputs.file(work.map { it.file("artifact.txt") })
     args(appName)
     argumentProviders.add(CommandLineArgumentProvider {
-        listOf(work.get().asFile.path, bindings.get().asFile.path, sdk.get().asFile.path, app.asPath)
+        listOf(work.get().asFile.path, generated.get().path, sdk.get().path, app.asPath)
     })
 }
 

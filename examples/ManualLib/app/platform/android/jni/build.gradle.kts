@@ -35,5 +35,5 @@ configurations.matching { it.name.endsWith("RuntimeClasspath") }.configureEach {
 
 dependencies {
     implementation(project(gameCore.path))
-    implementation("example.manual:manual-jni:0.1.0")
+    implementation(project(":examples:ManualLib:lib:bindings:jni"))
 }

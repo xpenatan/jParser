@@ -37,9 +37,11 @@ For TestLib on Windows x64, the builder reads these files relative to `examples/
 | Web Wasm | `bindings/web/build/emscripten/web_wasm/lib/testlib.js` and `testlib.wasm` in the same directory. |
 | C++ | The installed contents of `builder/build/jParser/static/` for the static classifier, or `builder/build/jParser/shared/bin/testlib.dll` for the shared classifier. |
 
-The [library builder](../examples/TestLib/lib/builder/build.gradle.kts) gets the archive inputs and manifest from the Java SDK. Its `jni_build`, `ffm_build`, `cpp_build`, `web_build` and `cpp_web_build` tasks generate sources, compile and assemble the corresponding JARs. Each binding module applies only `java-library` and exposes its artifacts to consumers. The JARs go into `bindings/<backend>/build/libs`.
+The [library builder](../examples/TestLib/lib/builder/build.gradle.kts) uses the Java SDK to plan native builds and supply manifest attributes. Its `jni_build`, `ffm_build`, `cpp_build`, `web_build` and `cpp_web_build` tasks generate sources, compile and assemble the corresponding JARs. The [JNI](../examples/TestLib/lib/bindings/jni/build.gradle.kts), [FFM](../examples/TestLib/lib/bindings/ffm/build.gradle.kts), [C++](../examples/TestLib/lib/bindings/cpp/build.gradle.kts) and [web](../examples/TestLib/lib/bindings/web/build.gradle.kts) scripts apply `java-library` and declare standard `Jar` tasks with `from` and `archiveClassifier`. The JARs go into `bindings/<backend>/build/libs`.
 
-A [named build](architecture.md#native-build-settings) appends its snake_case name to the native classifier. For a desktop JNI or FFM launcher, select the full classifier with `nativeTarget.set("$hostPlatform-fast_math")` inside the consumer’s `jParser` block. This selects the library from `jni("fastMath")` or `ffm("fastMath")` for the current host. The Java binding JAR stays the same. Keep an unnamed block to supply the default host classifier.
+The builder looks up the binding’s task by name, such as `jni_desktop_jar`, `jni_debug_desktop_jar` or `jni_android_arm64_v8a_jar`. It connects the matching compile task and publishes the JAR. A target without a matching task uses the SDK archive layout. For local desktop runs, the JNI and FFM scripts add the existing classifier file to `runtimeElements`. Build that classifier once before launching the app with `run`.
+
+A [named build](architecture.md#native-build-settings) appends its snake_case name to the classifier. For example, `jni("fastMath")` produces `windows-x86_64-fast_math` on Windows x64. Keep an unnamed block for the default host classifier. The Java binding JAR stays the same.
 
 The `web` binding packages the native Wasm file and required JavaScript glue at the root of its `wasm` classifier JAR. The Maven artifact ID stays `testlib-web`. Both TeaVM application formats use the same classifier. Gradle Module Metadata selects the Wasm variant for upstream libraries too. Plain Maven consumers must request the classifier on each native dependency.
 
@@ -49,11 +51,11 @@ The game core compiles against the portable API. At runtime, Gradle selects the 
 
 When a binding imports a prebuilt shared library, Gradle also selects a `<target>-prebuilt` classifier containing that vendor binary. On desktop the loader extracts and loads the vendor binary before opening the binding. Plain Maven consumers request both classifiers. Java Builder callers can create the companion JAR with `artifacts.prebuiltRuntime(binary, platform).write(jar)`.
 
-To publish a desktop release for several architectures, build each target on its own host. Collect the resulting classifier JARs on the publishing host and declare each additional archive in `lib/builder/build.gradle.kts`. For example, a Windows release build can include a JNI archive built on Linux ARM64.
+To publish a desktop release for several architectures, build each target on its own host. Collect the resulting classifier JARs on the publishing host and declare each additional archive in `lib/bindings/jni/build.gradle.kts`. For example, a Windows release build can include a JNI archive built on Linux ARM64.
 
 ```kotlin
 val bindingTarget = Attribute.of("com.github.xpenatan.jparser.target", String::class.java)
-project(":lib:bindings:jni").configurations.consumable("linuxArm64Natives") {
+configurations.consumable("linuxArm64Natives") {
     attributes.attribute(bindingTarget, "linux-aarch64")
     outgoing.artifact(file("release-inputs/testlib-jni-0.1.0-linux-aarch64.jar")) {
         classifier = "linux-aarch64"
@@ -73,9 +75,9 @@ Mobile and C++ web tasks are available to project consumers when their targets a
 ./gradlew :examples:TestLib:lib:builder:cpp_stage -PjParserPublishTargets=web-static
 ```
 
-In a standalone C++ launcher, declare `implementation("example.testlib:testlib-cpp:0.1.0")` and set `jParser.nativeTarget`. The consumer plugin selects the corresponding static SDK using Gradle module metadata. Keep the `.module` file alongside the POM and JARs.
+For published C++ bindings, request the static SDK by setting the `com.github.xpenatan.jparser.target` string attribute to the classifier on the SDK configuration. Keep the Gradle `.module` file alongside the POM and JARs.
 
-| Launcher | `nativeTarget` | Selected classifier |
+| Launcher | Target | Selected classifier |
 | --- | --- | --- |
 | [Android](../examples/TestLib/app/platform/android/cpp/build.gradle.kts) | `android-arm64-v8a` | `android-arm64-v8a-static` |
 | [iOS](../examples/TestLib/app/platform/ios/cpp/build.gradle.kts) | `ios-simulator-arm64` | `ios-simulator-arm64-static` |
@@ -87,7 +89,7 @@ The SDK marks its native archives with `JParser-Classifier`. If a selection chan
 
 The `<platform>-static` classifier preserves the native install layout. A game can extract each library into its own directory, add its `include/` to the compiler search path and link the archives under `lib/` and, when present, `implementation/`. The latter holds a separately compiled or prebuilt implementation. `sdk.properties` identifies the target, ABI, toolchain and main library. The JAR carries the producer's binding recipe and C++ backend Java sources for jNative. Link options, the JNI bridge and the export list support combined desktop shared libraries.
 
-In a dedicated C++ launcher, declare each C++ binding with `implementation`. For a local TestLib use `implementation(project(":lib:bindings:cpp"))`. Gradle selects the target's static classifier and follows the bindings' transitive dependencies. The [TestLib launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) also demonstrates discovery through its app core's portable API dependency.
+In a dedicated C++ launcher, declare each C++ binding with `implementation`. For a local TestLib use `implementation(project(":lib:bindings:cpp"))`. The example build requests the target’s static classifier and follows transitive dependencies. The [TestLib launcher](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) uses the recipe and the shared SDK when building a dynamically linked application.
 
 ```kotlin
 dependencies {
@@ -97,7 +99,7 @@ dependencies {
 }
 ```
 
-Here `writer` and `reader` both require `corelib`. The game links four libraries, with one copy of corelib. To load `label` dynamically, set `jParser.libraryLinkage.put("label", "shared")`. Only the label shared library accompanies that executable. A plain Java build can pass its static classifier JARs to both `game.generateBindings(...)` and `game.prepareSdk(NativeVariant.STATIC, ...)`. [SharedLib launcher](../examples/SharedLib/app/platform/desktop/cpp/build.gradle.kts)
+Here `writer` and `reader` both require `corelib`. The game links four libraries, with one copy of corelib. The checkout requests shared linkage for `label` unless you pass `-PallStatic`. Only the label shared library accompanies that executable. A plain Java build can pass its static classifier JARs to both `game.generateBindings(...)` and `game.prepareSdk(NativeVariant.STATIC, ...)`. [SharedLib launcher](../examples/SharedLib/app/platform/desktop/cpp/build.gradle.kts)
 
 The app's [jNative build](../examples/TestLib/app/platform/desktop/cpp/src/main/java/demo/game/BuildTestLibApp.java) sets the main class and uses the [binding and SDK outputs](architecture.md#jnative) to link the executable. Its [distribution tasks](../examples/TestLib/app/platform/desktop/cpp/build.gradle.kts) sync the executable and the selected SDK's `runtime/` files. On Linux the app sets its runtime search path to `$ORIGIN` so it finds the shared libraries beside the executable after relocation.
 
@@ -120,15 +122,15 @@ In SharedLib, `writer` and `reader` operate on the same `State` owned by `coreli
 | **Per library** (default) | Published runtime JARs for the selected target and their native prerequisites | On Windows, `corelib.dll`, `writer.dll`, `reader.dll` and `label.dll`. Each can export its C ABI and JNI methods together. Extensions link to the shared core. Wasm supports host and side modules. Each JavaScript module has its own heap. |
 | **Combined** (desktop only) | Recipes and compatible static SDKs for the full native dependency graph | One `game_native.dll`, `libgame_native.so` or `libgame_native.dylib` for the selected desktop target. |
 
-A jParser desktop FFM launcher declares one binding dependency.
+A desktop FFM app can use a local binding with the standard Gradle `application` plugin.
 
 ```kotlin
 dependencies {
-    implementation("example.testlib:testlib-ffm:0.1.0")
+    implementation(project(":examples:TestLib:lib:bindings:ffm"))
 }
 ```
 
-A desktop launcher sets `combinedBackend` to JNI or FFM and declares the matching binding. The plugin defaults `nativeTarget` to the host OS and CPU. Set it explicitly to select a published desktop classifier for distribution. Combined mode uses the unclassified Java binding with the game binary. [TestLib FFM launcher](../examples/TestLib/app/platform/desktop/ffm/build.gradle.kts)
+Build the native library explicitly with `:examples:TestLib:lib:builder:ffm_build`. The binding project supplies its Java JAR and the prebuilt host classifier to the runtime classpath. The same pattern works for JNI with `jni_build` and `:examples:TestLib:lib:bindings:jni`. [TestLib FFM launcher](../examples/TestLib/app/platform/desktop/ffm/build.gradle.kts)
 
 A library author can publish either or both native forms. A Windows DLL import library refers to code in a separate DLL. If a requested bundle member supplies only a shared binary, dependency resolution reports the missing target-specific static SDK before the link. The game can choose per-library mode or supply a compatible source build. Ordinary system runtime dependencies remain valid.
 
@@ -149,37 +151,21 @@ File runtime = game.buildCombinedNatives(project, new File("build/native-work"),
         new File("build/libs/game-native-runtime.jar"));
 ```
 
-Select `LibraryBackend.FFM` for a desktop C ABI runtime. A JNI bundle exports the C ABI as well. The final link compiles each JNI bridge with the C++ flags and preprocessor definitions recorded by its static SDK. The default physical name is `game_native` in the Gradle plugin.
+Select `LibraryBackend.FFM` for a desktop C ABI runtime. A JNI bundle exports the C ABI as well. The final link compiles each JNI bridge with the C++ flags and preprocessor definitions recorded by its static SDK.
 
-```kotlin
-plugins {
-    application
-    id("com.github.xpenatan.jParser.consumer")
-}
-
-jParser {
-    combinedBackend.set(com.github.xpenatan.jparser.builder.tool.LibraryBackend.JNI)
-    combinedOutputName.set("game_native")
-    useCombinedRuntime.set(true)
-}
-```
-
-The plugin resolves inputs through core markers, builds source projects when selected and delegates generation and compilation to the Java SDK. These SharedLib desktop tasks build and run a combined native library.
+The checkout tests combined linking separately through the Java SDK.
 
 ```powershell
-.\gradlew.bat :examples:SharedLib:app:platform:desktop:jni:generateCombinedCMake
-.\gradlew.bat :examples:SharedLib:app:platform:desktop:jni:assembleCombinedNatives
-.\gradlew.bat :examples:SharedLib:app:platform:desktop:jni:runCombined
-.\gradlew.bat :examples:SharedLib:app:platform:desktop:ffm:runCombined
+.\gradlew.bat :gradle-plugin:verifyCombinedNatives
 ```
 
-The combined link requires CMake 3.24 or newer. A JNI bundle also requires JDK headers at link time. The generated configure and build presets are both named `library`. The plugin writes the runtime JAR to the launcher’s `build/libs/` directory. On Windows its native resource directory contains `game_native.dll` and a `.provider` file for each logical library.
+The combined link requires CMake 3.24 or newer. A JNI bundle also requires JDK headers at link time. The generated configure and build presets are both named `library`. The integration check writes the runtime JAR under `checks/build/native/combined/`. On Windows its native resource directory contains `game_native.dll` and a `.provider` file for each logical library.
 
 For jNative, jParser prepares the generated imports, headers and library loader. The application links the native archives into its own executable or loads shared libraries through the platform linker.
 
 ## Runtime loading
 
-The TeaVM launchers declare their binding with `implementation`. `webApplication()` selects native Wasm and serves the launcher’s `src/main/resources` by default. The examples pass `app/core/src/main/resources` and expand the `app` property in the shared page to choose the JavaScript or Wasm GC application. [SharedLib JavaScript launcher](../examples/SharedLib/app/platform/web/js/build.gradle.kts)
+The TeaVM launchers declare their binding with `implementation`. The checkout selects native Wasm. The examples use `app/core/src/main/resources` and expand the `app` property in the shared page to choose the JavaScript or Wasm GC application. [SharedLib JavaScript launcher](../examples/SharedLib/app/platform/web/js/build.gradle.kts)
 
 The game core calls `JParserLibraryLoader.load("writer")` or `JParserLibraryLoader.loadAsync("writer", ready, failed)`. The JNI and FFM adapters also expose `WriterJni.open()` and `WriterFfm.open()`. The JVM loader uses the thread context class loader to find the binding metadata for `writer`. A host that runs games in isolated class loaders sets that context to the game's class loader before launch. Per-library mode loads prerequisites before the extension. In combined mode, `writer` and `corelib` map to the same physical file. Extract and load it once within the owning classloader and validate each logical library’s exported fingerprint. Fail clearly if two runtime manifests claim the same library in one launcher. [Current JVM loader](../jParser/loader/loader-core/src/main/java/com/github/xpenatan/jparser/loader/NativeLibraryLoader.java)
 

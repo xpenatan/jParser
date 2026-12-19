@@ -20,7 +20,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val isolatedGame = gameWorkspace("prepareIsolatedGame", publishedGame,
         platforms = listOf("desktop/jni", "desktop/ffm", "web/js", "web/wasm", "desktop/cpp"))
     externalTask(project, "preparePublishedGameStaticSdk", publishedGame, ":platform:desktop:cpp:prepareJNativeStaticSdk",
-        isolatedGame, ":examples:TestLib:lib:builder:cpp_stage_static")
+        isolatedGame, ":examples:TestLib:lib:builder:cpp_stage", ":examples:TestLib:lib:builder:cpp_stage_static")
     val publishedJni = externalTask(project, "verifyPublishedTestLibJni", publishedGame, ":platform:desktop:jni:run",
         isolatedGame, ":examples:TestLib:lib:builder:jni_stage")
     val publishedFfm = externalTask(project, "verifyPublishedTestLibFfm", publishedGame, ":platform:desktop:ffm:run",
@@ -50,8 +50,8 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val publishedCombined = listOf("jni", "ffm").map { backend ->
         val adapter = backend.replaceFirstChar(Char::uppercaseChar)
         val builder = ":examples:TestLib:lib:builder:"
-        externalTask(project, "verifyPublishedCombinedDesktop$adapter", publishedGame, ":platform:desktop:$backend:runCombined",
-            isolatedGame, builder + "${backend}_stage", builder + "cpp_stage_static")
+        externalTask(project, "verifyPublishedCombinedDesktop$adapter", publishedGame, ":platform:desktop:$backend:run",
+            isolatedGame, builder + "${backend}_stage", builder + "cpp_stage_static").also { it.configure { args("-Pcombined") } }
     }
     val publishedSharedWebGame = qa.resolve("published/shared-web")
     val publishedSharedWebInputs = gameWorkspace("preparePublishedSharedWeb", publishedSharedWebGame,
@@ -95,12 +95,12 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 check("testlib-runtime-" !in pom && "testlib-native-" !in pom) { "Unexpected native dependency in $id" }
                 val classifier = "$id-$version-$platform.jar"
                 val hostJar = repo.resolve("$id/$version/$classifier")
-                check(Files.mismatch(builder.tasks.named<Jar>("${backend}_desktop_jar").get().archiveFile.get().asFile.toPath(), hostJar.toPath()) == -1L)
+                check(Files.mismatch(builder.project(":examples:TestLib:lib:bindings:$backend").tasks.named<Jar>("${backend}_desktop_jar").get().archiveFile.get().asFile.toPath(), hostJar.toPath()) == -1L)
                 check(payload(hostJar) == listOf(nativeName))
             }
             check("native/jp_demo_testlib_testlib.h" in entries("testlib-cpp"))
             for (linkage in listOf("static", "shared")) {
-                val jar = builder.tasks.named<Jar>("cpp_${linkage}_sdk_jar").get().archiveFile.get().asFile
+                val jar = builder.project(":examples:TestLib:lib:bindings:cpp").tasks.named<Jar>("cpp_${linkage}_sdk_jar").get().archiveFile.get().asFile
                 val published = repo.resolve("testlib-cpp/$version/testlib-cpp-$version-$platform-$linkage.jar")
                 check(Files.mismatch(jar.toPath(), published.toPath()) == -1L)
                 if (linkage == "shared") {
@@ -114,8 +114,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 }
             }
             val desktop = entries("testlib-runtime-$platform")
-            check("web_js_jar" !in builder.tasks.names)
-            val jar = builder.tasks.named<Jar>("web_wasm_jar").get().archiveFile.get().asFile
+            val webBinding = builder.project(":examples:TestLib:lib:bindings:web")
+            check("web_js_jar" !in webBinding.tasks.names)
+            val jar = webBinding.tasks.named<Jar>("web_wasm_jar").get().archiveFile.get().asFile
             val staged = repo.resolve("testlib-web/$version/testlib-web-$version-wasm.jar")
             check(Files.mismatch(jar.toPath(), staged.toPath()) == -1L)
             val web = payload(jar)
@@ -131,9 +132,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val manualGame = qa.resolve("manual/game")
     val manualInputs = gameWorkspace("preparePublishedManualGame", manualGame, platforms = listOf("desktop/cpp"), sample = "manual")
     val publishedManual = externalTask(project, "verifyPublishedManualJNative", manualGame, ":platform:desktop:cpp:runJNativeStatic",
-        manualInputs, ":examples:ManualLib:lib:builder:cpp_stage_static")
+        manualInputs, ":examples:ManualLib:lib:builder:cpp_stage", ":examples:ManualLib:lib:builder:cpp_stage_static")
     val publishedManualShared = externalTask(project, "verifyPublishedManualJNativeShared", manualGame, ":platform:desktop:cpp:runJNativeShared",
-        manualInputs, ":examples:ManualLib:lib:builder:cpp_stage_shared")
+        manualInputs, ":examples:ManualLib:lib:builder:cpp_stage", ":examples:ManualLib:lib:builder:cpp_stage_shared")
     tasks.named("verifyBindingsWithoutIdl") { dependsOn(publishedManual, publishedManualShared) }
 
     val sourceLibrary = qa.resolve("source/lib")
@@ -149,7 +150,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     val combinedSourceGame = qa.resolve("source/combined-game")
     val combinedSourceInputs = gameWorkspace("prepareCombinedSourceGame", combinedSourceGame,
-        qa.resolve("source/empty-repository"), platforms = listOf("desktop/jni"))
+        qa.resolve("source/empty-repository"), platforms = listOf("desktop/jni"), includedLibrary = "testlibSource")
     combinedSourceInputs.configure {
         eachFile { if (path.startsWith("platform/")) path = path.replaceFirst("platform/", "launchers/") }
         doLast {
@@ -165,18 +166,12 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                     }
                 }
             """.trimIndent() + "\n")
-            combinedSourceGame.resolve("launchers/desktop/jni/build.gradle.kts").appendText("\n" + """
-                jParser {
-                    fromSource("testlib", "testlibSource")
-                    useCombinedRuntime.set(!providers.gradleProperty("perLibrary").isPresent)
-                }
-            """.trimIndent() + "\n")
         }
     }
     val combinedFromSource = externalTask(project, "verifyCombinedFromSource", combinedSourceGame,
         ":platform:desktop:jni:run", combinedSourceInputs, sourceInputs)
     combinedFromSource.configure {
-        args(":platform:desktop:jni:installDist")
+        args(":platform:desktop:jni:installDist", "-Pcombined")
         doLast {
             val libs = combinedSourceGame.resolve("launchers/desktop/jni/build/install/jni/lib")
             check(libs.listFiles().orEmpty().count { it.name.startsWith("game_native-runtime-") } == 1)
@@ -189,8 +184,8 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val sourceJni = externalTask(project, "verifyDesktopJniProjectDependency", combinedSourceGame,
         ":platform:desktop:jni:run", combinedSourceInputs, sourceInputs)
     sourceJni.configure {
-        args("-PperLibrary=true")
-        mustRunAfter(sourceTask, combinedFromSource)
+        dependsOn(sourceTask)
+        mustRunAfter(combinedFromSource)
     }
 
     val customLibrary = qa.resolve("custom-layout/lib")
@@ -223,12 +218,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 "\nproject(\":base\").projectDir = file(\"inputs\")\n")
             settings.appendText("include(\":game\")\n")
             customLibrary.resolve("game/build.gradle.kts").writeText("""
-                import com.github.xpenatan.jparser.builder.tool.LibraryBackend
-                plugins {
-                    application
-                    id("com.github.xpenatan.jParser.consumer")
-                }
-                jParser { combinedBackend.set(LibraryBackend.JNI) }
+                plugins { application }
                 dependencies { implementation(project(":adapters:jni")) }
                 application {
                     mainClass.set("demo.game.JniMain")
@@ -240,19 +230,21 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                     bindingsModulePath.set("adapters")
                     emscriptenDirectory.set(layout.buildDirectory.dir("browser"))
                 }
-
-                project(":adapters:jni").configurations.consumable("additionalDesktopNatives") {
-                    attributes.attribute(com.github.xpenatan.jparser.gradle.bindingTarget, "$foreignTarget")
+            """.trimIndent())
+            customLibrary.resolve("adapters/jni/build.gradle.kts").appendText("\n" + """
+                configurations.consumable("additionalDesktopNatives") {
+                    attributes.attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "$foreignTarget")
                     outgoing.artifact(rootProject.file("imports/${importedJni.name}")) { classifier = "$foreignTarget" }
                 }
-
+            """.trimIndent())
+            customLibrary.resolve("adapters/web/build.gradle.kts").appendText("\n" + """
                 val wasmJar = tasks.register<Jar>("web_browser_jar") {
                     dependsOn(":builder:web_compile_wasm")
                     archiveBaseName.set("manual-web")
                     archiveClassifier.set("browser-wasm")
-                    from(layout.buildDirectory.dir("browser/web_wasm/lib")) { include("manual.js", "manual.wasm") }
+                    from(project(":builder").layout.buildDirectory.dir("browser/web_wasm/lib")) { include("manual.js", "manual.wasm") }
                 }
-                project(":adapters:web").configurations.consumable("wasmNatives") {
+                configurations.consumable("wasmNatives") {
                     attributes.attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "wasm")
                     outgoing.artifact(wasmJar)
                 }
@@ -261,8 +253,22 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     val verifyCustomLayout = externalTask(project, "verifyCustomLibraryLayout", customLibrary, ":builder:web_stage", customLayoutInputs)
     verifyCustomLayout.configure {
-        args("--configure-on-demand", ":game:run", ":builder:jni_stage", ":builder:jni_build", ":builder:ffm_build", ":builder:web_build")
+        args("--configure-on-demand", ":builder:jni_build", ":game:run", ":builder:jni_stage", ":builder:ffm_build", ":builder:web_build")
         doLast {
+            // Launch independently so a dependency on native compilation cannot hide behind jni_build.
+            val run = gradleCommand(":game:run") + "--console=plain"
+            val report = command(customLibrary, run)
+            val nativeTask = Regex("""(?m)^> Task :(builder:jni_|adapters:jni:jni_)""")
+            check(report.lineSequence().any { it.trim() == "pass" } && !nativeTask.containsMatchIn(report)) { report }
+            val host = com.github.xpenatan.jparser.builder.Builder.hostPlatform()
+            val classifier = customLibrary.resolve("adapters/jni/build/libs/manual-jni-0.1.0-$host.jar").toPath()
+            val saved = Files.move(classifier, classifier.resolveSibling("held-classifier.jar"))
+            try {
+                val failure = runCatching { command(customLibrary, run) }.exceptionOrNull()?.message.orEmpty()
+                check(System.mapLibraryName("manual") in failure && !nativeTask.containsMatchIn(failure)) { failure }
+            } finally {
+                Files.move(saved, classifier, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
             val web = customRepository.resolve("example/manual/manual-web/0.1.0")
             val webVariants = JsonParser.parseString(web.resolve("manual-web-0.1.0.module").readText())
                 .asJsonObject.getAsJsonArray("variants").map { it.asJsonObject }
@@ -276,7 +282,10 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 val target = variant.getAsJsonObject("attributes").get("com.github.xpenatan.jparser.target").asString
                 target to variant.getAsJsonArray("files").map { it.asJsonObject.get("name").asString }.toSet()
             }
-            for (target in listOf(foreignTarget, com.github.xpenatan.jparser.builder.Builder.hostPlatform())) {
+            check("local" !in targets && targets["bindings"] == setOf("manual-jni-0.1.0.jar")) {
+                "Local runtime leaked into the published Java binding: $targets"
+            }
+            for (target in listOf(foreignTarget, host)) {
                 check(targets[target] == setOf("manual-jni-0.1.0.jar", "manual-jni-0.1.0-$target.jar"))
             }
             check(customLibrary.resolve("builder/build/browser/web_wasm/lib/manual.js").isFile &&
@@ -347,9 +356,8 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         }
     }
 
-    val consumerTask = externalTask(project, "verifyPublishedGamePlugin", publishedGame, cppTask + "generateJNativeBindings",
-        isolatedGame, ":examples:TestLib:lib:builder:publishApiPublicationToStagingRepository",
-        ":examples:TestLib:lib:builder:publishRecipePublicationToStagingRepository")
+    val consumerTask = externalTask(project, "verifyPublishedGameBindings", publishedGame, cppTask + "generateJNativeBindings",
+        isolatedGame, ":examples:TestLib:lib:builder:cpp_stage")
     consumerTask.configure {
         doLast {
             val bindings = publishedGame.resolve("platform/desktop/cpp/build/generated/jparser/jnative")
@@ -381,13 +389,13 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                         check(binary.entries().asSequence().none { it.name.startsWith("demo/") || it.name.startsWith("com/github/xpenatan/jparser/verification/") }) {
                             "Example and verification classes must stay out of $jar"
                         }
-                        val entryPoints = pluginIds.associateWith { id ->
-                            val entry = checkNotNull(binary.getJarEntry("META-INF/gradle-plugins/$id.properties")) { "Missing plugin marker $id" }
-                            val descriptor = Properties().apply { binary.getInputStream(entry).use(::load) }
-                            val implementation = descriptor.getProperty("implementation-class").replace('.', '/')
-                            check(binary.getJarEntry("$implementation.class") != null) { "Missing $implementation in $jar" }
-                            "$implementation.kt"
-                        }
+                        val descriptors = binary.entries().asSequence().map { it.name }
+                            .filter { it.startsWith("META-INF/gradle-plugins/") && it.endsWith(".properties") }.toList()
+                        check(descriptors == listOf("META-INF/gradle-plugins/$libraryId.properties")) { "Unexpected plugins: $descriptors" }
+                        val marker = binary.getJarEntry(descriptors.single())
+                        val descriptor = Properties().apply { binary.getInputStream(marker).use(::load) }
+                        val implementation = descriptor.getProperty("implementation-class").replace('.', '/')
+                        check(binary.getJarEntry("$implementation.class") != null) { "Missing $implementation in $jar" }
                         val sources = jar.resolveSibling(jar.nameWithoutExtension + "-sources.jar")
                         val metadata = jar.resolveSibling(jar.nameWithoutExtension + ".module")
                         val variants = metadata.reader().use { JsonParser.parseReader(it).asJsonObject.getAsJsonArray("variants") }
@@ -397,14 +405,13 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                         check(sourceVariant.getAsJsonArray("files").size() == 1) { "Expected one sources artifact in $metadata" }
                         JarFile(sources).use { archive ->
                             val entries = archive.entries().asSequence().toList()
-                            for ((id, path) in entryPoints) {
-                                val entry = checkNotNull(entries.singleOrNull { it.name == path }) {
-                                    "Expected $path for $id in $sources"
-                                }
-                                val original = checkout.resolve("gradle-plugin/src/main/kotlin/$path").readBytes()
-                                check(archive.getInputStream(entry).use { it.readBytes().contentEquals(original) }) {
-                                    "Published Kotlin source differs from $path"
-                                }
+                            val path = "$implementation.kt"
+                            val entry = checkNotNull(entries.singleOrNull { it.name == path }) {
+                                "Expected $path for $libraryId in $sources"
+                            }
+                            val original = checkout.resolve("gradle-plugin/src/main/kotlin/$path").readBytes()
+                            check(archive.getInputStream(entry).use { it.readBytes().contentEquals(original) }) {
+                                "Published Kotlin source differs from $path"
                             }
                             check(entries.none {
                                 it.name.endsWith(".kts") || it.name.endsWith(".gradle") || it.name.endsWith(".groovy") ||
@@ -415,10 +422,8 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 }
             }
             check(commits.size == 1)
-            for (id in pluginIds) {
-                val directory = toolsRepo.resolve(id.replace('.', '/') + "/$id.gradle.plugin/$snapshot")
-                check(directory.listFiles().orEmpty().any { it.extension == "pom" && "<version>$snapshot</version>" in it.readText() })
-            }
+            val marker = toolsRepo.resolve(libraryId.replace('.', '/') + "/$libraryId.gradle.plugin/$snapshot")
+            check(marker.listFiles().orEmpty().any { it.extension == "pom" && "<version>$snapshot</version>" in it.readText() })
         }
     }
 
@@ -427,7 +432,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         val task = cppTask + "runJNative$mode"
         externalTask(project, "verifyJNative${mode}FromSource", sourceGame, task, sourceInputs, sourceGameInputs)
         externalTask(project, "verifyIsolatedJNative$mode", publishedGame, task, isolatedGame,
-            ":examples:TestLib:lib:builder:cpp_stage_${mode.lowercase()}").configure {
+            ":examples:TestLib:lib:builder:cpp_stage", ":examples:TestLib:lib:builder:cpp_stage_${mode.lowercase()}").configure {
             doLast {
                 check(!publishedGame.resolve("../lib").exists())
                 val build = publishedGame.resolve("platform/desktop/cpp/build")
@@ -472,6 +477,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     val binaryConsumer = gameWorkspace("prepareBinaryConsumer", binaryGame, binaryRepo)
     val stageJni = externalTask(project, "stagePrebuiltTestLibJni", binaryLibrary, ":builder:jni_stage", prebuiltInputs)
     val stageShared = externalTask(project, "stagePrebuiltTestLibSharedSdk", binaryLibrary, ":builder:cpp_stage_shared", stageJni)
+    stageShared.configure { args(":builder:cpp_stage") }
     val stageStatic = externalTask(project, "stagePrebuiltTestLibStaticSdk", binaryLibrary, ":builder:cpp_stage_static", stageShared)
     val binaryJvm = externalTask(project, "verifyPrebuiltTestLibJni", binaryGame, ":platform:desktop:jni:run", stageJni, binaryConsumer)
     val binaryStaticGame = externalTask(project, "verifyPrebuiltTestLibStatic", binaryGame, cppTask + "runJNativeStatic", stageStatic, binaryConsumer)

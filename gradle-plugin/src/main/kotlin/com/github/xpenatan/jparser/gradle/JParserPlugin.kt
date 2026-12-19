@@ -4,6 +4,7 @@ import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.LibraryArtifacts
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import com.github.xpenatan.jparser.builder.LibraryArchive
+import com.github.xpenatan.jparser.builder.LibraryPlan
 import com.github.xpenatan.jparser.builder.LibraryPublication
 import com.github.xpenatan.jparser.builder.ModuleJavaSources
 import com.github.xpenatan.jparser.builder.NativeVariant
@@ -77,9 +78,6 @@ private fun Project.configureLibrary(binding: JParserExtension) {
     core.tasks.named(api.compileJavaTaskName) { dependsOn(generate) }
     core.tasks.named("javadoc") { dependsOn(generate) }
     api.resources.srcDir(generatedSources("api/resources"))
-    for (module in (listOf(core, builder) + backends.map(binding::adapterModule)).distinct()) {
-        module.extensions.add("jparserLibraryCoordinates", reference.marker() + ("builderPath" to builder.path))
-    }
     val apiJar = core.tasks.named<Jar>("jar") { archiveBaseName.set(apiArtifact) }
     val nativeLoader = "com.github.xpenatan.jParser:loader-core:${binding.toolVersion}"
     val apiDependencies = listOf(nativeLoader) + library.dependencies().map { it.api() }
@@ -252,8 +250,13 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             if (includeBinding) elements.outgoing.artifact(jar)
             if (owner == builder) elements.outgoing.capability("$publicationGroup:$artifact:$version")
         }
+        if (owner != builder) evaluationDependsOn(owner.path)
+        val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
+        val localDesktop = desktop && owner != builder
+        // The local runtime includes the host archive. Publish the portable Java runtime separately.
+        if (localDesktop) owner.configurations.getByName("runtimeElements").attributes.attribute(bindingTarget, localRuntime)
         for ((name, usage) in listOf("api" to Usage.JAVA_API, "runtime" to Usage.JAVA_RUNTIME)) {
-            val elements = if (owner == builder) {
+            val elements = if (owner == builder || (localDesktop && name == "runtime")) {
                 owner.configurations.consumable(target + name.replaceFirstChar(Char::uppercaseChar) + "Elements").get().also {
                     it.attributes.attribute(bindingTarget, bindingsOnly)
                     configureVariant(it, usage, true, if (name == "api") requirements else requirements + runtime)
@@ -269,20 +272,41 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             }
         }
         val payloads = plan.payloads(backend)
+        fun registerArchive(payload: LibraryPlan.Payload, elements: Configuration,
+                            taskName: String, classifier: String, archive: LibraryArchive) {
+            val producer = tasks.named(payload.producerTask())
+            val host = payload.platform() == platform
+            if (owner != builder && taskName in owner.tasks.names) {
+                val declared = owner.tasks.named<Jar>(taskName) {
+                    dependsOn(producer)
+                    manifest.attributes(archive.manifestAttributes)
+                }
+                elements.outgoing.artifact(declared)
+                return
+            }
+            // Keep the SDK layout for standalone builders and undeclared targets.
+            val nativeJar = owner.tasks.register<Jar>(taskName) {
+                dependsOn(producer)
+                archiveBaseName.set(artifact)
+                archiveVersion.set(version)
+                archiveClassifier.set(classifier)
+                includeArchive(archive)
+            }
+            elements.outgoing.artifact(nativeJar)
+            if (localDesktop && host && payload.blockName().isEmpty()) {
+                jar.configure { mustRunAfter(nativeJar) }
+                owner.configurations.getByName("runtimeElements").outgoing.artifact(owner.providers.provider { nativeJar.get().archiveFile.get().asFile })
+            }
+        }
         fun publishNativeVariant(classifier: String, elements: Configuration) {
-            val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
             val sharedTarget = if (backend == LibraryBackend.CPP) "$platform-shared" else platform
             val payload = payloads.firstOrNull { it.classifier() == classifier }
             if ((desktop || backend == LibraryBackend.CPP) && payload?.baseClassifier() == sharedTarget) {
                 val imported = plan.requests().first { it.producerTask() == payload.producerTask() }.build().prebuilt
                 if (imported["kind"] == "shared") {
                     val binary = builder.file(imported.getValue("file"))
-                    val dependency = tasks.register<Jar>("${blockPrefix(target, payload.blockName())}_prebuilt_jar") {
-                        archiveBaseName.set(artifact)
-                        archiveClassifier.set("$classifier-prebuilt")
-                        includeArchive(plan.artifacts().prebuiltRuntime(binary, platform))
-                    }
-                    elements.outgoing.artifact(dependency)
+                    registerArchive(payload, elements, "${blockPrefix(target, payload.blockName())}_prebuilt_jar",
+                        "$classifier-prebuilt", plan.artifacts().prebuiltRuntime(binary, platform))
                 }
             }
             configureVariant(elements, Usage.JAVA_RUNTIME, desktop, if (desktop) requirements + runtime else upstream)
@@ -291,12 +315,11 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                 mapToOptional()
             }
         }
-        if (owner != builder) evaluationDependsOn(owner.path)
         val variants = owner.configurations.filter {
             it.isCanBeConsumed && (owner != builder || it.name.startsWith("${target}Native-"))
         }.mapNotNull { elements ->
             val classifier = elements.attributes.getAttribute(bindingTarget)
-            if (classifier == null || classifier == bindingsOnly) null else classifier to elements
+            if (classifier == null || classifier == bindingsOnly || classifier == localRuntime) null else classifier to elements
         }.toMap().toMutableMap()
         val optional = mutableSetOf<String>()
         for (payload in payloads) {
@@ -306,25 +329,18 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             }
             // A builder can supply an imported or custom variant in place of a default archive.
             if (classifier in variants) continue
-            val producer = tasks.named(payload.producerTask())
             val block = blockPrefix(target, payload.blockName())
             val suffix = if (payload.optional()) payload.baseClassifier().taskSuffix() else payload.name().taskSuffix()
-            val archive = tasks.register<Jar>("${block}_${suffix}_jar") {
-                dependsOn(producer)
-                destinationDirectory.set(owner.layout.buildDirectory.dir("libs"))
-                archiveBaseName.set(payload.artifact())
-                archiveClassifier.set(classifier)
-                includeArchive(payload.archive())
-            }
-            val elements = if (owner == builder || payload.blockName().isNotEmpty()) "${target}Native-${classifier}Elements" else "${payload.name()}Natives"
-            variants[classifier] = owner.configurations.consumable(elements) {
+            val taskName = "${block}_${suffix}_jar"
+            val name = if (owner == builder || payload.blockName().isNotEmpty()) "${target}Native-${classifier}Elements" else "${payload.name()}Natives"
+            val elements = owner.configurations.consumable(name) {
                 attributes.attribute(bindingTarget, classifier)
-                outgoing.artifact(archive)
             }.get()
+            variants[classifier] = elements
+            registerArchive(payload, elements, taskName, classifier, payload.archive())
         }
         for ((classifier, elements) in variants) {
             if (classifier in optional) {
-                val desktop = backend == LibraryBackend.JNI || backend == LibraryBackend.FFM
                 configureVariant(elements, Usage.JAVA_RUNTIME, desktop, if (desktop) requirements + runtime else upstream)
             } else publishNativeVariant(classifier, elements)
         }

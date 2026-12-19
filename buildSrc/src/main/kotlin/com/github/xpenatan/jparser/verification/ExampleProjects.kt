@@ -11,7 +11,7 @@ import org.gradle.kotlin.dsl.withType
 
 internal fun Project.configureExampleProjects(checks: VerificationBuilds) {
     val stagingRepository = providers.environmentVariable("TESTLIB_REPOSITORY").orElse(checks.exampleRepo.absolutePath)
-    // In the checkout the examples consume the same coordinates as a standalone game, built from local sources.
+    // Example apps depend on the local modules. The generated SDK dependencies still use Maven coordinates.
     val exampleModules = project(":examples").subprojects.filter { it.childProjects.isEmpty() }
     configure(exampleModules) {
         group = path.removePrefix(":").replace(':', '.')
@@ -41,6 +41,10 @@ internal fun Project.configureExampleProjects(checks: VerificationBuilds) {
                 else -> builder.path
             }
         }
+    }
+    for ((publication, path) in libraries) {
+        val key = if (path.endsWith(":builder")) "$path:${publication.name}" else path
+        checks.publishedModules[key] = "${publication.groupId}:${publication.artifactId}:${publication.version}"
     }
     configure(exampleModules) {
         configurations.configureEach {

@@ -30,10 +30,15 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
         val libraryPaths = builders.flatMap { builder ->
             libraryModules.map { "${builder.parent!!.path}:$it" }
         }
-        // Core and the generated binding modules should expose the same standard Java lifecycle.
+        // Binding modules own classifier JARs. Native compilation stays in the builder.
         val bindingTasks = libraryPaths.filter { ":bindings:" in it }.associateWith { path ->
             val core = rootProject.project(path.substringBefore(":bindings:") + ":core")
-            rootProject.project(path).tasks.names - core.tasks.names
+            val binding = rootProject.project(path)
+            val script = binding.buildFile.readText()
+            check("tasks.register<Jar>" in script && "archiveClassifier.set(" in script && "com.github.xpenatan.jParser" !in script) {
+                "$path must declare its native classifier packaging in its own build script"
+            }
+            binding.tasks.names - core.tasks.names - binding.tasks.withType(org.gradle.api.tasks.bundling.Jar::class.java).names
         }.filterValues { it.isNotEmpty() }
         val sharedTasks = builders.flatMap { builder ->
             builder.tasks.names.filter { it.startsWith("shared_") }.map { "${builder.path}:$it" }
@@ -41,6 +46,12 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
         val libraryPlatforms = builders.map { it.parent!!.file("platform") }
         val launcherPaths = exampleGames.flatMap { example ->
             listOf("desktop:ffm", "desktop:jni", "desktop:cpp", "android:cpp", "android:jni", "ios:cpp", "web:cpp", "web:js", "web:wasm").map { "${example.path}:app:platform:$it" }
+        }
+        for (path in launcherPaths) {
+            val launcher = rootProject.project(path)
+            check(!launcher.plugins.hasPlugin("com.github.xpenatan.jParser") && launcher.extensions.findByName("jParser") == null) {
+                "$path must not apply the jParser plugin"
+            }
         }
         val corePaths = exampleGames.map { "${it.path}:app:core" }
         val required = (libraryPaths + corePaths + launcherPaths).associateWith { rootProject.project(it).buildFile }
@@ -85,7 +96,7 @@ internal fun Project.registerGradleLayoutCheck(exampleGames: List<Project>) {
             }
             check(exampleTests.isEmpty) { "Exercise examples through their main launchers. Found example test sources: ${exampleTests.files}" }
             check(repeatedNames.isEmpty()) { "Example modules repeat a parent name: ${repeatedNames.joinToString()}" }
-            check(bindingTasks.isEmpty()) { "Register binding tasks in the library builder. Found $bindingTasks" }
+            check(bindingTasks.isEmpty()) { "Only classifier JAR tasks belong alongside the Java lifecycle. Found $bindingTasks" }
             check(sharedTasks.isEmpty()) { "The shared block only supplies defaults. Found $sharedTasks" }
             for ((projectPath, script) in required) {
                 val expected = rootDir.resolve(projectPath.drop(1).replace(':', '/')).resolve("build.gradle.kts")

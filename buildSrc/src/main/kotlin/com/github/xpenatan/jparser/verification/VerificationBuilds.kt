@@ -62,9 +62,7 @@ class VerificationBuilds(private val plugin: Project) {
         }
 
     val catalog = checkout.resolve("gradle/libs.versions.toml")
-    val consumerId = "com.github.xpenatan.jParser.consumer"
     val libraryId = "com.github.xpenatan.jParser"
-    val pluginIds = listOf(libraryId, consumerId)
     fun literal(value: String) = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$") + "\""
     fun pathLiteral(file: File) = literal(file.absoluteFile.invariantSeparatorsPath)
 
@@ -77,7 +75,7 @@ class VerificationBuilds(private val plugin: Project) {
         appendLine("        mavenCentral(); gradlePluginPortal()")
         appendLine("    }")
         appendLine("    plugins {")
-        for (id in pluginIds) appendLine("        id(${literal(id)}) version ${literal(snapshot)}")
+        appendLine("        id(${literal(libraryId)}) version ${literal(snapshot)}")
         appendLine("    }\n}")
         appendLine("rootProject.name = ${literal(name)}")
         for (module in modules) appendLine("include(${literal(module)})")
@@ -90,7 +88,10 @@ class VerificationBuilds(private val plugin: Project) {
         if (source != null) {
             appendLine("includeBuild(${pathLiteral(source)}) {")
             appendLine("    name = \"${sample}Source\"")
-            appendLine("    dependencySubstitution { substitute(module(\"example.$sample:core\")).using(project(\":core\")) }")
+            appendLine("    dependencySubstitution {")
+            appendLine("        substitute(module(\"example.$sample:core\")).using(project(\":core\"))")
+            appendLine("        substitute(module(\"example.$sample:$sample-cpp\")).using(project(\":bindings:cpp\"))")
+            appendLine("    }")
             appendLine("}")
         }
     }
@@ -143,10 +144,30 @@ class VerificationBuilds(private val plugin: Project) {
                 if (prebuilt != null) directory.resolve("gradle.properties").writeText("testlibEngine=${prebuilt.invariantSeparatorsPath}\n")
             }
         }
+    // Only isolated consumers use the staged Maven artifacts instead of the checkout's projects.
+    val publishedModules = mutableMapOf<String, String>()
+
     fun gameWorkspace(task: String, directory: File, packages: File = exampleRepo, source: File? = null,
-                      platforms: List<String> = listOf("desktop/jni", "desktop/cpp"), sample: String = "testlib") =
+                      platforms: List<String> = listOf("desktop/jni", "desktop/cpp"), sample: String = "testlib",
+                      includedLibrary: String? = source?.let { "${sample}Source" }) =
         plugin.tasks.register<Sync>(task) {
+            val coordinates = publishedModules.toMap()
+            inputs.property("publishedModules", coordinates)
             from(exampleProject(sample).file("app")) {
+                filesMatching("**/build.gradle.kts") {
+                    filter { line: String ->
+                        Regex("""project\("(:examples:[^"]+)"(?:, configuration = "jparser(\w+)Elements")?\)""").replace(line) {
+                            val (path, part) = it.destructured
+                            if (part.isEmpty()) literal(coordinates.getValue(path))
+                            else if (source == null) literal(coordinates.getValue("$path:${part.replaceFirstChar(Char::lowercaseChar)}"))
+                            else {
+                                val bundle = part.replaceFirstChar(Char::lowercaseChar)
+                                val code = bundle.replace(Regex("([a-z])([A-Z])"), "$1_$2").lowercase()
+                                """files("${source.invariantSeparatorsPath}/builder/build/jparser-source/$bundle/bundle.jar").builtBy(gradle.includedBuild("$includedLibrary").task(":builder:${code}_bundle"))"""
+                            }
+                        }
+                    }
+                }
                 include("core/**")
                 platforms.forEach { include("platform/$it/**") }
                 exclude("**/build/**", "**/.gradle/**", "**/.kotlin/**")
@@ -154,16 +175,59 @@ class VerificationBuilds(private val plugin: Project) {
             val modules = listOf(":core") + platforms.map { ":platform:" + it.replace('/', ':') }
             from(catalog) { into("gradle") }
             val settings = externalSettings("$sample-game", modules, packages, source, sample)
-            val sourceBinding = if (source == null) "" else """
-                project(":platform:desktop:cpp") {
-                    pluginManager.withPlugin("$consumerId") {
-                        extensions.configure<com.github.xpenatan.jparser.gradle.GameExtension> {
-                            fromSource("$sample", "${sample}Source")
+            val rootScript = """
+                import com.github.xpenatan.jparser.builder.Builder
+                import com.github.xpenatan.jparser.builder.tool.LibraryBackend
+
+                buildscript {
+                    repositories {
+                        maven { url = uri(${pathLiteral(toolsRepo)}) }
+                        mavenCentral()
+                    }
+                    dependencies {
+                        classpath("com.github.xpenatan.jParser:gen-build-tool:$snapshot")
+                    }
+                }
+                // Staged Maven consumers choose their distribution explicitly.
+                subprojects {
+                    pluginManager.withPlugin("application") {
+                        val runtime = configurations.getByName("runtimeClasspath")
+                        val target = Attribute.of("com.github.xpenatan.jparser.target", String::class.java)
+                        if (hasProperty("combined")) {
+                            runtime.attributes.attribute(target, "bindings")
+                            val api = configurations.getByName("compileClasspath").incoming.artifactView {
+                                attributes.attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+                            }.files
+                            val backend = LibraryBackend.valueOf(project.name.uppercase())
+                            val host = Builder.hostPlatform()
+                            fun input(artifact: String, part: String, task: String): FileCollection {
+                                val sourceName = ${includedLibrary?.let(::literal) ?: "\"\""}
+                                if (sourceName.isEmpty()) return configurations.detachedConfiguration(
+                                    dependencies.create("example.testlib:testlib-" + artifact + ":0.1.0")
+                                ).also { it.isTransitive = false }
+                                val source = gradle.includedBuild(sourceName)
+                                return files(source.projectDir.resolve("builder/build/jparser-source/" + part + "/bundle.jar"))
+                                    .builtBy(source.task(":builder:" + task + "_bundle"))
+                            }
+                            val recipe = input("recipe", "recipe", "recipe")
+                            val sdk = input("native-" + host + "-static", "nativeStatic", "native_static")
+                            val archive = layout.buildDirectory.file("libs/game_native-runtime-" + host + ".jar")
+                            val combined = tasks.register("combineForTest") {
+                                inputs.files(api, recipe, sdk)
+                                outputs.file(archive)
+                                doLast {
+                                    val game = Builder.game(api.files)
+                                    val cmake = game.generateCombinedCMake("game_native", backend, recipe.files, sdk.files, temporaryDir.resolve("cmake"))
+                                    game.buildCombinedNatives(cmake, temporaryDir.resolve("objects"), archive.get().asFile)
+                                }
+                            }
+                            dependencies.add("runtimeOnly", files(combined))
+                        } else if (${includedLibrary == null}) {
+                            runtime.attributes.attribute(target, Builder.hostPlatform())
                         }
                     }
                 }
             """.trimIndent()
-            val rootScript = "plugins { id(\"$consumerId\") apply false }\n" + sourceBinding
             inputs.property("settings", settings)
             inputs.property("buildScript", rootScript)
             into(directory)

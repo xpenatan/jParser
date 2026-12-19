@@ -54,10 +54,6 @@ gradlePlugin {
             id = "com.github.xpenatan.jParser"
             implementationClass = "com.github.xpenatan.jparser.gradle.JParserPlugin"
         }
-        register("jParserConsumer") {
-            id = "com.github.xpenatan.jParser.consumer"
-            implementationClass = "com.github.xpenatan.jparser.gradle.JParserConsumerPlugin"
-        }
     }
 }
 

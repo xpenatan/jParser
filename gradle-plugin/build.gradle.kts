@@ -12,17 +12,11 @@ gradlePlugin {
             id = "com.github.xpenatan.jParser"
             implementationClass = "com.github.xpenatan.jparser.gradle.JParserPlugin"
         }
-        register("jParserConsumer") {
-            id = "com.github.xpenatan.jParser.consumer"
-            implementationClass = "com.github.xpenatan.jparser.gradle.JParserConsumerPlugin"
-        }
     }
 }
 
 dependencies {
     implementation(project(":jParser:gen:gen-build-tool"))
-    // Existing launcher build scripts use NativeLibraries.platform() from the plugin classpath.
-    runtimeOnly(project(":jParser:runtime:core"))
 }
 
 java {
