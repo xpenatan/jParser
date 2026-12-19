@@ -202,7 +202,7 @@ The simulator runs each C++ executable through `xcrun simctl spawn`. The device 
 
 The [plugin](gradle-plugin/build.gradle.kts) registers `com.github.xpenatan.jParser` for library builders. The unpublished [checks module](checks/build.gradle.kts) owns the test programs. `:gradle-plugin:check` enforces one `build.gradle.kts` per module, keeps scripts out of `src` and limits `gradle-plugin/src` to `main`.
 
-A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [shared workflow](.github/workflows/build_and_upload.yml) runs all three examples with JNI Debug and Release, default JNI, FFM and both C++ linkage modes on Windows, Linux and macOS (Intel and Apple Silicon). It also checks WebIDL, runs the browser and iOS simulator apps, links iOS device executables and verifies Android builds for ARM64 and x86-64.
+A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [shared workflow](.github/workflows/build_and_upload.yml) runs all three examples with JNI Debug and Release, default JNI, FFM and both C++ linkage modes on Windows, Linux and macOS.
 
 | Task | What it checks |
 | --- | --- |
@@ -221,7 +221,13 @@ Run the mobile tasks separately with the toolchain and device options above.
 
 Run `./gradlew :prepareSnapshot` to stage the Maven artifacts locally in `build/snapshot-deploy`. The default version is the first seven characters of the Git commit followed by `-SNAPSHOT`. Local edits use the same version until the commit changes.
 
-All three workflows call [Build and Upload](.github/workflows/build_and_upload.yml). Publication waits for the SDK, Maven consumer and platform checks to pass.
+All three workflows call [Build and Upload](.github/workflows/build_and_upload.yml). Three jobs run in parallel without saving or restoring Gradle caches through GitHub Actions. Publication waits for all three to pass.
+
+| Runner | Checks |
+| --- | --- |
+| Linux | SDK build, Maven consumers, Linux desktop, WebIDL and browser apps in Chrome |
+| Windows | Windows desktop and Android APKs and C++ executables for ARM64 and x86-64 |
+| macOS | Apple Silicon desktop, iOS simulator runs, iOS simulator and device linking, and Intel desktop under Rosetta |
 
 | Workflow | Trigger | Result |
 | --- | --- | --- |

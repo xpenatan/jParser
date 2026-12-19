@@ -11,9 +11,10 @@ on:
         required: true
 
 jobs:
-  build:
-    name: Build SDK and verify Maven consumers
+  linux:
+    name: Linux and web
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -26,8 +27,7 @@ jobs:
         with:
           java-version: '25'
           distribution: corretto
-          cache: gradle
-      - name: Build
+      - name: Build SDK
         run: ./gradlew :build :gradle-plugin:verifyGradleLayout
       - name: Resolve the staged library and verify the plugin marker
         run: ./gradlew --no-watch-fs :gradle-plugin:verifySnapshotConsumer
@@ -35,48 +35,66 @@ jobs:
         run: ./gradlew :gradle-plugin:verifyPublishedTestLibJni
       - name: Run the published FFM binding
         run: ./gradlew :gradle-plugin:verifyPublishedTestLibFfm
+      - &verifySdk
+        name: Verify SDK and module layout
+        run: &verifySdkCommand ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
+      - &jniDebug
+        name: Build and run JNI Debug examples
+        run: &jniDebugCommand ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=debug jni_debug_build :gradle-plugin:verifyJniExamples
+      - &jniRelease
+        name: Build and run JNI Release examples
+        if: success() || failure()
+        run: &jniReleaseCommand ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=release jni_release_build :gradle-plugin:verifyJniExamples
+      - &desktopExamples
+        name: Run default JNI, FFM and both C++ linkage modes
+        if: success() || failure()
+        run: &desktopCommand ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples
+      - uses: emscripten-core/setup-emsdk@v16
+        with:
+          version: '7.0.3'
+      - name: Check WebIDL and run TeaVM and C++ apps in Chrome
+        run: |
+          JPARSER_BROWSER=$(command -v google-chrome)
+          export JPARSER_BROWSER
+          ./gradlew --max-workers=2 --continue --stacktrace :verifyWebIdl :verifyBrowserExamples
 
-  desktop:
-    name: Build ${{ matrix.platform }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: Windows
-            runner: windows-latest
-          - platform: Linux
-            runner: ubuntu-24.04
-          - platform: macOS Intel
-            runner: macos-26-intel
-          - platform: macOS Apple Silicon
-            runner: macos-15
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+  windows:
+    name: Windows and Android
+    runs-on: windows-latest
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
       - *checkout
       - *java
-      - name: Verify SDK and module layout
-        run: ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
-      - name: Build and run JNI Debug examples
-        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=debug jni_debug_build :gradle-plugin:verifyJniExamples
-      - name: Build and run JNI Release examples
-        if: success() || failure()
-        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=release jni_release_build :gradle-plugin:verifyJniExamples
-      - name: Run default JNI, FFM and both C++ linkage modes
-        if: success() || failure()
-        run: ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples
+      - *verifySdk
+      - *jniDebug
+      - *jniRelease
+      - *desktopExamples
+      - name: Install Android SDK and NDK
+        shell: pwsh
+        run: |
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "ANDROID_NDK_HOME=$env:ANDROID_HOME/ndk/29.0.14206865" >> $env:GITHUB_ENV
+      - name: Build and check Android ARM64 APKs and executables
+        run: ./gradlew --max-workers=2 --continue --stacktrace :buildAndroidExamples -PandroidAbi=arm64-v8a
+      - name: Build and check Android x86-64 APKs and executables
+        run: ./gradlew --max-workers=2 --continue --stacktrace :buildAndroidExamples -PandroidAbi=x86_64
 
-  ios:
-    name: Build iOS and run simulator apps
+  macos:
+    name: macOS and iOS
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
       - *checkout
       - *java
+      - *verifySdk
+      - *jniDebug
+      - *jniRelease
+      - *desktopExamples
       - name: Build the simulator apps before booting iOS
         run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget="ios-simulator-$(uname -m)" :buildIosExamples
       - name: Run TestLib, ManualLib and SharedLib on an iPhone simulator
@@ -112,46 +130,39 @@ jobs:
             xcrun lipo "$RUNNER_TEMP/$target.a" -verify_arch "${target##*-}"
             echo "TestLib $target static SDK pass"
           done
-
-  android:
-    name: Build Android ${{ matrix.abi }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [arm64-v8a, x86_64]
-    steps:
-      - *checkout
-      - *java
-      - name: Install Android SDK and NDK
+      - name: Clear ARM64 build outputs before the Intel checks
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-      - name: Build JNI APKs and C++ executables and verify their architectures
-        run: ./gradlew --max-workers=2 --continue --stacktrace :buildAndroidExamples -PandroidAbi=${{ matrix.abi }}
-
-  web:
-    name: Build and run web examples
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - *checkout
-      - *java
-      - uses: emscripten-core/setup-emsdk@v16
+          ./gradlew :clean
+          ./gradlew --stop
+      - name: Select Intel Java for Rosetta
+        uses: actions/setup-java@v5
         with:
-          version: '7.0.3'
-      - name: Check WebIDL and run TeaVM and C++ apps in Chrome
+          java-version: '25'
+          distribution: corretto
+          architecture: x64
+      - name: Verify the Intel JVM and select x86-64 for CMake
         run: |
-          JPARSER_BROWSER=$(command -v google-chrome)
-          export JPARSER_BROWSER
-          ./gradlew --max-workers=2 --continue --stacktrace :verifyWebIdl :verifyBrowserExamples
+          java -XshowSettings:properties -version 2>&1 | grep -F 'os.arch = x86_64'
+          echo "CMAKE_APPLE_SILICON_PROCESSOR=x86_64" >> "$GITHUB_ENV"
+      - name: Verify the SDK on Intel macOS
+        run: *verifySdkCommand
+      - name: Run JNI Debug examples under Rosetta
+        run: *jniDebugCommand
+      - name: Run JNI Release examples under Rosetta
+        run: *jniReleaseCommand
+      - name: Run desktop examples under Rosetta
+        run: *desktopCommand
+      - name: Verify Intel C++ executables
+        run: |
+          for example in TestLib ManualLib SharedLib; do
+            for mode in static shared; do
+              xcrun lipo "examples/$example/app/platform/desktop/cpp/build/dist/jnative-$mode/cpp" -verify_arch x86_64
+            done
+          done
 
   publish:
     name: Publish ${{ inputs.isRelease && 'release' || 'snapshot' }}
-    needs: [build, desktop, ios, android, web]
+    needs: [linux, windows, macos]
     if: success() && inputs.shouldUpload && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     steps:
