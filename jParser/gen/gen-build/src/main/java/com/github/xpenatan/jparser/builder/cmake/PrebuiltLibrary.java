@@ -15,8 +15,8 @@ public final class PrebuiltLibrary {
                                     File base, File directory, String target) throws IOException {
         var input = base.toPath().resolve(record.get("file")).toFile();
         var headers = base.toPath().resolve(record.get("include")).toFile();
-        String kind = record.getOrDefault("kind", "static");
-        if (!input.isFile() || !headers.isDirectory() || !Set.of("static", "shared").contains(kind)
+        String kind = record.get("kind");
+        if (!input.isFile() || !headers.isDirectory() || kind == null || !Set.of("static", "shared").contains(kind)
                 || !(mode.equals("shared") || kind.equals("static"))) {
             throw new IllegalArgumentException("Invalid prebuilt " + id + " " + mode + "/" + config + ": " + input + " and " + headers);
         }

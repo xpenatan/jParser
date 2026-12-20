@@ -2,7 +2,6 @@ package com.github.xpenatan.jparser.builder;
 
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -16,16 +15,26 @@ import static com.github.xpenatan.jparser.builder.NativeVariant.*;
 public final class LibraryTargets {
     private LibraryTargets() {}
 
-    public static final class LinkOptions extends NativeBuildOptions {
-        private final EnumSet<NativeVariant> linkage = EnumSet.noneOf(NativeVariant.class);
+    public static final class WebOptions extends NativeBuildOptions {
+        private boolean generateTask;
+        private boolean primary;
 
-        public void staticLibrary() { linkage.add(STATIC); }
-        public void sharedLibrary() { linkage.add(SHARED); }
+        /** Publish under the platform classifier, without appending the configuration name. */
+        public void primaryArtifact() { primary = true; }
+        public void generateTask(boolean enabled) { generateTask = enabled; }
     }
 
     public static class Scope<T extends NativeBuildOptions> {
         private final Supplier<T> options;
         final T defaults;
+        private boolean generateTask;
+        private boolean primary;
+
+        /** Publish under the platform classifier, without appending the configuration name. */
+        public void primaryArtifact() { primary = true; }
+
+        /** Expose a companion CMake export task for each platform in this block. */
+        public void generateTask(boolean enabled) { generateTask = enabled; }
         final Map<String, T> targets = new LinkedHashMap<>();
 
         Scope(Supplier<T> options) {
@@ -34,11 +43,10 @@ public final class LibraryTargets {
         }
 
         public void shared(Consumer<T> configure) { configure.accept(defaults); }
+        public void clearCmake() { defaults.clearCmake(); }
         public void cmake(String... arguments) { defaults.cmake(arguments); }
-        public void debugSymbols(boolean enabled) { defaults.debugSymbols(enabled); }
-        public void customDebugSymbols() { defaults.customDebugSymbols(); }
 
-        final void select(String name, Consumer<T> configure) {
+        final void select(String name, Consumer<? super T> configure) {
             configure.accept(targets.computeIfAbsent(name, key -> options.get()));
         }
     }
@@ -60,14 +68,14 @@ public final class LibraryTargets {
         public void android(Consumer<NativeBuildOptions> configure) { select("android", configure); }
     }
 
-    public static final class Cpp extends Desktop<LinkOptions> {
-        Cpp() { super(LinkOptions::new); }
+    public static final class Cpp extends Desktop<NativeBuildOptions> {
+        Cpp() { super(NativeBuildOptions::new); }
         public void android() { android(t -> {}); }
         public void ios() { ios(t -> {}); }
         public void web() { web(t -> {}); }
-        public void android(Consumer<LinkOptions> configure) { select("android", configure); }
-        public void ios(Consumer<LinkOptions> configure) { select("ios", configure); }
-        public void web(Consumer<LinkOptions> configure) { select("web", configure); }
+        public void android(Consumer<NativeBuildOptions> configure) { select("android", configure); }
+        public void ios(Consumer<NativeBuildOptions> configure) { select("ios", configure); }
+        public void web(Consumer<NativeBuildOptions> configure) { select("web", configure); }
     }
 
     static String blockName(String name) {
@@ -80,17 +88,24 @@ public final class LibraryTargets {
     static final class Selection {
         private record Block(LibraryBackend backend, String name) {}
 
-        private final Map<Block, Scope<?>> scopes = new LinkedHashMap<>();
-        final Jni jni = new Jni();
-        final Desktop<NativeBuildOptions> ffm = new Desktop<>(NativeBuildOptions::new);
-        final Cpp cpp = new Cpp();
-        final Scope<NativeBuildOptions> web = new Scope<>(NativeBuildOptions::new);
+        private final Map<String, NativeBuildOptions> platforms = new LinkedHashMap<>();
 
-        Selection() {
-            scopes.put(new Block(LibraryBackend.JNI, ""), jni);
-            scopes.put(new Block(LibraryBackend.FFM, ""), ffm);
-            scopes.put(new Block(LibraryBackend.CPP, ""), cpp);
-            scopes.put(new Block(LibraryBackend.WEB, ""), web);
+        void platform(String os, Consumer<NativeBuildOptions> configure) {
+            configure.accept(platforms.computeIfAbsent(os, ignored -> new NativeBuildOptions()));
+        }
+
+        private NativeBuildOptions merge(NativeBuildOptions common, Scope<?> scope, String os) {
+            var shared = platforms.get(os);
+            if (shared != null) common.append(shared);
+            common.append(scope.defaults);
+            common.append(scope.targets.get(os));
+            return common;
+        }
+
+        private final Map<Block, Scope<?>> scopes = new LinkedHashMap<>();
+        boolean primary(LibraryPlan.Target target) {
+            var scope = scopes.get(new Block(target.backend(), target.blockName()));
+            return scope.primary || scope.targets.get("web") instanceof WebOptions web && web.primary;
         }
 
         <T extends Scope<?>> T named(LibraryBackend backend, String name, T scope) {
@@ -101,24 +116,35 @@ public final class LibraryTargets {
             return scope;
         }
 
+        boolean generateTask(LibraryBackend backend, String name) {
+            var scope = scopes.get(new Block(backend, name));
+            return scope.generateTask || scope.targets.get("web") instanceof WebOptions web && web.generateTask;
+        }
+
         List<LibraryPlan.Target> resolve() {
             List<LibraryPlan.Target> result = new ArrayList<>();
             scopes.forEach((block, scope) -> {
-                if (scope instanceof Cpp cppScope) {
-                    cppScope.targets.forEach((os, options) -> {
-                        var linkage = options.linkage.isEmpty() ? cppScope.defaults.linkage : options.linkage;
-                        for (var variant : linkage.isEmpty() ? EnumSet.of(STATIC) : linkage) {
-                            if (variant == SHARED && (os.equals("web") || os.equals("ios"))) {
-                                throw new IllegalArgumentException("cpp." + os + " supports staticLibrary() only");
-                            }
-                            result.add(target(block, os, os.equals("web") ? WEB_STATIC : variant));
-                        }
-                    });
-                } else {
-                    var variant = block.backend() == LibraryBackend.WEB ? WEB : SHARED;
-                    scope.targets.keySet().forEach(os -> result.add(target(block, os, variant)));
-                }
+                scope.targets.forEach((os, options) -> {
+                    if (block.backend() == LibraryBackend.WEB) {
+                        result.add(target(block, os, WEB));
+                        return;
+                    }
+                    String value = merge(new NativeBuildOptions(), scope, os).cmake.get("BUILD_SHARED_LIBS");
+                    if (!"ON".equalsIgnoreCase(value) && !"OFF".equalsIgnoreCase(value)) {
+                        throw new IllegalArgumentException(block.backend().getDirectory() + "(" + block.name() + ")." + os
+                                + " requires -DBUILD_SHARED_LIBS=ON or -DBUILD_SHARED_LIBS=OFF for packaging");
+                    }
+                    boolean shared = "ON".equalsIgnoreCase(value);
+                    var variant = os.equals("web") ? (shared ? WEB_SHARED : WEB_STATIC) : (shared ? SHARED : STATIC);
+                    result.add(target(block, os, variant));
+                });
             });
+            var primaryOutputs = new java.util.HashSet<String>();
+            for (var target : result) {
+                var key = target.backend() + "/" + target.platform() + "/" + target.variant();
+                if (primary(target) && !primaryOutputs.add(key))
+                    throw new IllegalArgumentException("Multiple primary artifacts for " + key);
+            }
             return result;
         }
 
@@ -128,9 +154,7 @@ public final class LibraryTargets {
 
         NativeBuildOptions options(LibraryPlan.Target target, NativeBuildOptions common) {
             var scope = scopes.get(new Block(target.backend(), target.blockName()));
-            common.append(scope.defaults);
-            common.append(scope.targets.get(target.platform()));
-            return common;
+            return merge(common, scope, target.platform());
         }
     }
 }

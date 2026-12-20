@@ -4,7 +4,7 @@ val gameCore = project(path.substringBeforeLast(":platform:") + ":core")
 val abi = providers.gradleProperty("androidAbi").getOrElse("x86_64")
 require(abi in setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")) { "Unknown Android ABI $abi" }
 val bindingTarget = Attribute.of("com.github.xpenatan.jparser.target", String::class.java)
-val jniTarget = providers.gradleProperty("jniVariant").map { "$abi-$it" }.getOrElse(abi)
+val jniTarget = providers.gradleProperty("jniVariant").map { if (it == "release") abi else "$abi-$it" }.getOrElse(abi)
 
 android {
     namespace = "demo.android"

@@ -10,7 +10,7 @@ import java.util.Map;
 
 /** Archive layout shared by the Java SDK and its Gradle wrapper. */
 public final class LibraryArtifacts {
-    public static final int API_RELEASE = 17;
+    public static final String API_RESOURCES = "api/resources";
     public static final String RECIPES = "META-INF/jparser/recipes";
     public static final String CPP_BINDINGS = "META-INF/jparser/cpp";
     public static final String MARKERS = "META-INF/jparser/libraries";
@@ -40,11 +40,19 @@ public final class LibraryArtifacts {
     public File compileApi(File destination) { return compileApi(destination, List.of()); }
 
     public File compileApi(File destination, Collection<? extends File> classpath) {
-        return JavaCompilation.compile(List.of(coreSources), classpath, destination, API_RELEASE);
+        return compileApi(destination, classpath, null);
+    }
+
+    public File compileApi(File destination, Collection<? extends File> classpath, Integer release) {
+        return JavaCompilation.compile(List.of(coreSources), classpath, destination, release);
     }
 
     public File compileAdapter(LibraryBackend target, File destination, Collection<? extends File> classpath) {
-        return JavaCompilation.compile(List.of(adapterSources.get(target)), classpath, destination, target.getJavaRelease());
+        return compileAdapter(target, destination, classpath, null);
+    }
+
+    public File compileAdapter(LibraryBackend target, File destination, Collection<? extends File> classpath, Integer release) {
+        return JavaCompilation.compile(List.of(adapterSources.get(target)), classpath, destination, release);
     }
 
     private static List<ArchiveInput> classInputs(Collection<? extends File> classes) {
@@ -55,7 +63,7 @@ public final class LibraryArtifacts {
 
     public LibraryArchive api(Collection<? extends File> classes) {
         var inputs = classInputs(classes);
-        inputs.add(new ArchiveInput(new File(generated, "api/resources")));
+        inputs.add(new ArchiveInput(new File(generated, API_RESOURCES)));
         return new LibraryArchive(inputs);
     }
 
@@ -117,6 +125,13 @@ public final class LibraryArtifacts {
 
     public LibraryArchive adapter(LibraryBackend target, Collection<? extends File> classes) {
         var inputs = new ArrayList<>(api(classes).getInputs());
+        inputs.addAll(adapterResources(target).getInputs());
+        return new LibraryArchive(inputs);
+    }
+
+    /** Backend-specific resources added alongside the compiled classes and common API resources. */
+    public LibraryArchive adapterResources(LibraryBackend target) {
+        var inputs = new ArrayList<ArchiveInput>();
         if (target == LibraryBackend.CPP) inputs.add(new ArchiveInput(new File(generated, "cpp/native"), "native"));
         if (target == LibraryBackend.WEB) inputs.add(new ArchiveInput(new File(generated, "web/loaders"), WEB_ASSETS + "/loaders"));
         return new LibraryArchive(inputs);
@@ -144,7 +159,7 @@ public final class LibraryArtifacts {
 
     private LibraryArchive payload(LibraryBackend backend, NativeVariant variant, File installed, String platform) {
         if (backend == LibraryBackend.WEB) return webResources(variant, installed);
-        if (variant.getLinkage().equals("static")) return nativeSdk(installed);
+        if (variant.getLinkage().equals("static") || variant.isWebSdk()) return nativeSdk(installed);
         boolean windows = platform.startsWith("windows-");
         boolean apple = platform.startsWith("macos-") || platform.startsWith("ios-");
         String file = windows ? library + ".dll" : "lib" + library + (apple ? ".dylib" : ".so");

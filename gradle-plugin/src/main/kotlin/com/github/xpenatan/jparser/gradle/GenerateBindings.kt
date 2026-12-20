@@ -13,8 +13,6 @@ import org.gradle.api.tasks.*
 @org.gradle.work.DisableCachingByDefault(because = "Module source sets contain both handwritten and generated Java")
 abstract class GenerateBindings : DefaultTask() {
     @get:Input abstract val request: Property<LibraryPlan.Bindings>
-    @get:Input abstract val classifiers: Property<LibraryPlan.Classifiers>
-    @get:Input abstract val archiveDirectories: MapProperty<LibraryBackend, String>
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
     @get:OutputDirectory abstract val destination: DirectoryProperty
 
@@ -31,6 +29,16 @@ abstract class GenerateBindings : DefaultTask() {
     @TaskAction
     fun generate() {
         request.get().generate(destination.get().asFile)
+    }
+}
+
+@org.gradle.work.DisableCachingByDefault(because = "Removes obsolete SDK-owned archives from binding modules")
+abstract class PruneClassifiers : DefaultTask() {
+    @get:Input abstract val classifiers: Property<LibraryPlan.Classifiers>
+    @get:Input abstract val archiveDirectories: MapProperty<LibraryBackend, String>
+
+    @TaskAction
+    fun prune() {
         classifiers.get().removeObsolete(archiveDirectories.get())
     }
 }

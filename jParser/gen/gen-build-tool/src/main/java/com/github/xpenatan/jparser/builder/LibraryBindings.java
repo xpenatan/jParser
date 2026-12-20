@@ -30,14 +30,13 @@ public final class LibraryBindings {
     }
 
     public static File generate(File directory, LibraryDefinition definition, LibraryPublication publication, File destination, File core) {
-        return generate(directory, definition, publication, destination, core, LibraryBackend.sourceDirectories(directory));
+        return generate(directory, definition, publication, destination, core, Map.of());
     }
 
     public static File generate(File directory, LibraryDefinition definition, LibraryPublication publication, File destination,
                                 File core, Map<LibraryBackend, ? extends File> adapters) {
         var sources = new EnumMap<LibraryBackend, File>(LibraryBackend.class);
         sources.putAll(adapters);
-        sources.putIfAbsent(LibraryBackend.CPP, LibraryBackend.sourceDirectories(directory).get(LibraryBackend.CPP));
         return generate(new LibraryPlan.Bindings(directory, definition, publication, core, sources, sources.keySet()), destination);
     }
 

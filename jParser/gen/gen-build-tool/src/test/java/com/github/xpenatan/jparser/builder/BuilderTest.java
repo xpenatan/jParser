@@ -57,7 +57,8 @@ class BuilderTest {
         var game = Builder.game(List.of());
         Path project = directory.resolve("project");
         var generate = assertThrows(IllegalArgumentException.class, () ->
-                game.generateCombinedCMake("bundle", LibraryBackend.WEB, List.of(), List.of(), project.toFile()));
+                game.generateCombinedCMake("bundle", LibraryBackend.WEB, List.of(), List.of(), project.toFile(),
+                        new com.github.xpenatan.jparser.builder.game.GameBuilder.CombinedOptions(null, java.util.Map.of(), "", "", false)));
         assertTrue(generate.getMessage().contains("JNI or FFM"));
         assertFalse(Files.exists(project));
 
@@ -70,7 +71,16 @@ class BuilderTest {
         assertFalse(jar.exists());
     }
 
+    private static Builder bindings(Builder builder) {
+        return builder.jni("local", j -> { j.cmake("-DBUILD_SHARED_LIBS=ON"); j.windows(o -> o.architectures("x86_64")); }).ffm("local", f -> { f.cmake("-DBUILD_SHARED_LIBS=ON"); f.linux(o -> o.architectures("x86_64")); })
+                .cpp("local", c -> c.web(o -> o.cmake("-DBUILD_SHARED_LIBS=OFF"))).web("local", w -> {});
+    }
+
     private Builder counter() throws Exception {
+        return bindings(counterSources());
+    }
+
+    private Builder counterSources() throws Exception {
         Path source = Files.createDirectories(directory.resolve("src/main/cpp"));
         Files.writeString(source.resolve("counter.idl"), """
                 interface Counter {
@@ -78,7 +88,7 @@ class BuilderTest {
                     long value();
                 };
                 """);
-        var builder = Builder.library(directory.toFile(), "counter", "demo.counter", "counter/Counter.hpp")
+        var builder = Builder.library(directory.toFile(), "counter", "demo.counter", "counter/Counter.hpp").abiMajor(1)
                 .coreSource(directory.resolve("core/src/main/java").toFile());
         for (var backend : LibraryBackend.values()) {
             builder.adapterSource(backend, directory.resolve(backend.getModule()).resolve("src/main/java").toFile());
@@ -110,7 +120,7 @@ class BuilderTest {
     void prefersWebAndStillDiscoversExistingTeaVmModules() throws Exception {
         Files.createDirectories(directory.resolve("bindings/teavm"));
         File root = directory.resolve("builder").toFile();
-        var legacy = Builder.library(root, "counter", "demo.counter", "Counter.hpp");
+        var legacy = Builder.library(root, "counter", "demo.counter", "Counter.hpp").abiMajor(1);
         assertEquals(directory.resolve("bindings/teavm/src/main/java").toFile(), legacy.adapterSource(LibraryBackend.WEB));
         assertEquals(directory.resolve("bindings/teavm/build/emscripten/web_wasm").toFile(), legacy.nativeInstallDirectory(NativeVariant.WEB));
         Files.createDirectories(directory.resolve("bindings/web"));
@@ -119,12 +129,10 @@ class BuilderTest {
 
     @Test
     void usesSnakeCaseNativeInstallDirectoriesAndNamesNativeClassifiers() {
-        var library = Builder.library(directory.resolve("builder").toFile(), "counter", "demo.counter", "Counter.hpp");
+        var library = Builder.library(directory.resolve("builder").toFile(), "counter", "demo.counter", "Counter.hpp").abiMajor(1);
         Path installs = directory.resolve("builder/build/jParser");
         assertEquals(installs.resolve("static").toFile(), library.nativeInstallDirectory(NativeVariant.STATIC));
         assertEquals(installs.resolve("shared").toFile(), library.nativeInstallDirectory(NativeVariant.SHARED));
-        assertEquals(installs.resolve("static_debug").toFile(), library.nativeInstallDirectory(NativeVariant.STATIC_DEBUG));
-        assertEquals(installs.resolve("shared_debug").toFile(), library.nativeInstallDirectory(NativeVariant.SHARED_DEBUG));
         assertEquals(installs.resolve("web_static").toFile(), library.nativeInstallDirectory(NativeVariant.WEB_STATIC));
         assertEquals(directory.resolve("bindings/web/build/emscripten/web_wasm").toFile(), library.nativeInstallDirectory(NativeVariant.WEB));
         library.bindingsDirectory(new File("../adapters"));
@@ -139,7 +147,7 @@ class BuilderTest {
 
     @Test
     void packagesOnlyTheSelectedSharedBinaryAndTheCompleteStaticInstall() throws Exception {
-        var artifacts = Builder.library(directory.toFile(), "counter", "demo.counter", "Counter.hpp").artifacts();
+        var artifacts = Builder.library(directory.toFile(), "counter", "demo.counter", "Counter.hpp").abiMajor(1).artifacts();
         Files.createDirectories(directory.resolve("bin"));
         Files.createDirectories(directory.resolve("lib"));
         Files.writeString(directory.resolve("sdk.properties"), "unused");
@@ -187,8 +195,8 @@ class BuilderTest {
                     static long value();
                 };
                 """);
-        var library = Builder.library(builderDir.toFile(), "counter", "demo.counter", "Counter.hpp");
-        library.generate();
+        var library = Builder.library(builderDir.toFile(), "counter", "demo.counter", "Counter.hpp").abiMajor(1);
+        bindings(library).generate();
         Path counter = Path.of("src/main/java/demo/counter/Counters.java");
         for (String module : List.of("core", "bindings/jni", "bindings/ffm", "bindings/web", "bindings/cpp")) {
             assertTrue(Files.isRegularFile(directory.resolve(module).resolve(counter)), module);
@@ -306,14 +314,15 @@ class BuilderTest {
 
     @Test
     void generatesCMakeWithOnlyTheChosenVariantsOptionsWithoutCompiling() throws Exception {
-        var builder = counter().define("COUNTER_CHECKS", "0").define(NativeVariant.WEB, "COUNTER_CHECKS", "1")
+        var builder = counterSources().cppFlags(NativeVariant.STATIC, "-DCOUNTER_CHECKS=0")
+                .cppFlags(NativeVariant.WEB, "-DCOUNTER_CHECKS=1")
                 .cFlags("-DC_ONLY=1").cppFlags("-DCPP_ONLY=1").linkerFlags(NativeVariant.WEB, "-sASSERTIONS=1");
         Path web = builder.generateCMake(NativeVariant.WEB).toPath();
         String webProject = Files.readString(web.resolve("CMakeLists.txt"));
         assertTrue(webProject.contains("COUNTER_CHECKS=1"));
         assertFalse(webProject.contains("COUNTER_CHECKS=0"));
         assertTrue(webProject.contains("-sASSERTIONS=1"));
-        Path host = builder.generateCMake(NativeVariant.STATIC_DEBUG).toPath();
+        Path host = builder.generateCMake(NativeVariant.STATIC).toPath();
         String hostProject = Files.readString(host.resolve("CMakeLists.txt"));
         assertTrue(hostProject.contains("COUNTER_CHECKS=0"));
         assertFalse(hostProject.contains("-sASSERTIONS=1"));
@@ -322,7 +331,7 @@ class BuilderTest {
         assertTrue(Files.isRegularFile(host.resolve("CMakePresets.json")));
         assertFalse(Files.exists(directory.resolve("build/jParser")));
         assertFalse(Files.exists(directory.resolve("build/tmp")));
-        assertFalse(Files.exists(host.resolveSibling("static_debug_objects")));
+        assertFalse(Files.exists(host.resolveSibling("static_objects")));
     }
 
     @Test
@@ -330,13 +339,13 @@ class BuilderTest {
         var builds = new NativeBuilds();
         builds.platform("windows", opts -> opts.cppFlags("/W3"));
         builds.platform("linux", opts -> opts.cppFlags("-Wextra"));
-        builds.variant(NativeVariant.STATIC_DEBUG, opts -> opts.cFlags("-DDEBUG_BUILD"));
-        builds.platform("macos-aarch64", NativeVariant.STATIC_DEBUG, opts -> opts.cppFlags("-mcpu=apple-m1"));
+        builds.variant(NativeVariant.STATIC, opts -> opts.cFlags("-DDEBUG_BUILD"));
+        builds.platform("macos-aarch64", NativeVariant.STATIC, opts -> opts.cppFlags("-mcpu=apple-m1"));
         assertEquals(List.of("/W3"), selectedFlags(builds, "windows-x86_64", NativeVariant.SHARED));
-        assertEquals(List.of("-Wextra", "-DDEBUG_BUILD"), selectedFlags(builds, "linux-aarch64", NativeVariant.STATIC_DEBUG));
-        assertEquals(List.of("-DDEBUG_BUILD", "-mcpu=apple-m1"), selectedFlags(builds, "macos-aarch64", NativeVariant.STATIC_DEBUG));
-        assertEquals(List.of("-DDEBUG_BUILD"), selectedFlags(builds, "macos-x86_64", NativeVariant.STATIC_DEBUG));
-        assertTrue(selectedFlags(builds, "macos-aarch64", NativeVariant.STATIC).isEmpty());
+        assertEquals(List.of("-Wextra", "-DDEBUG_BUILD"), selectedFlags(builds, "linux-aarch64", NativeVariant.STATIC));
+        assertEquals(List.of("-DDEBUG_BUILD", "-mcpu=apple-m1"), selectedFlags(builds, "macos-aarch64", NativeVariant.STATIC));
+        assertEquals(List.of("-DDEBUG_BUILD"), selectedFlags(builds, "macos-x86_64", NativeVariant.STATIC));
+        assertTrue(selectedFlags(builds, "macos-aarch64", NativeVariant.SHARED).isEmpty());
         assertTrue(selectedFlags(builds, "web", NativeVariant.WEB).isEmpty());
         assertThrows(IllegalArgumentException.class, () -> builds.platform("windows", NativeVariant.WEB, opts -> {}));
     }
@@ -348,10 +357,10 @@ class BuilderTest {
     @Test
     void scopedSourcesAndFlagsReachOnlyMatchingCMakeProjects() throws Exception {
         Files.createDirectory(directory.resolve("browser-sources"));
-        var builder = counter().cppFlags(NativeVariant.WEB, "-DLEGACY_WEB").nativeBuild(builds -> {
-            builds.common(opts -> opts.define("MODE", "0"));
+        var builder = counterSources().cppFlags(NativeVariant.WEB, "-DLEGACY_WEB").nativeBuild(builds -> {
+            builds.common(opts -> opts.cmake("-DMODE=0"));
             builds.platform("web", opts -> {
-                opts.define("MODE", "1");
+                opts.cmake("-DMODE=1");
                 opts.addCppSource(new File("browser-sources"));
                 opts.cppInclude("browser/**");
                 opts.cppExclude("benchmark/**");
@@ -362,9 +371,9 @@ class BuilderTest {
         for (NativeVariant variant : NativeVariant.values()) {
             Path cmake = builder.generateCMake(variant).toPath();
             String project = Files.readString(cmake.resolve("CMakeLists.txt"));
-            assertEquals(variant.isWeb(), project.contains("MODE=1"), variant.name());
-            assertEquals(!variant.isWeb(), project.contains("MODE=0"), variant.name());
-            assertEquals(variant.isWeb(), project.contains("-DLEGACY_WEB"), variant.name());
+            assertEquals(variant.isWeb(), project.contains("set(MODE [=[1]=]"), variant.name());
+            assertEquals(!variant.isWeb(), project.contains("set(MODE [=[0]=]"), variant.name());
+            assertEquals(variant == NativeVariant.WEB, project.contains("-DLEGACY_WEB"), variant.name());
             assertEquals(variant == NativeVariant.WEB, project.contains("-sASSERTIONS=1"), variant.name());
             assertEquals(variant == NativeVariant.WEB_STATIC, project.contains("-DARCHIVE_BUILD"), variant.name());
             Path selection = cmake.resolve("source-selection.cmake");

@@ -14,6 +14,8 @@ jobs:
   linux:
     name: Linux and web
     runs-on: ubuntu-24.04
+    env:
+      DESKTOP: linux_x64
     timeout-minutes: 120
     permissions:
       contents: read
@@ -27,6 +29,13 @@ jobs:
         with:
           java-version: '25'
           distribution: corretto
+      - name: Export CMake projects without building native dependencies
+        run: |
+          ./gradlew :examples:TestLib:lib:builder:cpp_linux_x64_release_static_generate :examples:TestLib:lib:builder:cpp_linux_x64_release_shared_generate :examples:SharedLib:libB:builder:cpp_linux_x64_release_static_generate :examples:SharedLib:libB:builder:cpp_linux_x64_release_shared_generate
+          test -f examples/TestLib/lib/builder/build/cmake/static/CMakePresets.json
+          test -f examples/TestLib/lib/builder/build/cmake/shared/CMakeLists.txt
+          test -f examples/SharedLib/libB/builder/build/cmake/static-export/CMakePresets.json
+          test ! -d examples/SharedLib/libA/builder/build/jParser
       - name: Build SDK
         run: ./gradlew :build :gradle-plugin:verifyGradleLayout
       - name: Resolve the staged library and verify the plugin marker
@@ -40,15 +49,18 @@ jobs:
         run: ./gradlew --max-workers=2 --stacktrace :jParser:gen:gen-build-tool:test :gradle-plugin:verifyGradleLayout
       - &jniDebug
         name: Build and run JNI Debug examples
-        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=debug jni_debug_build :gradle-plugin:verifyJniExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=debug jni_${{ env.DESKTOP }}_debug :gradle-plugin:verifyJniExamples
       - &jniRelease
         name: Build and run JNI Release examples
         if: success() || failure()
-        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=release jni_release_build :gradle-plugin:verifyJniExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace -PjniVariant=release jni_${{ env.DESKTOP }}_release :gradle-plugin:verifyJniExamples
       - &desktopExamples
-        name: Run default JNI, FFM and both C++ linkage modes
+        name: Run release JNI, FFM and both C++ linkage modes
         if: success() || failure()
-        run: ./gradlew --max-workers=2 --continue --stacktrace :gradle-plugin:verifyDesktopExamples
+        run: >-
+          ./gradlew --max-workers=2 --continue --stacktrace
+          jni_${{ env.DESKTOP }}_release ffm_${{ env.DESKTOP }}_release cpp_${{ env.DESKTOP }}_release_static cpp_${{ env.DESKTOP }}_release_shared
+          :gradle-plugin:verifyDesktopExamples
       - uses: emscripten-core/setup-emsdk@v16
         with:
           version: '7.0.3'
@@ -56,11 +68,13 @@ jobs:
         run: |
           JPARSER_BROWSER=$(command -v google-chrome)
           export JPARSER_BROWSER
-          ./gradlew --max-workers=2 --continue --stacktrace :verifyWebIdl :verifyBrowserExamples
+          ./gradlew --max-workers=2 --continue --stacktrace web_wasm_release cpp_web_release_static :verifyWebIdl :verifyBrowserExamples
 
   windows:
     name: Windows and Android
     runs-on: windows-latest
+    env:
+      DESKTOP: windows_x64
     timeout-minutes: 120
     permissions:
       contents: read
@@ -74,13 +88,14 @@ jobs:
       - name: Install Android SDK and NDK
         shell: pwsh
         run: |
-          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ANDROID_HOME/cmake/3.22.1/bin" >> $env:GITHUB_PATH
           "ANDROID_NDK_HOME=$env:ANDROID_HOME/ndk/29.0.14206865" >> $env:GITHUB_ENV
       - name: Build and check Android ARM64 APKs and executables
-        run: ./gradlew --max-workers=2 --continue --stacktrace :buildAndroidExamples -PandroidAbi=arm64-v8a
+        run: ./gradlew --max-workers=2 --continue --stacktrace jni_android_release cpp_android_release_static :buildAndroidExamples -PandroidAbi=arm64-v8a
       - name: Build and check Android x86-64 APKs and executables
-        run: ./gradlew --max-workers=2 --continue --stacktrace :buildAndroidExamples -PandroidAbi=x86_64
+        run: ./gradlew --max-workers=2 --continue --stacktrace jni_android_release cpp_android_release_static :buildAndroidExamples -PandroidAbi=x86_64
 
   macos:
     name: macOS ${{ matrix.platform }}
@@ -91,10 +106,14 @@ jobs:
           - platform: Apple Silicon
             runner: macos-15
             arch: arm64
+            desktop: macos_arm64
           - platform: Intel
             runner: macos-26-intel
             arch: x86_64
+            desktop: macos_x64
     runs-on: ${{ matrix.runner }}
+    env:
+      DESKTOP: ${{ matrix.desktop }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -123,7 +142,7 @@ jobs:
       - *checkout
       - *java
       - name: Build the simulator apps before booting iOS
-        run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget="ios-simulator-$(uname -m)" :buildIosExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget="ios-simulator-$(uname -m)" cpp_ios_release_static :buildIosExamples
       - name: Run TestLib, ManualLib and SharedLib on an iPhone simulator
         run: |
           SIMULATOR_UDID=$(xcrun simctl list devices available --json | jq -er 'first(.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone")) | .udid)')
@@ -133,10 +152,10 @@ jobs:
           ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget="ios-simulator-$(uname -m)" :verifyIosExamples
       - name: Link the x86-64 simulator apps
         if: success() || failure()
-        run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-simulator-x86_64 :buildIosExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-simulator-x86_64 cpp_ios_release_static :buildIosExamples
       - name: Link the ARM64 apps against the iPhone device SDK
         if: success() || failure()
-        run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-arm64 :buildIosExamples
+        run: ./gradlew --max-workers=2 --continue --stacktrace -PiosTarget=ios-arm64 cpp_ios_release_static :buildIosExamples
       - name: Check the architecture of each iOS executable
         run: |
           for example in TestLib ManualLib SharedLib; do

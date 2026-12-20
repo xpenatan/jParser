@@ -4,7 +4,6 @@ import com.github.xpenatan.jparser.api.NativePlatform;
 import com.github.xpenatan.jparser.builder.LibraryArtifacts;
 import com.github.xpenatan.jparser.builder.LibraryReference;
 import com.github.xpenatan.jparser.builder.NativeVariant;
-import com.github.xpenatan.jparser.builder.cmake.MobileToolchain;
 import com.github.xpenatan.jparser.builder.io.BuildFiles;
 import com.github.xpenatan.jparser.builder.tool.ApiClasses;
 import com.github.xpenatan.jparser.builder.tool.LibraryInputs;
@@ -121,15 +120,26 @@ public final class GameBuilder {
         return ordered;
     }
 
+    /** Optional link templates expand @LIBRARY@ per SDK and @SYMBOL@ per exported entry point. */
+    public record CombinedOptions(String cmakeLists, Map<String, String> cache,
+                                  String libraryExpression, String symbolOption, boolean useDefFile) {
+        public CombinedOptions {
+            cache = Map.copyOf(cache);
+            for (String key : cache.keySet()) {
+                if (!key.matches("[a-zA-Z_][a-zA-Z0-9_]*")) throw new IllegalArgumentException("Invalid CMake key " + key);
+            }
+        }
+    }
+
     /** Generates a desktop JNI or FFM final-link project from the game's published library inputs. */
     public File generateCombinedCMake(String name, LibraryBackend backend, Collection<? extends File> recipes,
-                                      Collection<? extends File> staticSdks, File project) {
+                                      Collection<? extends File> staticSdks, File project, CombinedOptions options) {
         CombinedNativeBuild.requireDesktopBackend(backend);
         var inputs = new ArrayList<>(apiClasspath);
         inputs.addAll(recipes);
         inputs.addAll(staticSdks);
         BuildFiles.protectInputs(project, inputs);
-        return CombinedNativeBuild.generate(name, backend, resolvedRecipes(recipes, new TreeMap<>()), staticSdks, project);
+        return CombinedNativeBuild.generate(name, backend, resolvedRecipes(recipes, new TreeMap<>()), staticSdks, project, options);
     }
 
     /** Compiles an exported combined project and writes the class-free runtime JAR. */
@@ -179,33 +189,25 @@ public final class GameBuilder {
                 variant, archives, bindings, destination, linkage, features);
     }
 
-    /** SDK variants the app can prepare for its target, before resolving any native archives. */
-    public static List<NativeVariant> cppVariants(String platform, Map<String, String> linkage) {
-        var selected = NativeVariant.staticFor(platform);
-        validateLinkage(platform, selected, linkage);
-        if (!platform.equals(NativePlatform.current())) return List.of(selected);
-        return List.of(NativeVariant.STATIC, NativeVariant.SHARED, NativeVariant.STATIC_DEBUG, NativeVariant.SHARED_DEBUG);
-    }
-
-    private static void validateLinkage(String platform, NativeVariant variant, Map<String, String> linkage) {
-        MobileToolchain.validateTarget(platform);
-        if (platform.equals("js") || platform.equals("wasm"))
-            throw new IllegalArgumentException("Use web for a C++ browser build. The app compiler chooses the application format.");
+    /** Validate the SDK variants selected by the application. */
+    public static List<NativeVariant> cppVariants(String platform, Collection<NativeVariant> requested, Map<String, String> linkage) {
+        if (!platform.matches("web|(?:windows|linux|macos|android|ios)-[a-zA-Z0-9_]+(?:-[a-zA-Z0-9_]+)*"))
+            throw new IllegalArgumentException("Invalid native platform " + platform);
+        for (var variant : requested) {
+            if (platform.equals("web") != variant.isWebSdk() || variant == NativeVariant.WEB)
+                throw new IllegalArgumentException("Expected a C++ SDK for " + platform + ", got " + variant);
+        }
         for (var entry : linkage.entrySet()) {
             if (!entry.getValue().equals("static") && !entry.getValue().equals("shared"))
                 throw new IllegalArgumentException("Unknown native linkage for " + entry.getKey() + ": " + entry.getValue());
         }
-        if ((platform.equals("web") || platform.startsWith("ios-")) &&
-                (!variant.getLinkage().equals("static") || linkage.containsValue("shared")))
-            throw new IllegalArgumentException("Only static C++ SDKs can be linked on " + platform);
+        return List.copyOf(requested);
     }
 
     /** Validates the exact platform/ABI requested by the application before preparing the final link. */
     public File prepareSdk(String platform, NativeVariant variant, Collection<? extends File> archives, File bindings,
                            File destination, Map<String, String> linkage, Map<String, String> features) {
-        if (platform.equals("web") != variant.isWeb() || (variant.isWeb() && variant != NativeVariant.WEB_STATIC))
-            throw new IllegalArgumentException("Expected a C++ SDK for " + platform + ", got " + variant);
-        validateLinkage(platform, variant, linkage);
+        cppVariants(platform, List.of(variant), linkage);
         var inputs = new ArrayList<>(apiClasspath);
         inputs.addAll(archives);
         inputs.add(bindings);

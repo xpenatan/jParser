@@ -14,7 +14,7 @@ import javax.tools.ToolProvider;
 public final class JavaCompilation {
     private JavaCompilation() {}
 
-    public static File compile(Collection<? extends File> roots, Collection<? extends File> classpath, File destination, int release) {
+    public static File compile(Collection<? extends File> roots, Collection<? extends File> classpath, File destination, Integer release) {
         var inputs = new ArrayList<File>(roots);
         inputs.addAll(classpath);
         BuildFiles.protectInputs(destination, inputs);
@@ -32,7 +32,7 @@ public final class JavaCompilation {
             try (var files = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
                 files.setLocation(StandardLocation.CLASS_OUTPUT, List.of(classes));
                 files.setLocation(StandardLocation.CLASS_PATH, classpath);
-                var options = List.of("--release", Integer.toString(release), "-proc:none");
+                List<String> options = release == null ? List.of() : List.of("--release", Integer.toString(release));
                 if (!compiler.getTask(null, files, null, options, null, files.getJavaFileObjectsFromPaths(sources)).call()) {
                     throw new IllegalStateException("Java compilation failed for " + roots);
                 }

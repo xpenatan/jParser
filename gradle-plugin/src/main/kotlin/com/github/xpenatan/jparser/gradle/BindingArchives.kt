@@ -1,7 +1,8 @@
 package com.github.xpenatan.jparser.gradle
 
 import com.github.xpenatan.jparser.builder.LibraryArchive
-import com.github.xpenatan.jparser.builder.LibraryPlan
+import com.github.xpenatan.jparser.builder.LibraryTask
+import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.tasks.TaskProvider
@@ -25,22 +26,34 @@ internal fun blockPrefix(target: String, name: String) = if (name.isEmpty()) tar
 
 /** One build per named block and target, even when C++ requests both linkages. */
 internal fun Project.registerBindingBuilds(
-    target: String,
+    builds: List<LibraryTask>,
     api: TaskProvider<Jar>,
     binding: TaskProvider<Jar>,
-    payloads: List<LibraryPlan.Payload>,
-    variants: Map<String, Configuration>
+    variants: Map<String, Configuration>,
+    projects: Map<String, TaskProvider<GenerateCMake>>
 ) {
-    for ((key, outputs) in payloads.groupBy { it.blockName() to it.platform() }) {
-        val (name, platform) = key
-        val cross = outputs.first().optional()
-        val block = blockPrefix(target, name)
-        val prefix = if (cross) "${block}_${platform.taskSuffix()}" else block
-        val archives = outputs.map { variants.getValue(it.classifier()).outgoing.artifacts }
-        tasks.register("${prefix}_build") {
-            group = if (cross) "jParser targets" else "jParser"
-            description = "Generates and compiles the $block binding and packages its $platform libraries."
-            dependsOn(api, binding, archives)
+    val androidAbi = providers.gradleProperty("androidAbi")
+    val iosTarget = providers.gradleProperty("iosTarget")
+    for (build in builds) {
+        val inputs by lazy { build.select(androidAbi.orNull, iosTarget.orNull) }
+        tasks.register(build.name()) {
+            group = build.group()
+            description = "Generates and compiles the ${build.name()} binding and packages its libraries."
+            val required = build.requests().first().build().hostRequirement()
+            if (required == null) {
+                dependsOn(api, binding, inputs.map { variants.getValue(it.classifier(build.backend())).outgoing.artifacts })
+            } else {
+                val message = "${build.name()} requires $required on the build host."
+                description += " $message"
+                doLast { throw GradleException(message) }
+            }
+        }
+        if (build.generateTask()) {
+            tasks.register(build.generateName()) {
+                group = build.group()
+                description = "Generates sources and CMake projects for ${build.name()} without compiling."
+                dependsOn(inputs.map { projects.getValue(it.producerTask()) })
+            }
         }
     }
 }

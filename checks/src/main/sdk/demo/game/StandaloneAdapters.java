@@ -7,6 +7,8 @@ import com.github.xpenatan.jparser.builder.LibraryBindings;
 import com.github.xpenatan.jparser.builder.NativeVariant;
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import demo.testlib.build.BuildLib;
+import com.github.xpenatan.jparser.builder.game.GameBuilder;
+import java.util.HashMap;
 import java.io.File;
 import java.net.URL;
 import java.net.URLClassLoader;
@@ -26,7 +28,7 @@ public final class StandaloneAdapters {
         Builder library = BuildLib.configure(output);
         var plan = library.plan();
         long platforms = plan.targets().stream().map(t -> t.backend() + "." + t.platform()).distinct().count();
-        if (platforms != 14 || plan.targets().size() != 25) throw new AssertionError(plan.targets());
+        if (platforms != 14 || plan.targets().size() != 21) throw new AssertionError(plan.targets());
         for (String mode : List.of("Debug", "Release")) {
             String name = mode.toLowerCase(java.util.Locale.ROOT);
             for (String os : List.of("windows", "linux", "macos", "android")) {
@@ -36,14 +38,21 @@ public final class StandaloneAdapters {
             if (!mode.equals(plan.request(host, null).build().getConfiguration())) throw new AssertionError(host);
         }
         Files.write(output.toPath().resolve("plan.txt"), plan.describe());
-        var jni = plan.require(LibraryBackend.JNI, Builder.hostPlatform().split("-")[0], NativeVariant.SHARED);
-        File shared = plan.buildNative(jni, plan.generateBindings(), List.of());
+        File generated = plan.generateBindings();
         LibraryArtifacts artifacts = library.artifacts();
-        File desktopRuntime = artifacts.desktopRuntime(shared).write(new File(output, "testlib-runtime.jar"));
         var game = Builder.game(List.of(new File(output, "core.jar")));
         var staticJars = List.of(new File(output, "testlib-cpp-0.1.0-" + Builder.hostPlatform() + "-static.jar"));
+        String host = Builder.hostPlatform();
+        boolean windows = host.startsWith("windows-");
+        var cache = new HashMap<String, String>();
+        cache.put("BUILD_SHARED_LIBS", "ON");
+        cache.put("CMAKE_BUILD_TYPE", "Release");
+        if (windows) cache.put("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL");
+        var link = new GameBuilder.CombinedOptions("cmake_minimum_required(VERSION 3.24)\nproject(jparser_combined LANGUAGES C CXX)",
+                cache, "$<LINK_LIBRARY:WHOLE_ARCHIVE,@LIBRARY@>",
+                windows ? "" : host.startsWith("macos-") ? "LINKER:-u,_@SYMBOL@" : "LINKER:--undefined=@SYMBOL@", windows);
         File project = game.generateCombinedCMake("standalone_native", LibraryBackend.JNI, staticJars, staticJars,
-                new File(output, "cmake/combined"));
+                new File(output, "cmake/combined"), link);
         File combined = game.buildCombinedNatives(project, new File(output, "combined-work"), new File(output, "combined.jar"));
 
         List<File> sources = new ArrayList<>();
@@ -53,7 +62,7 @@ public final class StandaloneAdapters {
             List<File> classpath = new ArrayList<>();
             Arrays.stream(args[browser ? 1 : 0].split(Pattern.quote(File.pathSeparator))).map(File::new).forEach(classpath::add);
             if (backend == LibraryBackend.CPP) Arrays.stream(args[2].split(Pattern.quote(File.pathSeparator))).map(File::new).forEach(classpath::add);
-            File compiled = artifacts.compileAdapter(backend, new File(output, "classes/" + backend.getDirectory()), classpath);
+            File compiled = artifacts.compileAdapter(backend, new File(output, "classes/" + backend.getDirectory()), classpath, backend == LibraryBackend.FFM ? 22 : 17);
             File jar = artifacts.adapter(backend, List.of(compiled))
                     .write(new File(output, "testlib-" + backend.getDirectory() + ".jar"));
             if (backend == LibraryBackend.CPP) {
@@ -80,6 +89,9 @@ public final class StandaloneAdapters {
                     }
                 }
             } else {
+                var target = plan.require(backend, "release", Builder.hostPlatform().split("-")[0], NativeVariant.SHARED);
+                File shared = plan.buildNative(target, generated, List.of());
+                File desktopRuntime = artifacts.desktopRuntime(shared).write(new File(output, "testlib-runtime-" + backend.getDirectory() + ".jar"));
                 classpath.add(jar);
                 String classifier = backend.nativeClassifier(NativeVariant.SHARED, Builder.hostPlatform());
                 File platformJar = new File(output, "testlib-" + backend.getDirectory() + "-0.1.0-" + classifier + ".jar");
@@ -98,7 +110,7 @@ public final class StandaloneAdapters {
 
     private static void checkMobileLoaders(File output, File shared, List<File> classpath) throws Exception {
         File probe = JavaCompilation.compile(List.of(new File("game-src/loader")), classpath,
-                new File(output, "games/mobile-loader-check"), LibraryBackend.JNI.getJavaRelease());
+                new File(output, "games/mobile-loader-check"), 17);
         String paths = probe.getAbsolutePath() + File.pathSeparator
                 + classpath.stream().map(File::getAbsolutePath).collect(Collectors.joining(File.pathSeparator));
         File nativeDir = new File(shared, "META-INF/jparser/native/" + Builder.hostPlatform());
@@ -117,7 +129,7 @@ public final class StandaloneAdapters {
                                    File platformJar, File desktopRuntime, File combined) throws Exception {
         File launch = new File("game-src/desktop/" + backend.getDirectory());
         File classes = JavaCompilation.compile(List.of(new File("game-src/core"), launch), classpath,
-                new File(output, "games/" + backend.getDirectory()), backend.getJavaRelease());
+                new File(output, "games/" + backend.getDirectory()), backend == LibraryBackend.FFM ? 22 : 17);
         classpath.add(classes);
         String main = backend == LibraryBackend.JNI ? "demo.game.JniMain" : "demo.game.FfmMain";
         String java = ProcessHandle.current().info().command().orElseThrow();

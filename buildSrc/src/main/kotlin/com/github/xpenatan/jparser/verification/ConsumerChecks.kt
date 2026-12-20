@@ -1,5 +1,7 @@
 package com.github.xpenatan.jparser.verification
 
+import com.github.xpenatan.jparser.builder.LibraryTask
+
 import com.google.gson.JsonParser
 import java.io.File
 import java.nio.file.Files
@@ -180,7 +182,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     tasks.named("verifyPublishedNativePackaging") { dependsOn(combinedFromSource) }
 
-    val sourceTask = externalTask(project, "verifyPublishedBuilderPlugin", sourceLibrary, ":builder:jni_build", sourceInputs)
+    val jniTask = LibraryTask.desktopName("jni", "release")
+    val ffmTask = LibraryTask.desktopName("ffm", "release")
+    val sourceTask = externalTask(project, "verifyPublishedBuilderPlugin", sourceLibrary, ":builder:$jniTask", sourceInputs)
     val sourceJni = externalTask(project, "verifyDesktopJniProjectDependency", combinedSourceGame,
         ":platform:desktop:jni:run", combinedSourceInputs, sourceInputs)
     sourceJni.configure {
@@ -239,7 +243,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             """.trimIndent())
             customLibrary.resolve("adapters/web/build.gradle.kts").appendText("\n" + """
                 val wasmJar = tasks.register<Jar>("web_browser_jar") {
-                    dependsOn(":builder:web_compile_wasm")
+                    dependsOn(":builder:web_release_compile_wasm")
                     archiveBaseName.set("manual-web")
                     archiveClassifier.set("browser-wasm")
                     from(project(":builder").layout.buildDirectory.dir("browser/web_wasm/lib")) { include("manual.js", "manual.wasm") }
@@ -253,9 +257,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     val verifyCustomLayout = externalTask(project, "verifyCustomLibraryLayout", customLibrary, ":builder:web_stage", customLayoutInputs)
     verifyCustomLayout.configure {
-        args("--configure-on-demand", ":builder:jni_build", ":game:run", ":builder:jni_stage", ":builder:ffm_build", ":builder:web_build")
+        args("--configure-on-demand", ":builder:$jniTask", ":game:run", ":builder:jni_stage", ":builder:$ffmTask", ":builder:web_wasm_release")
         doLast {
-            // Launch independently so a dependency on native compilation cannot hide behind jni_build.
+            // Launch independently so a dependency on native compilation cannot hide behind the JNI build.
             val run = gradleCommand(":game:run") + "--console=plain"
             val report = command(customLibrary, run)
             val nativeTask = Regex("""(?m)^> Task :(builder:jni_|adapters:jni:jni_)""")
@@ -322,9 +326,9 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             """.trimIndent())
         }
     }
-    val verifyTestLibLayout = externalTask(project, "verifyTestLibModuleLayout", mixedLibrary, ":builder:jni_build", mixedInputs)
+    val verifyTestLibLayout = externalTask(project, "verifyTestLibModuleLayout", mixedLibrary, ":builder:$jniTask", mixedInputs)
     verifyTestLibLayout.configure {
-        args(":builder:ffm_build", ":builder:web_build")
+        args(":builder:$ffmTask", ":builder:web_wasm_release")
         doLast {
             check(mixedLibrary.resolve("bindings/web/build/emscripten/web_wasm/lib/testlib.wasm").isFile)
             for ((module, adapter) in mapOf("bindings/jni" to "Jni", "bindings/ffm" to "Ffm")) {

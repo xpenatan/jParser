@@ -5,22 +5,19 @@ import java.util.Map;
 
 /** Native SDK variants supported by the Builder and the Gradle tasks. */
 public enum NativeVariant {
-    STATIC("Static", "static", "", "static"),
-    SHARED("Shared", "shared", "", "shared"),
-    STATIC_DEBUG("StaticDebug", "static", "Debug", "static-debug"),
-    SHARED_DEBUG("SharedDebug", "shared", "Debug", "shared-debug"),
-    WEB("Web", "web", "", "web"),
-    WEB_STATIC("WebStatic", "static", "", "web-static");
+    STATIC("Static", "static", "static"),
+    SHARED("Shared", "shared", "shared"),
+    WEB("Web", "web", "web"),
+    WEB_SHARED("WebShared", "shared", "web-shared"),
+    WEB_STATIC("WebStatic", "static", "web-static");
 
     private final String taskSuffix;
     private final String linkage;
-    private final String configuration;
     private final String classifier;
 
-    private NativeVariant(String taskSuffix, String linkage, String configuration, String classifier) {
+    private NativeVariant(String taskSuffix, String linkage, String classifier) {
         this.taskSuffix = taskSuffix;
         this.linkage = linkage;
-        this.configuration = configuration;
         this.classifier = classifier;
     }
 
@@ -32,11 +29,6 @@ public enum NativeVariant {
         return linkage;
     }
 
-    /** Explicit variant configuration, or empty to let the generator choose. */
-    public String getConfiguration() {
-        return configuration;
-    }
-
     public String getClassifier() {
         return classifier;
     }
@@ -45,12 +37,13 @@ public enum NativeVariant {
         return this == WEB ? "web_wasm" : name().toLowerCase(Locale.ROOT);
     }
     public String getSourcePart() { return "native" + taskSuffix; }
-    public boolean isWeb() { return this == WEB || this == WEB_STATIC; }
+    public boolean isWeb() { return this == WEB || isWebSdk(); }
+    public boolean isWebSdk() { return this == WEB_STATIC || this == WEB_SHARED; }
     public String getComponent() { return component(Builder.hostPlatform()); }
 
     public String component(String platform) {
         return switch (this) {
-            case WEB_STATIC -> "native-web-static";
+            case WEB_STATIC, WEB_SHARED -> "native-" + classifier;
             case WEB -> "headers";
             default -> "native-" + platform + "-" + classifier;
         };
@@ -61,7 +54,11 @@ public enum NativeVariant {
     }
 
     public String taskSuffix(String platform) {
-        if (platform.equals("web")) return this == STATIC ? WEB_STATIC.taskSuffix : taskSuffix;
+        if (platform.equals("web")) return switch (this) {
+            case STATIC -> WEB_STATIC.taskSuffix;
+            case SHARED -> WEB_SHARED.taskSuffix;
+            default -> taskSuffix;
+        };
         StringBuilder prefix = new StringBuilder();
         if (!platform.equals(Builder.hostPlatform())) {
             for (var token : platform.split("[-_]")) {
@@ -81,7 +78,7 @@ public enum NativeVariant {
 
     public NativeVariant withLinkage(String linkage) {
         for (var variant : values()) {
-            if (!variant.isWeb() && variant.linkage.equals(linkage) && variant.configuration.equals(configuration)) return variant;
+            if (variant != WEB && isWeb() == variant.isWeb() && variant.linkage.equals(linkage)) return variant;
         }
         throw new IllegalArgumentException("Unknown native linkage " + linkage);
     }

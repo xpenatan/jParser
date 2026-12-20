@@ -17,13 +17,35 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** Configures one library. Relative inputs resolve against its builder directory. */
+/**
+ * Configures one library. Relative inputs resolve against its builder directory.
+ * <h2>Defaults</h2>
+ * <ul>
+ * <li>ABI major {@value #DEFAULT_ABI_MAJOR}. C++ standard {@value #DEFAULT_CXX_STANDARD}.
+ * See {@link #DEFAULT_CMAKE_HEADER} for the generated CMake declarations.</li>
+ * <li>Only selected platforms produce tasks. Windows and Linux default to x86_64,
+ * macOS to x86_64 and aarch64. Android and iOS require architecture lists.</li>
+ * <li>Generation-only tasks and primary classifiers are opt-in. Shared settings alone never select a binding.</li>
+ * <li>Facade defaults to the title-cased library name plus "s". The native target defaults to
+ * the library name plus "_impl". Web host is empty and web main is disabled.</li>
+ * <li>No implicit linkage, build type, compiler flags, generator or toolchain.
+ * Set BUILD_SHARED_LIBS explicitly for JNI, FFM and C++ packaging.</li>
+ * <li>Source root {@value #DEFAULT_CPP_PATH}, IDL under that root named after the library.
+ * Base and core use {@value #DEFAULT_BASE_PATH} and {@value #DEFAULT_CORE_PATH}.</li>
+ * </ul>
+ * Resolution order: defaults, library, shared platform, named binding, binding platform,
+ * architecture. Use {@link #cmake} to add, replace or remove keys and {@link #clearCmake}
+ * to start again. A shared platform never selects a target.
+ */
 public final class Builder {
+    public static final int DEFAULT_ABI_MAJOR = 1;
+    public static final String DEFAULT_CXX_STANDARD = "17";
+    /** Generated before the binding targets. Replace or omit with {@link #cmakeLists}. */
+    public static final String DEFAULT_CMAKE_HEADER = "cmake_minimum_required(VERSION 3.20)\nproject(jparser_binding LANGUAGES C CXX)";
     public static final String DEFAULT_CPP_PATH = "src/main/cpp";
     public static final String DEFAULT_BASE_PATH = "../base/src/main/java";
     public static final String DEFAULT_CORE_PATH = "../core/src/main/java";
     public static final String DEFAULT_API_ARTIFACT = "core";
-    public static final int DEFAULT_ABI_MAJOR = 1;
 
     private final File directory;
     private final String name;
@@ -58,6 +80,7 @@ public final class Builder {
 
     private Builder(File directory, String name, String javaPackage, String header) {
         this.directory = directory.toPath().toAbsolutePath().normalize().toFile();
+        if (javaPackage == null || header == null) throw new IllegalArgumentException("jParser requires packageName and nativeHeader");
         this.name = name;
         this.javaPackage = javaPackage;
         this.header = header;
@@ -77,36 +100,77 @@ public final class Builder {
         return new Builder(directory, name, javaPackage, nativeHeader);
     }
 
+    /** A project defaults to its parent name, falling back to its own name for a standalone module. */
+    public static Builder project(File directory, String parent, String module, String name, String javaPackage, String header) {
+        return library(directory, name == null ? (parent == null ? module : parent) : name, javaPackage, header);
+    }
+
+    /** Explicit group overrides the project group, then the Java package. The API artifact defaults to core. */
+    public Builder projectPublication(String projectGroup, String group, String apiArtifact, String version) {
+        String fallback = projectGroup == null || projectGroup.isBlank() ? javaPackage : projectGroup;
+        return publication(group == null ? fallback : group, apiArtifact == null ? DEFAULT_API_ARTIFACT : apiArtifact, version);
+    }
+
     private LibraryTargets.Selection targets() {
         if (targets == null) targets = new LibraryTargets.Selection();
         return targets;
     }
 
     public Builder shared(Consumer<Builder> configure) { targets(); configure.accept(this); return this; }
-    public Builder jni(Consumer<LibraryTargets.Jni> configure) { configure.accept(targets().jni); return this; }
+    /** Shared windows options. Does not select this platform. */
+    public Builder windows(Consumer<NativeBuildOptions> configure) {
+        targets().platform("windows", configure);
+        return this;
+    }
+
+    /** Shared linux options. Does not select this platform. */
+    public Builder linux(Consumer<NativeBuildOptions> configure) {
+        targets().platform("linux", configure);
+        return this;
+    }
+
+    /** Shared macos options. Does not select this platform. */
+    public Builder macos(Consumer<NativeBuildOptions> configure) {
+        targets().platform("macos", configure);
+        return this;
+    }
+
+    /** Shared android options. Does not select this platform. */
+    public Builder android(Consumer<NativeBuildOptions> configure) {
+        targets().platform("android", configure);
+        return this;
+    }
+
+    /** Shared ios options. Does not select this platform. */
+    public Builder ios(Consumer<NativeBuildOptions> configure) {
+        targets().platform("ios", configure);
+        return this;
+    }
+
+    /** Shared web options. Does not select this platform. */
+    public Builder web(Consumer<NativeBuildOptions> configure) {
+        targets().platform("web", configure);
+        return this;
+    }
+
     public Builder jni(String name, Consumer<LibraryTargets.Jni> configure) {
         configure.accept(targets().named(LibraryBackend.JNI, name, new LibraryTargets.Jni()));
         return this;
     }
 
-    public Builder ffm(Consumer<LibraryTargets.Desktop<NativeBuildOptions>> configure) { configure.accept(targets().ffm); return this; }
     public Builder ffm(String name, Consumer<LibraryTargets.Desktop<NativeBuildOptions>> configure) {
         configure.accept(targets().named(LibraryBackend.FFM, name, new LibraryTargets.Desktop<>(NativeBuildOptions::new)));
         return this;
     }
 
-    public Builder cpp(Consumer<LibraryTargets.Cpp> configure) { configure.accept(targets().cpp); return this; }
     public Builder cpp(String name, Consumer<LibraryTargets.Cpp> configure) {
         configure.accept(targets().named(LibraryBackend.CPP, name, new LibraryTargets.Cpp()));
         return this;
     }
 
     /** Generate the Java browser binding and its Emscripten Wasm library. */
-    public Builder web() { return web(options -> {}); }
-    public Builder web(Consumer<NativeBuildOptions> configure) { targets().web.select("web", configure); return this; }
-
-    public Builder web(String name, Consumer<NativeBuildOptions> configure) {
-        targets().named(LibraryBackend.WEB, name, new LibraryTargets.Scope<>(NativeBuildOptions::new)).select("web", configure);
+    public Builder web(String name, Consumer<? super LibraryTargets.WebOptions> configure) {
+        targets().named(LibraryBackend.WEB, name, new LibraryTargets.Scope<>(LibraryTargets.WebOptions::new)).select("web", configure);
         return this;
     }
 
@@ -116,6 +180,15 @@ public final class Builder {
     }
 
     public static GameBuilder game(Collection<? extends File> apiClasspath) { return new GameBuilder(apiClasspath); }
+
+    /** Desktop architectures used when a selected platform has no explicit list. Mobile targets have no default. */
+    public static List<String> defaultArchitectures(String platform) {
+        return switch (platform) {
+            case "windows", "linux" -> List.of("x86_64");
+            case "macos" -> List.of("x86_64", "aarch64");
+            default -> List.of();
+        };
+    }
 
     public static String hostPlatform() { return NativePlatform.current(); }
     public static String defaultFacade(String name) { return Recipe.title(name) + "s"; }
@@ -160,66 +233,60 @@ public final class Builder {
         return this;
     }
 
-    /** Defines a C/C++ preprocessor macro on all variants. */
-    public Builder define(String name, String value) {
-        return define(null, name, value);
-    }
-
-    public Builder define(NativeVariant variant, String name, String value) {
-        nativeBuilds.legacyVariant(variant, options -> options.define(name, value));
+    /** Replace the {@link #DEFAULT_CMAKE_HEADER CMake 3.20 C/C++ header}. No arguments omit it. */
+    public Builder cmakeLists(String... lines) {
+        nativeBuilds.common(o -> o.cmakeLists(lines));
         return this;
     }
 
-    /** Pass CMake cache definitions to every target. */
+    /** Remove inherited -D and -G arguments, including the C++17 default. Preserve the header and flags. */
+    public Builder clearCmake() {
+        nativeBuilds.common(NativeBuildOptions::clearCmake);
+        return this;
+    }
+
+    /** Add or replace with {@code cmake("-DKEY=value")}, remove with {@code cmake("-U", "KEY")}.
+     * Empty values are retained. See {@link NativeBuildOptions#cmake} for generator and cache options.
+     * <pre>{@code
+     * library.cmake("-DTRACE=ON");
+     * library.linux(l -> l.cmake("-DTRACE=OFF"));
+     * library.windows(w -> w.cmake("-U", "TRACE"));
+     * }</pre>
+     */
     public Builder cmake(String... arguments) {
         nativeBuilds.common(options -> options.cmake(arguments));
         return this;
     }
 
-    /** Set the library-wide default for native debug information. */
-    public Builder debugSymbols(boolean enabled) {
-        nativeBuilds.common(options -> options.debugSymbols(enabled));
-        return this;
-    }
-
-    /** Use the toolchain and user-supplied options for all symbol settings. */
-    public Builder customDebugSymbols() {
-        nativeBuilds.common(NativeBuildOptions::customDebugSymbols);
-        return this;
-    }
-
     /** Adds compiler arguments for C sources in all native variants, one argument per string. */
     public Builder cFlags(String... values) {
-        return cFlags(null, values);
+        nativeBuilds.common(options -> options.cFlags(values));
+        return this;
     }
 
     public Builder cFlags(NativeVariant variant, String... values) {
-        nativeBuilds.legacyVariant(variant, options -> options.cFlags(values));
-        return this;
-    }
-
-    /** Sets the common C++ language level. Individual targets can override it. */
-    public Builder cppStandard(int standard) {
-        nativeBuilds.common(options -> options.cppStandard(standard));
+        nativeBuilds.variant(variant, options -> options.cFlags(values));
         return this;
     }
 
     public Builder cppFlags(String... values) {
-        return cppFlags(null, values);
+        nativeBuilds.common(options -> options.cppFlags(values));
+        return this;
     }
 
     public Builder cppFlags(NativeVariant variant, String... values) {
-        nativeBuilds.legacyVariant(variant, options -> options.cppFlags(values));
+        nativeBuilds.variant(variant, options -> options.cppFlags(values));
         return this;
     }
 
     /** Adds options to native link steps. Static archives are created by an archiver. */
     public Builder linkerFlags(String... values) {
-        return linkerFlags(null, values);
+        nativeBuilds.common(options -> options.linkerFlags(values));
+        return this;
     }
 
     public Builder linkerFlags(NativeVariant variant, String... values) {
-        nativeBuilds.legacyVariant(variant, options -> options.linkerFlags(values));
+        nativeBuilds.variant(variant, options -> options.linkerFlags(values));
         return this;
     }
 
@@ -281,7 +348,9 @@ public final class Builder {
         return this;
     }
 
+    /** Native symbol and fingerprint version. Defaults to {@value #DEFAULT_ABI_MAJOR}. */
     public Builder abiMajor(int value) {
+        if (value < 1) throw new IllegalArgumentException("abiMajor must be positive");
         major = value;
         return this;
     }
@@ -345,10 +414,6 @@ public final class Builder {
         return sources;
     }
 
-    public Builder nativeDependency(String library, String api, String abi) {
-        return nativeDependency(library, api, abi, "any");
-    }
-
     public Builder nativeDependency(String library, String api, String abi, String linkage) {
         var parts = api.split(":", -1);
         if (parts.length != 3 || Arrays.stream(parts).anyMatch(String::isBlank) || !Set.of("any", "static", "shared").contains(linkage)) {
@@ -378,7 +443,8 @@ public final class Builder {
         var entry = new LinkedHashMap<String, String>();
         entry.put("file", relative(binary));
         entry.put("include", relative(headers));
-        entry.put("kind", variant.getLinkage().equals("shared") ? "shared" : "static");
+        if (variant == NativeVariant.WEB) throw new IllegalArgumentException("A prebuilt input needs a static or shared SDK variant");
+        entry.put("kind", variant.getLinkage());
         if (importLibrary != null) entry.put("importLibrary", relative(importLibrary));
         if (binaries.putIfAbsent(new BinaryKey(platform, variant), Map.copyOf(entry)) != null) {
             throw new IllegalArgumentException("Duplicate prebuilt " + platform + "/" + variant.getClassifier());
@@ -401,8 +467,9 @@ public final class Builder {
         var local = new File(source, "include");
         String external = binaryFor("web", NativeVariant.WEB).get("include");
         if (external == null) external = binaryFor("web", NativeVariant.WEB_STATIC).get("include");
+        if (external == null) external = binaryFor("web", NativeVariant.WEB_SHARED).get("include");
         if (external == null && !local.isDirectory()) {
-            for (var variant : List.of(NativeVariant.SHARED, NativeVariant.STATIC, NativeVariant.SHARED_DEBUG, NativeVariant.STATIC_DEBUG)) {
+            for (var variant : List.of(NativeVariant.SHARED, NativeVariant.STATIC)) {
                 external = binaryFor(hostPlatform(), variant).get("include");
                 if (external != null) break;
             }
@@ -429,7 +496,7 @@ public final class Builder {
     }
 
     private LibraryPlan.Request hostRequest(NativeVariant variant) {
-        var requests = plan().requests().stream().filter(r -> r.blockName().isEmpty() && r.variant() == variant && !r.mobile()).toList();
+        var requests = plan().requests().stream().filter(r -> r.variant() == variant && !r.mobile()).toList();
         if (requests.size() != 1) throw new IllegalArgumentException("No unique " + variant
                 + " request. Select a target through plan().require(...)");
         return requests.get(0);
@@ -437,24 +504,36 @@ public final class Builder {
 
     NativeBuild compileRequest(LibraryPlan.Target selection, String platform, NativeVariant variant) {
         var options = nativeBuilds.resolve(platform, variant);
-        if (variant == NativeVariant.WEB_STATIC) {
-            // These must match jNative's Emscripten runtime and its final link.
-            options.cFlags("-pthread");
-            options.cppFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0");
-            options.linkerFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0");
+        if (targets != null) {
+            targets.options(selection, options);
+            if (!variant.isWeb()) {
+                var arch = platform.substring(selection.platform().length() + 1);
+                var specific = options.byArchitecture.get(arch);
+                if (specific != null) options.append(specific);
+                options.cmake.replaceAll((key, value) -> value.replace("@ARCH@", arch));
+            }
         }
-        if (targets != null) targets.options(selection, options);
+        var backends = java.util.EnumSet.noneOf(LibraryBackend.class);
+        if (selection != null) backends.add(selection.backend());
+        if (!options.bridges.isEmpty()) {
+            if (selection == null || selection.backend() != LibraryBackend.CPP || variant != NativeVariant.STATIC)
+                throw new IllegalArgumentException("includeBridge requires a static C++ SDK");
+            backends.addAll(options.bridges);
+        }
         return new NativeBuild(variant, target, relative(source), binaryFor(platform, variant), features,
-                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags, options.cmake, options.debugSymbols,
-                platform, Set.of(LibraryBackend.values()));
+                options.sources.stream().map(this::relative).distinct().toList(), options.includes, options.excludes, options.flags, options.cmake,
+                platform, backends, options.project, options.removedKeys());
     }
 
     /** Writes the configured CMake source directory and bindings without invoking the native toolchain. */
     public File generateCMake(NativeVariant variant) { return generateCMake(variant, List.of()); }
 
     public File generateCMake(NativeVariant variant, Collection<? extends File> dependencies) {
-        return nativeBuild(variant).generateCMake(directory, generate(), dependencies.stream().map(this::resolve).toList(),
-                new File(output, "cmake/" + variant.getDirectoryName()));
+        var request = targets == null ? null : hostRequest(variant);
+        var build = request == null ? nativeBuild(variant) : request.build();
+        var project = request == null ? new File(output, "cmake/" + variant.getDirectoryName()) : request.project();
+        return build.generateCMake(directory, generate(new File(output, "generated/jparser")),
+                dependencies.stream().map(this::resolve).toList(), project);
     }
 
     /** Parent of the WebAssembly native install. */
@@ -464,6 +543,10 @@ public final class Builder {
     }
 
     public File nativeInstallDirectory(NativeVariant variant) {
+        return targets == null ? baseInstallDirectory(variant) : hostRequest(variant).install();
+    }
+
+    File baseInstallDirectory(NativeVariant variant) {
         if (variant == NativeVariant.WEB) {
             File root = emscriptenDirectory == null ? new File(LibraryBackend.WEB.moduleUnder(bindingsRoot), "build/emscripten") : emscriptenDirectory;
             return new File(root, variant.getDirectoryName());
@@ -473,12 +556,17 @@ public final class Builder {
 
     /** Local CMake working files for this variant, shared by the SDK and Gradle entry points. */
     public File nativeWorkDirectory(NativeVariant variant) {
-        return new File(output, "tmp/native/" + variant.getDirectoryName());
+        return targets == null ? new File(output, "tmp/native/" + variant.getDirectoryName()) : hostRequest(variant).work();
     }
 
     public File buildNative(NativeVariant variant) { return buildNative(variant, List.of()); }
 
     public File buildNative(NativeVariant variant, Collection<? extends File> dependencies) {
+        if (targets != null) {
+            var request = hostRequest(variant);
+            return request.build().build(directory, generate(), dependencies.stream().map(this::resolve).toList(),
+                    request.install(), request.work(), request.project());
+        }
         return nativeBuild(variant).build(directory, generate(), dependencies.stream().map(this::resolve).toList(),
                 nativeInstallDirectory(variant), nativeWorkDirectory(variant),
                 new File(output, "cmake/" + variant.getDirectoryName()));

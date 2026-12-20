@@ -32,16 +32,17 @@ For TestLib on Windows x64, the builder reads these files relative to `examples/
 
 | Binding | Native inputs |
 |---|---|
-| Default JNI and FFM | `builder/build/jParser/jni-shared/bin/testlib.dll`. |
-| Named JNI builds | `builder/build/jParser/jni_debug/shared/bin/testlib.dll` and `builder/build/jParser/jni_release/shared/bin/testlib.dll`. |
+| JNI release | `builder/build/jParser/jni-shared/bin/testlib.dll` |
+| FFM release | `builder/build/jParser/ffm-shared/bin/testlib.dll` |
+| JNI debug | `builder/build/jParser/jni_debug/shared/bin/testlib.dll` |
 | Web Wasm | `bindings/web/build/emscripten/web_wasm/lib/testlib.js` and `testlib.wasm` in the same directory. |
 | C++ | The installed contents of `builder/build/jParser/static/` for the static classifier, or `builder/build/jParser/shared/bin/testlib.dll` for the shared classifier. |
 
-The [library builder](../examples/TestLib/lib/builder/build.gradle.kts) uses the Java SDK to plan native builds and supply manifest attributes. Its `jni_build`, `ffm_build`, `cpp_build`, `web_build` and `cpp_web_build` tasks generate sources, compile and assemble the corresponding JARs. The [JNI](../examples/TestLib/lib/bindings/jni/build.gradle.kts), [FFM](../examples/TestLib/lib/bindings/ffm/build.gradle.kts), [C++](../examples/TestLib/lib/bindings/cpp/build.gradle.kts) and [web](../examples/TestLib/lib/bindings/web/build.gradle.kts) scripts apply `java-library` and declare standard `Jar` tasks with `from` and `archiveClassifier`. The JARs go into `bindings/<backend>/build/libs`.
+The [library builder](../examples/TestLib/lib/builder/build.gradle.kts) uses the Java SDK to plan native builds and supply manifest attributes. On Windows x64 its `jni_windows_x64_release`, `ffm_windows_x64_release`, `cpp_windows_x64_release_static`, `cpp_windows_x64_release_shared`, `web_wasm_release` and `cpp_web_release_static` tasks generate sources, compile and assemble the corresponding JARs. The [JNI](../examples/TestLib/lib/bindings/jni/build.gradle.kts), [FFM](../examples/TestLib/lib/bindings/ffm/build.gradle.kts), [C++](../examples/TestLib/lib/bindings/cpp/build.gradle.kts) and [web](../examples/TestLib/lib/bindings/web/build.gradle.kts) scripts apply `java-library` and declare standard `Jar` tasks with `from` and `archiveClassifier`. The JARs go into `bindings/<backend>/build/libs`.
 
 The builder looks up the binding’s task by name, such as `jni_desktop_jar`, `jni_debug_desktop_jar` or `jni_android_arm64_v8a_jar`. It connects the matching compile task and publishes the JAR. A target without a matching task uses the SDK archive layout. For local desktop runs, the JNI and FFM scripts add the existing classifier file to `runtimeElements`. Build that classifier once before launching the app with `run`.
 
-A [named build](architecture.md#native-build-settings) appends its snake_case name to the classifier. For example, `jni("fastMath")` produces `windows-x86_64-fast_math` on Windows x64. Keep an unnamed block for the default host classifier. The Java binding JAR stays the same.
+A [named build](architecture.md#native-build-settings) appends its snake_case name to the classifier. For example, `jni("fastMath")` produces `windows-x86_64-fast_math` on Windows x64. Use `primaryArtifact()` on one configuration per binding and target to publish the base classifier. The examples select release. The Java binding JAR stays the same.
 
 The `web` binding packages the native Wasm file and required JavaScript glue at the root of its `wasm` classifier JAR. The Maven artifact ID stays `testlib-web`. Both TeaVM application formats use the same classifier. Gradle Module Metadata selects the Wasm variant for upstream libraries too. Plain Maven consumers must request the classifier on each native dependency.
 
@@ -130,7 +131,7 @@ dependencies {
 }
 ```
 
-Build the native library explicitly with `:examples:TestLib:lib:builder:ffm_build`. The binding project supplies its Java JAR and the prebuilt host classifier to the runtime classpath. The same pattern works for JNI with `jni_build` and `:examples:TestLib:lib:bindings:jni`. [TestLib FFM launcher](../examples/TestLib/app/platform/desktop/ffm/build.gradle.kts)
+Build the native library explicitly with `:examples:TestLib:lib:builder:ffm_windows_x64_release`. The binding project supplies its Java JAR and the prebuilt host classifier to the runtime classpath. The same pattern works for JNI with `jni_windows_x64_release` and `:examples:TestLib:lib:bindings:jni`. [TestLib FFM launcher](../examples/TestLib/app/platform/desktop/ffm/build.gradle.kts)
 
 A library author can publish either or both native forms. A Windows DLL import library refers to code in a separate DLL. If a requested bundle member supplies only a shared binary, dependency resolution reports the missing target-specific static SDK before the link. The game can choose per-library mode or supply a compatible source build. Ordinary system runtime dependencies remain valid.
 
@@ -145,13 +146,20 @@ A Java build program resolves the game’s API classpath, recipes and static SDK
 
 ```java
 var game = Builder.game(apiClasspath);
+// Windows with MSVC. Match the selected static SDKs.
+var options = new GameBuilder.CombinedOptions(
+        "cmake_minimum_required(VERSION 3.24)\nproject(jparser_combined LANGUAGES C CXX)",
+        Map.of("BUILD_SHARED_LIBS", "ON", "CMAKE_BUILD_TYPE", "Release", "CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL"),
+        "$<LINK_LIBRARY:WHOLE_ARCHIVE,@LIBRARY@>", "", true);
 File project = game.generateCombinedCMake("game_native", LibraryBackend.JNI,
-        recipeJars, staticSdkJars, new File("build/cmake/combined"));
+        recipeJars, staticSdkJars, new File("build/cmake/combined"), options);
 File runtime = game.buildCombinedNatives(project, new File("build/native-work"),
         new File("build/libs/game-native-runtime.jar"));
 ```
 
-Select `LibraryBackend.FFM` for a desktop C ABI runtime. A JNI bundle exports the C ABI as well. The final link compiles each JNI bridge with the C++ flags and preprocessor definitions recorded by its static SDK.
+Set the last argument to `false` to omit the Windows definition file. The symbol option can be `LINKER:-u,_@SYMBOL@` on Apple platforms or `LINKER:--undefined=@SYMBOL@` with GNU ld. An empty option adds no symbol flags. An empty library expression links each SDK by its CMake target name. The [Java check](../checks/src/main/sdk/demo/game/StandaloneAdapters.java) declares its choices for all three desktop hosts.
+
+Select `LibraryBackend.FFM` for a desktop C ABI runtime. A JNI bundle exports the C ABI as well. The final link compiles each JNI bridge with the C++ flags recorded by its static SDK, including any explicit preprocessor flags.
 
 The checkout tests combined linking separately through the Java SDK.
 

@@ -36,15 +36,12 @@ final class GameSdk {
             var generators = new LinkedHashSet<String>();
             for (var sdk : sdks) {
                 generators.add(sdk.generator());
-                if (!variant.getConfiguration().isEmpty() && !sdk.configuration().equals(variant.getConfiguration())) {
-                    throw new IllegalArgumentException("Incompatible " + sdk.name() + " SDK: expected " + variant.getConfiguration() + " but got " + sdk.configuration());
-                }
                 if (!sdk.abi().equals(api.get(sdk.name()).getProperty("abi"))) {
                     throw new IllegalArgumentException("SDK ABI mismatch for " + sdk.name() + "/" + sdk.linkage());
                 }
                 var model = RecipeIO.read(generated.toPath().resolve("resolved/" + sdk.name() + ".json"));
                 for (var dep : model.dependencies()) {
-                    String required = dep.linkage().equals("any") && sdk.linkage().equals("shared") ? "shared" : dep.linkage();
+                    String required = dep.linkage();
                     var dependency = byName.get(dep.library());
                     String actual = dependency == null ? null : dependency.linkage();
                     if (!required.equals("any") && !required.equals(actual)) {

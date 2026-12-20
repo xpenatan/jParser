@@ -46,7 +46,7 @@ public final class GameCMakeHook {
         }
         hook.append("if(NOT CMAKE_CXX_COMPILER_ID STREQUAL \"%s\" OR NOT CMAKE_CXX_COMPILER_VERSION MATCHES \"^%s([.]|$)\")\n".formatted(compiler, major));
         hook.append("message(FATAL_ERROR \"jParser SDKs require %s %s.x, game uses ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}\")\nendif()\n".formatted(compiler, major));
-        if (compiler.equals("MSVC")) {
+        if (compiler.equals("MSVC") && !sdk.crt().equals("unspecified")) {
             String dll = sdk.crt().endsWith("DLL") ? "!" : "";
             String debug = sdk.crt().contains("Debug") ? "!" : "";
             Files.writeString(stage.toPath().resolve("check-crt.cpp"),

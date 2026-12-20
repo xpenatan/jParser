@@ -31,7 +31,7 @@ public final class NativeSdkPackage {
         boolean windows = platform.startsWith("windows");
         String id = model.library();
         String archive = windows ? id + ".lib" : "lib" + id + ".a";
-        String shared = windows ? "bin/" + id + ".dll" : "lib/lib" + id + (platform.startsWith("macos-") ? ".dylib" : ".so");
+        String shared = windows ? "bin/" + id + ".dll" : "lib/lib" + id + ((platform.startsWith("macos-") || platform.startsWith("ios-")) ? ".dylib" : ".so");
         String location = mode.equals("static") ? "lib/" + archive : shared;
         String implib = mode.equals("shared") && windows ? "lib/" + archive : "";
         String generator;

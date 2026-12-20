@@ -27,32 +27,16 @@ public final class CMakeProject {
         return "[" + delimiter + "[" + value + "]" + delimiter + "]";
     }
 
-    public static void write(File directory, Map<String, String> settings, String options,
-                             String configuration, String variant, String generator) throws IOException {
-        write(directory, settings, options, configuration, variant, generator, Map.of());
+    public static String cacheEntry(String name, String value) {
+        return "set(" + name + " " + literal(value) + " CACHE STRING \"Configured by the library\")\n";
     }
 
     public static void write(File directory, Map<String, String> settings, String options,
-                             String configuration, String variant, String generator, Map<String, String> cache) throws IOException {
+                             String configuration, String variant, String generator, Map<String, String> cache, String declarations) throws IOException {
         var preamble = new StringBuilder();
-        settings.forEach((name, value) -> {
-            preamble.append("set(").append(name).append(' ').append(literal(value));
-            // Darwin initializes cache entries during project() and can discard ordinary variables.
-            if (name.startsWith("CMAKE_OSX_")) preamble.append(" CACHE STRING \"Apple target\" FORCE");
-            if (name.equals("CMAKE_MAKE_PROGRAM")) preamble.append(" CACHE FILEPATH \"Native build tool\"");
-            preamble.append(")\n");
-        });
-        if (!configuration.isEmpty()) {
-            preamble.append("set(CMAKE_BUILD_TYPE ").append(configuration).append(")\n");
-            preamble.append("set(CMAKE_CONFIGURATION_TYPES ").append(configuration).append(")\n");
-        }
-        if (settings.containsKey("JP_WEB_EXPORTS")) {
-            preamble.append("""
-                    if(NOT CMAKE_TOOLCHAIN_FILE)
-                        set(CMAKE_TOOLCHAIN_FILE "$ENV{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")
-                    endif()
-                    """);
-        }
+        settings.forEach((name, value) -> preamble.append("set(").append(name).append(' ').append(literal(value)).append(")\n"));
+        cache.forEach((name, value) -> preamble.append(cacheEntry(name, value)));
+        preamble.append(declarations).append('\n');
         try (var resource = CMakeProject.class.getResourceAsStream("/com/github/xpenatan/jparser/native-project.cmake")) {
             if (resource == null) throw new IllegalStateException("Missing native-project.cmake");
             String template = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
@@ -66,7 +50,7 @@ public final class CMakeProject {
         writePresets(directory, configuration, variant, generator, Map.of());
     }
 
-    private static void writePresets(File directory, String configuration, String variant, String generator,
+    public static void writePresets(File directory, String configuration, String variant, String generator,
                                      Map<String, String> cache) throws IOException {
         var configure = new LinkedHashMap<String, Object>();
         configure.put("name", "library");

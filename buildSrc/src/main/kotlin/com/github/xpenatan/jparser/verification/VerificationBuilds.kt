@@ -4,9 +4,7 @@ import java.io.File
 import org.gradle.api.Project
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.JavaExec
-import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
-import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.register
 
 /** Build-only support for running the real example modules against locally staged publications. */
@@ -44,7 +42,10 @@ class VerificationBuilds(private val plugin: Project) {
     })
 
     val tools = plugin.evaluationDependsOn(":checks")
-    val toolClasspath = tools.extensions.getByType<SourceSetContainer>().getByName("main").runtimeClasspath
+    // Resolve the checks project from the task owner so parallel launches use the correct Gradle project lock.
+    fun toolClasspath(owner: Project) = owner.configurations.detachedConfiguration(
+        owner.dependencies.project(mapOf("path" to tools.path, "configuration" to "runtimeElements"))
+    )
     val inputs = tools.file("src/main")
     val verificationBuild = tools.layout.buildDirectory.dir("native").get().asFile
     val publishedGame = qa.resolve("published/game")
@@ -53,7 +54,7 @@ class VerificationBuilds(private val plugin: Project) {
         owner.tasks.register<JavaExec>(name) {
             group = "verification"
             dependsOn(distribution)
-            classpath = toolClasspath
+            classpath = toolClasspath(owner)
             mainClass.set("demo.tools.BrowserCheck")
             args(target, directory)
             environment("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1")
@@ -217,7 +218,18 @@ class VerificationBuilds(private val plugin: Project) {
                                 outputs.file(archive)
                                 doLast {
                                     val game = Builder.game(api.files)
-                                    val cmake = game.generateCombinedCMake("game_native", backend, recipe.files, sdk.files, temporaryDir.resolve("cmake"))
+                                    val windowsHost = host.startsWith("windows-")
+                                    val settings = mutableMapOf("BUILD_SHARED_LIBS" to "ON", "CMAKE_BUILD_TYPE" to "Release")
+                                    if (windowsHost) settings["CMAKE_MSVC_RUNTIME_LIBRARY"] = "MultiThreadedDLL"
+                                    val link = com.github.xpenatan.jparser.builder.game.GameBuilder.CombinedOptions(
+                                        "cmake_minimum_required(VERSION 3.24)\nproject(jparser_combined LANGUAGES C CXX)", settings,
+                                        "$<LINK_LIBRARY:WHOLE_ARCHIVE,@LIBRARY@>",
+                                        when {
+                                            windowsHost -> ""
+                                            host.startsWith("macos-") -> "LINKER:-u,_@SYMBOL@"
+                                            else -> "LINKER:--undefined=@SYMBOL@"
+                                        }, windowsHost)
+                                    val cmake = game.generateCombinedCMake("game_native", backend, recipe.files, sdk.files, temporaryDir.resolve("cmake"), link)
                                     game.buildCombinedNatives(cmake, temporaryDir.resolve("objects"), archive.get().asFile)
                                 }
                             }

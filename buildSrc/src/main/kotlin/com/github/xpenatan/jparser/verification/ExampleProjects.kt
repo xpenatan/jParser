@@ -32,7 +32,7 @@ internal fun Project.configureExampleProjects(checks: VerificationBuilds) {
 
     val libraries = exampleModules.filter { it.name == "builder" }.map { evaluationDependsOn(it.path) }.flatMap { builder ->
         val binding = builder.extensions.getByType<JParserExtension>()
-        val core = binding.libraryModule(binding.moduleCoreSuffix.get())
+        val core = binding.coreModule()
         builder.extensions.getByType<PublishingExtension>().publications.withType<MavenPublication>().map {
             val backend = LibraryBackend.values().find { backend -> backend.directory == it.name }
             it to when {

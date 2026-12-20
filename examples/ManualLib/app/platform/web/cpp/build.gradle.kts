@@ -1,6 +1,5 @@
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.NativeVariant
-import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain
 
 plugins { java }
 
@@ -56,7 +55,6 @@ val buildJNativeStatic = tasks.register<JavaExec>("buildJNativeStatic") {
     classpath = nativeCompiler
     mainClass.set(buildProgram.absolutePath)
     inputs.file(buildProgram)
-    doFirst { environment(EmscriptenToolchain.environmentForBuild()) }
     inputs.files(app)
     inputs.dir(generated)
     inputs.dir(sdk)

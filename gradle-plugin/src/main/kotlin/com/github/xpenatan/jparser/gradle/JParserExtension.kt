@@ -4,9 +4,10 @@ import com.github.xpenatan.jparser.model.LibraryDefinition
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.NativeBuilds
 import com.github.xpenatan.jparser.builder.NativeBuildOptions
+import com.github.xpenatan.jparser.builder.LibraryTargets.WebOptions
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import com.github.xpenatan.jparser.builder.NativeVariant
-import org.gradle.api.GradleException
+import com.github.xpenatan.jparser.builder.LibraryLayout
 import org.gradle.api.Project
 import org.gradle.api.component.SoftwareComponentFactory
 import org.gradle.api.file.DirectoryProperty
@@ -30,6 +31,7 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     abstract val facadeName: Property<String>
     abstract val mavenGroup: Property<String>
     abstract val apiArtifact: Property<String>
+    /** Native ABI version. The Builder defaults to 1. */
     abstract val abiMajor: Property<Int>
     /** Optional prefix for platform project names. */
     abstract val moduleName: Property<String>
@@ -59,81 +61,38 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
 
     private val configureLibrary = mutableListOf<Builder.() -> Unit>()
 
-    init {
-        libName.convention(builder.parent?.name ?: builder.name)
-        facadeName.convention(libName.map { Builder.defaultFacade(it) })
-        mavenGroup.convention(builder.providers.provider { builder.group.toString().ifBlank { packageName.get() } })
-        apiArtifact.convention(Builder.DEFAULT_API_ARTIFACT)
-        moduleCoreSuffix.convention("core")
-        platformModulePath.convention(LibraryBackend.DEFAULT_PLATFORM_MODULE)
-        bindingsModulePath.convention(LibraryBackend.DEFAULT_BINDINGS_MODULE)
-        moduleJNISuffix.convention(bindingModule(LibraryBackend.JNI, platformModule(LibraryBackend.JNI.platformPath, "jni")))
-        moduleFFMSuffix.convention(bindingModule(LibraryBackend.FFM, platformModule(LibraryBackend.FFM.platformPath, "desktop-ffm")))
-        emscriptenDirectory.convention(builder.layout.dir(builder.provider {
-            adapterModule(LibraryBackend.WEB).layout.buildDirectory.dir("emscripten").get().asFile
-        }))
-        moduleWebSuffix.convention(bindingModule(LibraryBackend.WEB, platformModule(LibraryBackend.WEB.platformPath, "teavm")))
-        moduleCppSuffix.convention(bindingsModulePath.map { "$it/cpp" })
-        abiMajor.convention(Builder.DEFAULT_ABI_MAJOR)
-        cppSourceDir.convention(builder.layout.projectDirectory.dir(Builder.DEFAULT_CPP_PATH))
-        baseSourceDir.convention(findLibraryModule("base")?.layout?.projectDirectory?.dir("src/main/java")
-            ?: builder.layout.projectDirectory.dir(Builder.DEFAULT_BASE_PATH))
-        cmakeTarget.convention(libName.map { Builder.defaultTarget(it) })
-        webMain.convention(false)
-        webHost.convention("")
-        features.convention(emptyMap())
+    private fun Project.module() = LibraryLayout.Module(projectDir, layout.buildDirectory.get().asFile)
+
+    internal fun modules() = LibraryLayout { path -> findLibraryModule(path)?.module() }.also { layout ->
+        moduleCoreSuffix.orNull?.let(layout::core)
+        platformModulePath.orNull?.let(layout::platform)
+        bindingsModulePath.orNull?.let(layout::bindings)
+        moduleName.orNull?.let(layout::prefix)
+        moduleJNISuffix.orNull?.let { layout.adapter(LibraryBackend.JNI, it) }
+        moduleFFMSuffix.orNull?.let { layout.adapter(LibraryBackend.FFM, it) }
+        moduleWebSuffix.orNull?.let { layout.adapter(LibraryBackend.WEB, it) }
+        moduleCppSuffix.orNull?.let { layout.adapter(LibraryBackend.CPP, it) }
     }
 
-    private fun bindingModule(backend: LibraryBackend, legacy: Provider<String>): Provider<String> =
-        bindingsModulePath.map { parent ->
-            val preferred = "$parent/${backend.moduleName}"
-            when {
-                findLibraryModule(preferred) != null -> preferred
-                backend == LibraryBackend.WEB && findLibraryModule("$parent/teavm") != null -> "$parent/teavm"
-                findLibraryModule(parent) == null && findLibraryModule(legacy.get()) != null -> legacy.get()
-                else -> preferred
-            }
-        }
-
-    private fun platformModule(backendPath: String, legacySuffix: String): Provider<String> =
-        builder.providers.provider {
-            val family = backendPath.substringBefore('/')
-            val leaf = backendPath.substringAfter('/')
-            val root = platformModulePath.get().replace(':', '/').trimEnd('/')
-            val parent = if (root.isEmpty()) family else "$root/$family"
-            val parents = if (root == LibraryBackend.DEFAULT_PLATFORM_MODULE) listOf(parent, family) else listOf(parent)
-            val names = listOfNotNull(leaf, moduleName.orNull?.let { "$it-$legacySuffix" })
-            for (candidate in parents) {
-                val registered = findLibraryModule(candidate)?.childProjects.orEmpty()
-                val name = names.firstOrNull { it in registered }
-                if (name != null) return@provider "$candidate/$name"
-            }
-            "$parent/$leaf"
-        }
-
+    /** Shared platform settings are inherited only by bindings that select that platform. */
     fun shared(configure: JParserExtension.() -> Unit) {
         configureLibrary.add { shared {} }
         configure()
     }
 
-    fun jni(configure: JniScope.() -> Unit) {
-        configureLibrary.add { jni { JniScope(it).configure() } }
-    }
+    fun windows(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { windows(configure) } }
+    fun linux(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { linux(configure) } }
+    fun macos(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { macos(configure) } }
+    fun android(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { android(configure) } }
+    fun ios(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { ios(configure) } }
+    fun web(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { web(configure) } }
 
     fun jni(name: String, configure: JniScope.() -> Unit) {
         configureLibrary.add { jni(name) { JniScope(it).configure() } }
     }
 
-    fun ffm(configure: DesktopScope<NativeBuildOptions>.() -> Unit) {
-        configureLibrary.add { ffm { DesktopScope(it).configure() } }
-    }
-
     fun ffm(name: String, configure: DesktopScope<NativeBuildOptions>.() -> Unit) {
         configureLibrary.add { ffm(name) { DesktopScope(it).configure() } }
-    }
-
-    fun cpp(configure: CppScope.() -> Unit) {
-        configureLibrary.add { cpp { CppScope(it).configure() } }
     }
 
     fun cpp(name: String, configure: CppScope.() -> Unit) {
@@ -141,11 +100,7 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     }
 
     /** Generate the Java browser binding and its Wasm library. */
-    fun web(configure: @JParserDsl NativeBuildOptions.() -> Unit = {}) {
-        configureLibrary.add { web(configure) }
-    }
-
-    fun web(name: String, configure: @JParserDsl NativeBuildOptions.() -> Unit = {}) {
+    fun web(name: String, configure: @JParserDsl WebOptions.() -> Unit = {}) {
         configureLibrary.add { web(name, configure) }
     }
 
@@ -174,16 +129,15 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
         configureLibrary.add { cppExclude(*patterns) }
     }
 
-    fun define(name: String, value: String) { configureLibrary.add { define(name, value) } }
-    fun define(variant: NativeVariant, name: String, value: String) { configureLibrary.add { define(variant, name, value) } }
-
     fun cFlags(vararg values: String) { configureLibrary.add { cFlags(*values) } }
     fun cFlags(variant: NativeVariant, vararg values: String) { configureLibrary.add { cFlags(variant, *values) } }
 
+    /** Reset inherited -D and -G options, including the default C++ standard. */
+    fun clearCmake() { configureLibrary.add { clearCmake() } }
+    /** Replace the Builder header (CMake 3.20, C and C++). Call with no arguments to omit it. */
+    fun cmakeLists(vararg lines: String) { configureLibrary.add { cmakeLists(*lines) } }
+    /** Add or replace with -DKEY=value, remove with "-U", "KEY". The Builder defaults to C++17. */
     fun cmake(vararg arguments: String) { configureLibrary.add { cmake(*arguments) } }
-    fun debugSymbols(enabled: Boolean) { configureLibrary.add { debugSymbols(enabled) } }
-    fun customDebugSymbols() { configureLibrary.add { customDebugSymbols() } }
-    fun cppStandard(standard: Int) { configureLibrary.add { cppStandard(standard) } }
     fun cppFlags(vararg values: String) { configureLibrary.add { cppFlags(*values) } }
     fun cppFlags(variant: NativeVariant, vararg values: String) { configureLibrary.add { cppFlags(variant, *values) } }
 
@@ -210,8 +164,7 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
         configureLibrary.add { importType(library, cppType, javaType) }
     }
 
-    @JvmOverloads
-    fun nativeDependency(library: String, api: String, abi: String, linkage: String = "any") {
+    fun nativeDependency(library: String, api: String, abi: String, linkage: String) {
         configureLibrary.add { nativeDependency(library, api, abi, linkage) }
     }
 
@@ -231,34 +184,26 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
 
     fun libraryModule(path: String): Project = findLibraryModule(path) ?: builder
 
-    fun adapterModule(backend: LibraryBackend): Project = libraryModule(when (backend) {
-        LibraryBackend.JNI -> moduleJNISuffix.get()
-        LibraryBackend.FFM -> moduleFFMSuffix.get()
-        LibraryBackend.WEB -> moduleWebSuffix.get()
-        LibraryBackend.CPP -> moduleCppSuffix.get()
-    })
+    fun coreModule(): Project = libraryModule(modules().core())
+
+    fun adapterModule(backend: LibraryBackend): Project = libraryModule(modules().adapter(backend))
 
     fun sdk(): Builder {
-        if (!packageName.isPresent || !nativeHeader.isPresent) {
-            throw GradleException("${builder.path} jParser requires packageName and nativeHeader")
-        }
-        val sdk = Builder.library(builder.projectDir, libName.get(), packageName.get(), nativeHeader.get())
-            .publication(mavenGroup.get(), apiArtifact.get(), builder.version.toString())
-            .buildDirectory(builder.layout.buildDirectory.get().asFile)
-            .emscriptenDirectory(emscriptenDirectory.get().asFile)
-            .facadeName(facadeName.get()).abiMajor(abiMajor.get()).cmakeTarget(cmakeTarget.get())
-            .cppSource(cppSourceDir.get().asFile).baseSource(baseSourceDir.get().asFile)
-            .coreSource(libraryModule(moduleCoreSuffix.get()).file("src/main/java"))
-            .webHost(webHost.get()).webMain(webMain.get()).features(features.get())
+        val sdk = Builder.project(builder.projectDir, builder.parent?.name, builder.name,
+            libName.orNull, packageName.orNull, nativeHeader.orNull)
+            .projectPublication(builder.group.toString(), mavenGroup.orNull, apiArtifact.orNull, builder.version.toString())
+        modules().applyTo(sdk, builder.module())
+        emscriptenDirectory.orNull?.asFile?.let(sdk::emscriptenDirectory)
+        facadeName.orNull?.let(sdk::facadeName)
+        cmakeTarget.orNull?.let(sdk::cmakeTarget)
+        cppSourceDir.orNull?.asFile?.let(sdk::cppSource)
+        baseSourceDir.orNull?.asFile?.let(sdk::baseSource)
+        webHost.orNull?.let(sdk::webHost)
+        webMain.orNull?.let(sdk::webMain)
+        features.orNull?.let(sdk::features)
+        abiMajor.orNull?.let(sdk::abiMajor)
         idlFile.orNull?.asFile?.let(sdk::idlFile)
         nativeCHeader.orNull?.let(sdk::nativeCHeader)
-        for (backend in LibraryBackend.values()) {
-            val owner = adapterModule(backend)
-            val sourceSet = if (owner == builder) backend.directory else "main"
-            val sources = if (owner == builder && (backend == LibraryBackend.WEB || backend == LibraryBackend.CPP))
-                builder.layout.buildDirectory.dir("generated/${backend.directory}/java").get().asFile else owner.file("src/$sourceSet/java")
-            sdk.adapterSource(backend, sources)
-        }
         configureLibrary.forEach { it(sdk) }
         return sdk
     }

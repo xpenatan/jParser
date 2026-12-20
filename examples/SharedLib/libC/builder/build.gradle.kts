@@ -1,30 +1,52 @@
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend
+
 plugins {
     id("com.github.xpenatan.jParser")
 }
 
+val androidToolchain = System.getenv("ANDROID_NDK_HOME")?.replace('\\', '/')?.let {
+    arrayOf("-DCMAKE_TOOLCHAIN_FILE=$it/build/cmake/android.toolchain.cmake")
+} ?: emptyArray()
+val emscripten = System.getenv("EMSDK")?.replace('\\', '/')?.let {
+    arrayOf(
+        "-DCMAKE_TOOLCHAIN_FILE=$it/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+        "-DJP_WEBIDL_BINDER=$it/upstream/emscripten/tools/webidl_binder.py",
+        "-DJP_WEBIDL_PYTHON=python"
+    )
+} ?: emptyArray()
+val webGenerator = if (System.getProperty("os.name").startsWith("Windows")) "MinGW Makefiles" else "Unix Makefiles"
+
 jParser {
     shared {
+        cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON")
         mavenGroup.set("example.shared")
         libName.set("reader")
-        cppStandard(17)
         cppSourcePath("src/main/cpp/source")
         packageName.set("demo.shared.reader")
         apiArtifact.set("reader-core")
         nativeHeader.set("reader/Reader.hpp")
         facadeName.set("ReaderApi")
-        nativeDependency("corelib", "example.shared:corelib-core:0.1.0", "1")
+        nativeDependency("corelib", "example.shared:corelib-core:0.1.0", "1", "any")
         webHost.set("corelib")
-    }
 
-    jni {
-        windows {}
-        linux {}
-        macos {}
-        android {}
+        linux { cmake("-DCMAKE_INSTALL_RPATH=\$ORIGIN") }
+        macos { cmake("-DCMAKE_INSTALL_RPATH=@loader_path") }
+        android {
+            architectures("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            cmake(*androidToolchain)
+            cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_ANDROID_ARCH_ABI=@ARCH@")
+            cmake("-G", "Ninja")
+            cmake("-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static")
+        }
+        web {
+            cmake(*emscripten)
+            cmake("-G", webGenerator)
+        }
     }
 
     jni("debug") {
-        cmake("-DCMAKE_BUILD_TYPE=Debug")
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
@@ -32,31 +54,66 @@ jParser {
     }
 
     jni("release") {
-        cmake("-DCMAKE_BUILD_TYPE=Release")
+        primaryArtifact()
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
         android {}
     }
 
-    ffm {
+    ffm("release") {
+        primaryArtifact()
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
     }
 
-    cpp {
-        shared {
-            staticLibrary()
-            sharedLibrary()
+    cpp("release_shared") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
+        windows {
+            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
         }
-        windows { cmake("-DCMAKE_BUILD_TYPE=Release") }
         linux {}
         macos {}
-        android { staticLibrary() }
-        ios { staticLibrary() }
-        web { staticLibrary() }
     }
 
-    web {}
+    cpp("release_static") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF")
+        windows {
+            includeBridge(LibraryBackend.JNI, LibraryBackend.FFM)
+            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
+        }
+        linux { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
+        macos { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
+        android {}
+        ios {
+            cmake("-DCMAKE_SYSTEM_NAME=iOS")
+            architecture("arm64", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_SYSROOT=iphoneos")
+            architecture("simulator-arm64", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_SYSROOT=iphonesimulator")
+            architecture("simulator-x86_64", "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_OSX_SYSROOT=iphonesimulator")
+            cmake("-G", "Unix Makefiles")
+            cmake("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0", "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO")
+        }
+        web {
+            cFlags("-pthread")
+            cppFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0")
+            linkerFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0")
+        }
+    }
+
+    web("release") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release")
+        cppFlags("-fexceptions")
+        linkerFlags("-fexceptions", "--no-entry")
+        linkerFlags("-sEXPORTED_FUNCTIONS=@JP_WEB_EXPORTS@")
+        linkerFlags("-sSIDE_MODULE=2")
+    }
 }

@@ -1,5 +1,7 @@
 package com.github.xpenatan.jparser.verification
 
+import com.github.xpenatan.jparser.builder.LibraryTask
+
 import com.github.xpenatan.jparser.gradle.JParserExtension
 import java.io.File
 import java.nio.file.Files
@@ -14,11 +16,14 @@ import org.gradle.kotlin.dsl.register
 import org.gradle.process.CommandLineArgumentProvider
 
 internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
-    val runtimes = checks.tools.configurations
-    val standaloneRuntime = runtimes.getByName("sdkRuntime")
-    val nativeRuntime = runtimes.getByName("nativeRuntime")
-    val jvmRuntime = runtimes.getByName("jvmRuntime")
-    val webRuntime = runtimes.getByName("webRuntime")
+    // Resolve the staged SDK in the project that owns these tasks, including under --parallel.
+    fun runtime(name: String) = configurations.detachedConfiguration(
+        *checks.tools.configurations.getByName(name).allDependencies.map { it.copy() }.toTypedArray()
+    )
+    val standaloneRuntime = runtime("sdkRuntime")
+    val nativeRuntime = runtime("nativeRuntime")
+    val jvmRuntime = runtime("jvmRuntime")
+    val webRuntime = runtime("webRuntime")
     val standalone = checks.qa.resolve("standalone-testlib/lib/builder")
     val sample = project(":examples:TestLib")
 
@@ -102,7 +107,9 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
         description = "Runs TestLib with the published Builder SDK and compares its library and game bindings with Gradle."
         val library = project(":examples:TestLib:lib:builder")
         val archives = listOf("jni_desktop_jar", "ffm_desktop_jar", "cpp_static_sdk_jar", "web_wasm_jar")
-        val builds = listOf("jni_build", "ffm_build", "cpp_build", "web_build").map { "${library.path}:$it" }
+        val names = listOf("jni", "ffm").map { LibraryTask.desktopName(it, "release") } +
+            LibraryTask.desktopName("cpp", "release_static") + "web_wasm_release"
+        val builds = names.map { "${library.path}:$it" }
         dependsOn(standaloneGame, "verifyPublishedGameBindings", builds)
         doLast {
             val output = standalone.resolve("build/standalone")
@@ -115,6 +122,21 @@ internal fun Project.registerSdkChecks(checks: VerificationBuilds) {
             val selections = plan.targets()
             val targets = selections.distinctBy { it.backend() to it.platform() }
             logger.lifecycle("Matched Gradle and Java library plans for ${targets.size} targets and ${selections.size} selections")
+            fun normalizedCMake(builder: File, build: File, variant: String): String =
+                build.resolve("cmake/$variant/CMakeLists.txt").readText()
+                    .replace(build.canonicalFile.invariantSeparatorsPath, "<build>")
+                    .replace(builder.canonicalFile.invariantSeparatorsPath, "<builder>")
+            val pluginOutput = library.layout.buildDirectory.get().asFile
+            for (variant in listOf("jni-shared", "ffm-shared", "static", "web_wasm")) {
+                val preset = "cmake/$variant/CMakePresets.json"
+                check(pluginOutput.resolve(preset).readText() == output.resolve(preset).readText()) {
+                    "Different Java and Gradle presets for $variant"
+                }
+                check(normalizedCMake(standalone, output, variant) == normalizedCMake(library.projectDir, pluginOutput, variant)) {
+                    "Different Java and Gradle CMake declarations for $variant"
+                }
+            }
+            logger.lifecycle("Matched Java and Gradle CMake projects for JNI, FFM, C++ and web")
             fun archive(file: File) = JarFile(file).use { jar ->
                 val entries = jar.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.sorted().toList()
                 entries to jar.manifest.mainAttributes

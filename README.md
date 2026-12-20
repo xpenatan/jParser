@@ -4,7 +4,7 @@ jParser generates Java bindings for C and C++ from [WebIDL](examples/TestLib/lib
 
 ## Choose the library targets
 
-Apply `com.github.xpenatan.jParser` in the library builder. The example below shows TestLib’s default targets. The [complete builder](examples/TestLib/lib/builder/build.gradle.kts) also declares named JNI builds, source paths, filters and an optional prebuilt engine.
+Apply `com.github.xpenatan.jParser` in the library builder. The example below shows a desktop subset of TestLib. The [complete builder](examples/TestLib/lib/builder/build.gradle.kts) includes Android, iOS, both web paths, compiler and linker flags, a second JNI build, source paths, filters and an optional prebuilt engine.
 
 ```kotlin
 jParser {
@@ -15,95 +15,106 @@ jParser {
         facadeName.set("TestLib")
         idlFile.set(file("src/main/cpp/TestLib.idl"))
         nativeHeader.set("testlib/TestLib.hpp")
-        cppStandard(20)
+        cppSourcePath("src/main/cpp/source/TestLib")
+        cmake("-DCMAKE_CXX_STANDARD=20")
     }
 
-    jni {
-        windows {}
-        linux {}
-        macos {}
-        android {}
-    }
-    ffm {
+    jni("release") {
+        primaryArtifact()
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
     }
-    cpp {
-        shared {
-            staticLibrary()
-            sharedLibrary()
-        }
+    ffm("release") {
+        primaryArtifact()
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
-        android { staticLibrary() }
-        ios { staticLibrary() }
-        web { staticLibrary() }
     }
-    web {}
+    cpp("release_shared") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
+        windows {}
+        linux {}
+        macos {}
+    }
+    cpp("release_static") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF")
+        windows {}
+        linux {}
+        macos {}
+    }
 }
 ```
 
-An empty target block enables the target. Omit a target to skip it. `shared` sets defaults and enables nothing by itself. A local linkage choice replaces the inherited set, so these three C++ cross-compilation targets each produce just a static library. C++ defaults to static linking when neither scope specifies linkage.
+### Builder defaults
 
-`shared {}` supplies defaults. Each backend block adds its own build tasks. Use `./gradlew :examples:TestLib:lib:builder:tasks --group jParser` to list the host and web builds. Desktop compilation uses the host OS. Cross-compilers are needed only for tasks that build their targets.
+The Gradle DSL forwards your settings to the [Java Builder](jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/Builder.java). Both entry points use the same defaults.
 
-`web {}` generates a Java browser binding backed by an Emscripten Wasm library. Add compiler and linker options directly in `web`. `cpp { web { staticLibrary() } }` supplies the static SDK for a jNative browser app. You can enable either path or both.
-
-### Native debug symbols
-
-JNI, FFM, C++ and web bindings inherit the toolchain’s build type, C++ standard and native debug settings unless you set them. For example, `jni { linux {} }` leaves all three choices to CMake and the compiler. Missing compiler tools and unsupported settings fail the build.
+| Setting | Default | Override in Gradle |
+| --- | --- | --- |
+| ABI major | 1 | `abiMajor.set(2)` |
+| C++ standard | 17 | `cmake("-DCMAKE_CXX_STANDARD=20")` |
+| Generated CMake header | CMake 3.20, C and CXX | `cmakeLists("cmake_minimum_required(VERSION 3.25)", "project(engine LANGUAGES CXX)")` |
+| Windows and Linux | x86_64 | `linux { architectures("aarch64") }` |
+| macOS | x86_64 and aarch64 | `macos { architectures("aarch64") }` |
+| Android and iOS | Explicit architectures required | `android { architectures("arm64-v8a") }` |
 
 ```kotlin
-jParser {
-    shared { debugSymbols(true) }
-    jni {
-        windows {}
-        android { debugSymbols(false) }
-    }
-    cpp {
-        shared { debugSymbols(false) }
-        linux { debugSymbols(true) }
-        ios {}
-    }
-    web { debugSymbols(false) }
+shared {
+    cmake("-DTRACE=ON")                        // Add a setting
+    linux { cmake("-DTRACE=OFF") }             // Replace it on Linux
+    windows { cmake("-U", "TRACE") }           // Remove it on Windows
+    macos { cmake("-U", "CMAKE_CXX_STANDARD") } // Use the project's standard
 }
 ```
 
-Use `customDebugSymbols()` to cancel an inherited symbol setting and use your toolchain or explicit flags. See [native symbol settings and Java examples](docs/architecture.md#native-debug-symbols).
+`cmake("-DTRACE=")` keeps an empty value. `clearCmake()` resets inherited `-D` and `-G` arguments, including C++17. Reapply required linkage after a reset. Use `cmakeLists()` separately to omit the generated header. See [Java and Gradle configuration](docs/architecture.md#native-build-settings).
+
+Omit a platform to skip it. JNI, FFM and C++ require `BUILD_SHARED_LIBS` for packaging. `OFF` selects static and `ON` selects shared. A platform can override the binding setting. A configuration name only labels the task and its outputs. The examples use shared libraries for JVM loading and static SDKs for iOS and C++ web.
+
+`shared {}` supplies defaults without enabling a target. List available groups with `./gradlew :examples:TestLib:lib:builder:tasks`. For one group use `--group jparser_cpp_android`. All configured platforms appear on every host. The commands below use Windows x64. For desktop compilation, choose the task matching the machine running Gradle. iOS compilation requires macOS and Xcode. Generation-only tasks can export desktop and iOS CMake projects on any host.
+
+`web("release") {}` generates a Java browser binding backed by an Emscripten Wasm library. Add compiler and linker options directly in `web`. The `web {}` platform inside `cpp("release_static")` supplies the SDK for a jNative browser app with `BUILD_SHARED_LIBS=OFF`. You can enable either path or both.
+
+Omitted build types, generators, C standards and compiler flags are left to CMake and the toolchain. Use `cmake("-G", "Ninja")` to choose a generator. The Android examples require Ninja on PATH. Web examples pass `linkerFlags("-sEXPORTED_FUNCTIONS=@JP_WEB_EXPORTS@")` to export the generated binding symbols. The compiler and linker control native debug information. Use `cmake`, `cFlags`, `cppFlags` and `linkerFlags` in the relevant platform block for [toolchain-specific settings](docs/architecture.md#native-debug-symbols).
 
 ### Named builds
 
-Repeat `jni`, `ffm`, `cpp` or `web` with a name to add independent build tasks. TestLib, ManualLib and all four SharedLib builders include these blocks alongside the default `jni { ... }`.
+Every binding requires a nonblank configuration name. Repeat the block with a different name for each build. TestLib, ManualLib and all four SharedLib builders declare two JNI configurations.
 
 ```kotlin
 jni("debug") {
-    cmake("-DCMAKE_BUILD_TYPE=Debug")
+    generateTask(true)
+    cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON")
     windows {}
     linux {}
     macos {}
-    android {}
 }
 
 jni("release") {
-    cmake("-DCMAKE_BUILD_TYPE=Release")
+    primaryArtifact()
+    cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
     windows {}
     linux {}
     macos {}
-    android {}
 }
 ```
 
-The name labels the tasks and native JARs. The `cmake` line selects the build type. Both builds share the same Java binding. Run the following commands from the checkout root to build both variants of every example library, then test each one in TestLib.
+The name labels tasks and normally adds a classifier suffix. Each example marks release with `primaryArtifact()` to publish the base classifier used by the app. The `cmake` line selects the build type. Both builds share the same Java binding. Run the following commands from the checkout root to build both variants of every example library, then test each one in TestLib.
 
 ```sh
-./gradlew jni_debug_build jni_release_build
+./gradlew jni_windows_x64_debug jni_windows_x64_release
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run -PjniVariant=debug
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run -PjniVariant=release
 ```
 
-Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. Each launch uses the native JAR from the matching builder task. Omit `-PjniVariant` to use the unnamed JNI block.
+Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. Each launch uses the native JAR from the matching builder task. Omit `-PjniVariant` to use the release classifier selected by the examples.
 
 See [native build settings](docs/architecture.md#native-build-settings) for platform overrides and the Java Builder API.
 
@@ -124,40 +135,50 @@ Each C++ platform launcher calls jNative directly. The [C++ launcher](examples/T
 
 ## Build and run
 
-Use JDK 25 and the repository wrapper. On Windows use `.\gradlew.bat`. The published Builder SDK targets Java 17. Native builds use CMake and a C++ compiler. Use `cppStandard` if your library requires a particular standard. TestLib selects C++20 for `<=>`.
+Use JDK 25 and the repository wrapper. On Windows use `.\gradlew.bat`. The published Builder SDK targets Java 17. Native builds use CMake and a C++ compiler. TestLib passes `cmake("-DCMAKE_CXX_STANDARD=20", "-DCMAKE_CXX_STANDARD_REQUIRED=ON")` because it uses `<=>`.
 
 To build TestLib for desktop JNI, run one task from the checkout root.
 
 ```sh
-./gradlew :examples:TestLib:lib:builder:jni_build
+./gradlew :examples:TestLib:lib:builder:jni_windows_x64_release
 ```
 
 The builder generates the enabled sources, compiles the common API and JNI binding, and packages the host library. Find the Java JAR and the host classifier JAR under `examples/TestLib/lib/bindings/jni/build/libs`. The [builder](examples/TestLib/lib/builder/build.gradle.kts) owns generation and native compilation. The [JNI binding](examples/TestLib/lib/bindings/jni/build.gradle.kts) declares its classifier JARs and adds the selected host archive to `runtimeElements`. A desktop app needs only `implementation(project(":examples:TestLib:lib:bindings:jni"))` for the binding.
 
-Choose a task under `lib → builder → Tasks → jParser`. Cross-compilation tasks appear under `jParser targets`.
+In the Gradle tool window, open the library builder’s Tasks node and select the binding and platform.
 
-| Builder task | Output |
-| --- | --- |
-| `jni_build` | JNI Java classes and default host shared library |
-| `jni_debug_build` | JNI Java classes and host library built with CMake Debug |
-| `jni_release_build` | JNI Java classes and host library built with CMake Release |
-| `ffm_build` | FFM Java classes and host shared library |
-| `cpp_build` | jNative imports and the configured host libraries |
-| `web_build` | TeaVM Java adapter and native Wasm library with its glue |
-| `cpp_web_build` | jNative imports and the static Emscripten SDK |
-| `jni_android_arm64_v8a_build` | JNI Java classes and the Android ARM64 shared library |
+| Group | Build task | Output |
+| --- | --- | --- |
+| `jparser_jni_windows` | `jni_windows_x64_debug`, `jni_windows_x64_release` | JNI and the selected named library |
+| `jparser_jni_linux` | `jni_linux_x64_release` | Linux JNI library, also available with `_debug` |
+| `jparser_jni_macos` | `jni_macos_arm64_release`, `jni_macos_x64_release` | Apple Silicon and Intel JNI libraries, each with both named variants |
+| `jparser_ffm_windows` | `ffm_windows_x64_release` | FFM and the host shared library |
+| `jparser_ffm_linux` | `ffm_linux_x64_release` | Linux FFM shared library |
+| `jparser_ffm_macos` | `ffm_macos_arm64_release`, `ffm_macos_x64_release` | Apple Silicon and Intel FFM shared libraries |
+| `jparser_cpp_windows` | `cpp_windows_x64_release_static`, `cpp_windows_x64_release_shared` | jNative imports and both configured linkages |
+| `jparser_cpp_linux` | `cpp_linux_x64_release_static`, `cpp_linux_x64_release_shared` | Linux static and shared SDKs |
+| `jparser_cpp_macos` | `cpp_macos_arm64_release_static`, `cpp_macos_arm64_release_shared`, `cpp_macos_x64_release_static`, `cpp_macos_x64_release_shared` | Apple Silicon and Intel static and shared SDKs |
+| `jparser_jni_android` | `jni_android_debug`, `jni_android_release` | JNI shared libraries |
+| `jparser_cpp_android` | `cpp_android_release_static` | Android static SDKs |
+| `jparser_cpp_ios` | `cpp_ios_release_static` | iPhone and simulator static SDKs |
+| `jparser_web` | `web_wasm_release` | TeaVM adapter, native Wasm and its JavaScript glue |
+| `jparser_cpp_web` | `cpp_web_release_static` | jNative imports and the static Emscripten SDK |
+
+Mobile tasks cover all supported architectures. Add `-PandroidAbi=arm64-v8a` or `-PiosTarget=ios-simulator-arm64` to select one. These selectors also apply to generation.
+
+Set `generateTask(true)` inside a binding block to add an optional `_generate` task for each platform in that block. It defaults to false. For example, `cpp_windows_x64_release_static_generate` writes sources, headers and CMake projects for the static SDK without compiling, packaging or building dependencies. The normal task still generates its inputs. See [exporting CMake projects](docs/architecture.md#exporting-cmake-projects).
 
 ```sh
 ./gradlew :build :gradle-plugin:verifyGradleLayout
 ./gradlew :verifyDesktopExamples
 ```
 
-Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bindings/{jni,ffm,cpp,web}` modules. Edit the original inputs. Generation and cleanup preserve handwritten files. The Java launchers use `implementation(project(...))` for the binding and load its existing host native JAR. Run the matching builder after a clean or a native source change. The JNI and FFM `run` tasks compile Java as needed and never invoke CMake. A missing native JAR fails the launch. To build all examples, including SharedLib’s four libraries, use `./gradlew jni_build` or `./gradlew ffm_build`.
+Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bindings/{jni,ffm,cpp,web}` modules. Edit the original inputs. Generation and cleanup preserve handwritten files. The Java launchers use `implementation(project(...))` for the binding and load its existing host native JAR. Run the matching builder after a clean or a native source change. The JNI and FFM `run` tasks compile Java as needed and never invoke CMake. A missing native JAR fails the launch. To build all examples, including SharedLib’s four libraries, use `./gradlew jni_windows_x64_release` or `./gradlew ffm_windows_x64_release`.
 
 ```sh
-./gradlew :examples:TestLib:lib:builder:jni_build
+./gradlew :examples:TestLib:lib:builder:jni_windows_x64_release
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run
-./gradlew :examples:TestLib:lib:builder:ffm_build
+./gradlew :examples:TestLib:lib:builder:ffm_windows_x64_release
 ./gradlew :examples:TestLib:app:platform:desktop:ffm:run
 ./gradlew :examples:TestLib:app:platform:desktop:cpp:runJNativeStatic
 ./gradlew :examples:TestLib:app:platform:desktop:cpp:runJNativeShared
@@ -165,10 +186,10 @@ Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bin
 
 ### Browser
 
-Activate the Emscripten SDK with its WebIDL Binder, Python, Node.js and Make. Use MinGW Make on Windows. Set `JPARSER_BROWSER` to a Chromium executable or run `./gradlew :gradle-plugin:installChromium`.
+Activate the Emscripten SDK before starting Gradle. The examples use `EMSDK` for the CMake toolchain and WebIDL Binder, and expect `python`, Node.js and Make on `PATH`. Use MinGW Make on Windows. Set `JPARSER_BROWSER` to a Chromium executable or run `./gradlew :gradle-plugin:installChromium`.
 
 ```sh
-./gradlew :verifyWebIdl :verifyBrowserExamples
+./gradlew web_wasm_release cpp_web_release_static :verifyWebIdl :verifyBrowserExamples
 ./gradlew :examples:TestLib:app:platform:web:cpp:checkGame
 ```
 
@@ -176,11 +197,11 @@ For interactive TeaVM runs, start `:examples:TestLib:app:platform:web:js:run` or
 
 ### Android
 
-Use Android SDK 36 with platform tools and an NDK installation. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` and select a running device with `ANDROID_SERIAL` when more than one is connected. Match `androidAbi` to the device. The default is `x86_64`.
+Use Android SDK 36 with platform tools, an NDK installation and Ninja on PATH. Set `ANDROID_NDK_HOME` to the exact NDK directory containing `build/cmake/android.toolchain.cmake`. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` and select a running device with `ANDROID_SERIAL` when more than one is connected. Match `androidAbi` to the device. The default is `x86_64`.
 
 ```sh
-./gradlew :buildAndroidExamples -PandroidAbi=arm64-v8a
-./gradlew :verifyAndroidExamples -PandroidAbi=x86_64
+./gradlew jni_android_release cpp_android_release_static :buildAndroidExamples -PandroidAbi=arm64-v8a
+./gradlew jni_android_release cpp_android_release_static :verifyAndroidExamples -PandroidAbi=x86_64
 ```
 
 The Android JNI apps also accept `-PjniVariant=debug` or `-PjniVariant=release`. For example, `./gradlew :examples:TestLib:app:platform:android:jni:checkGame -PandroidAbi=x86_64 -PjniVariant=release` runs the Release native library in a debug APK.
@@ -192,8 +213,8 @@ The build checks the ELF architecture inside every JNI debug APK and statically 
 On macOS with Xcode, boot an iPhone simulator. Set `SIMULATOR_UDID` to its identifier if necessary. Use `ios-simulator-arm64` on Apple Silicon or `ios-simulator-x86_64` on Intel.
 
 ```sh
-./gradlew :verifyIosExamples -PiosTarget=ios-simulator-arm64
-./gradlew :buildIosExamples -PiosTarget=ios-arm64
+./gradlew cpp_ios_release_static :verifyIosExamples -PiosTarget=ios-simulator-arm64
+./gradlew cpp_ios_release_static :buildIosExamples -PiosTarget=ios-arm64
 ```
 
 The simulator runs each C++ executable through `xcrun simctl spawn`. The device task links an unsigned executable against the iPhone SDK. Installing a signed app on a physical device is a separate step.
@@ -202,7 +223,7 @@ The simulator runs each C++ executable through `xcrun simctl spawn`. The device 
 
 The [plugin](gradle-plugin/build.gradle.kts) registers `com.github.xpenatan.jParser` for library builders. The unpublished [checks module](checks/build.gradle.kts) owns the test programs. `:gradle-plugin:check` enforces one `build.gradle.kts` per module, keeps scripts out of `src` and limits `gradle-plugin/src` to `main`.
 
-A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [shared workflow](.github/workflows/build_and_upload.yml) runs all three examples with JNI Debug and Release, default JNI, FFM and both C++ linkage modes on Windows, Linux and macOS.
+A successful app prints `pass` after its checks finish. A failure reports `fail` or exits with an error. The [shared workflow](.github/workflows/build_and_upload.yml) runs all three examples with JNI Debug and Release, FFM and both C++ linkage modes on Windows, Linux and macOS.
 
 | Task | What it checks |
 | --- | --- |

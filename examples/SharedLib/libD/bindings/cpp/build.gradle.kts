@@ -1,5 +1,7 @@
 plugins { `java-library` }
 
+tasks.compileJava { options.release.set(17) }
+
 val builder = parent!!.parent!!.project("builder")
 val arch = when (val cpu = System.getProperty("os.arch").lowercase()) {
     "amd64" -> "x86_64"

@@ -13,10 +13,10 @@ import java.util.Map;
 
 /** Backends whose generated bindings ship with the library. */
 public enum LibraryBackend {
-    JNI("jni", "shared/jni", "JNI", 17, new JniGenerator()),
-    FFM("ffm", "desktop/ffm", "FFM", 22, new FfmGenerator()),
-    WEB("web", "web/teavm", "TEAVM", 17, new WebGenerator()),
-    CPP("cpp", "cpp", "JNATIVE", 17, new JNativeGenerator());
+    JNI("jni", "shared/jni", "JNI", new JniGenerator()),
+    FFM("ffm", "desktop/ffm", "FFM", new FfmGenerator()),
+    WEB("web", "web/teavm", "TEAVM", new WebGenerator()),
+    CPP("cpp", "cpp", "JNATIVE", new JNativeGenerator());
 
     public static final String DEFAULT_PLATFORM_MODULE = "platform";
     public static final String DEFAULT_BINDINGS_MODULE = "bindings";
@@ -25,14 +25,12 @@ public enum LibraryBackend {
     private final String directory;
     private final String module;
     private final String heading;
-    private final int javaRelease;
     private final BindingGenerator generator;
 
-    private LibraryBackend(String directory, String module, String heading, int javaRelease, BindingGenerator generator) {
+    private LibraryBackend(String directory, String module, String heading, BindingGenerator generator) {
         this.directory = directory;
         this.module = module;
         this.heading = heading;
-        this.javaRelease = javaRelease;
         this.generator = generator;
     }
 
@@ -65,12 +63,12 @@ public enum LibraryBackend {
     public String nativeClassifier(NativeVariant variant, String platform) {
         if (this == WEB) {
             if (variant == NativeVariant.WEB) return "wasm";
-        } else if (this == CPP && variant == NativeVariant.WEB_STATIC) {
-            return "web-static";
+        } else if (this == CPP && variant.isWebSdk()) {
+            return variant.getClassifier();
         } else if (this == CPP && !variant.isWeb()) {
             return platform + "-" + variant.getClassifier();
-        } else if ((this == JNI || this == FFM) && variant == NativeVariant.SHARED) {
-            return platform;
+        } else if ((this == JNI || this == FFM) && !variant.isWeb()) {
+            return platform + (variant == NativeVariant.STATIC ? "-static" : "");
         }
         throw new IllegalArgumentException("Unsupported native package " + this + "/" + variant);
     }
@@ -79,9 +77,6 @@ public enum LibraryBackend {
         return heading;
     }
 
-    public int getJavaRelease() {
-        return javaRelease;
-    }
 
     public BindingGenerator getGenerator() {
         return generator;

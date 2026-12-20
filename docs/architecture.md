@@ -1,6 +1,6 @@
 # jParser architecture
 
-A library author describes the native API in WebIDL, in Java methods under `base`, or in both. The library’s `Builder` reads those sources and generates the Java API, JNI and FFM bindings for the JVM, the optional Java web binding and the C++ bindings for jNative. A Java program can call the SDK directly. Both jParser Gradle plugins use that SDK. A jNative game uses the library-generated imports and a loader for its final set of linked libraries.
+A library author describes the native API in WebIDL, in Java methods under `base`, or in both. The library’s `Builder` reads those sources and generates the Java API, JNI and FFM bindings for the JVM, the optional Java web binding and the C++ bindings for jNative. A Java program can call the SDK directly. The jParser Gradle plugin calls that SDK. A jNative game uses the library-generated imports and a loader for its final set of linked libraries.
 
 ## Contents
 
@@ -70,7 +70,7 @@ The paths below are relative to the inner `jParser/` directory. A **recipe** des
 | `gen/gen-web` | Emits a TeaVM Java adapter with JavaScript calls and a loader for that library. | The library builder can publish this optional Java adapter. The builder packages the loader and Emscripten outputs in the web runtime JAR. |
 | `gen/gen-jnative` | Emits a Java adapter with `@NativeImport` methods and the C/C++ header those methods require. | The library builder includes these sources in the recipe archive. The jNative compiler uses it when translating the game. |
 | `gen/gen-build` | Provides CMake and Emscripten build support, imports prebuilt binaries, and packages or unpacks native SDKs. | The library’s native build creates SDKs. The game’s SDK preparation task arranges headers and binaries for linking. |
-| `gen/gen-build-tool` | Owns the public `Builder` API. Coordinates all four generators, native library builds, artifact layouts, SDK checks and link inputs. | Java build programs and both Gradle plugins call this SDK. |
+| `gen/gen-build-tool` | Owns the public `Builder` API. Coordinates all four generators, native library builds, artifact layouts, SDK checks and link inputs. | Java build programs and the Gradle plugin call this SDK. |
 | `loader/loader-core` | Resolves logical library names for JNI and FFM, extracts native binaries from resources and loads prerequisites before dependants. | The JVM runtime calls it when a JNI or FFM adapter opens a library. |
 | `loader/loader-web` | Implements the common loader on TeaVM and provides the JavaScript template for opening Emscripten modules, checking their ABI and attaching Wasm extensions to their host. | `gen-web` fills in the template at build time. The resulting loader runs in the browser. |
 | `runtime/core` | Publishes the `jvm` artifact with `NativeLibraries.load()` and `NativeLibraries.platform()`. | Generated JVM adapters call these entry points. The runtime delegates loading to `loader-core` and host identification to `api-core`. |
@@ -96,27 +96,49 @@ File engine = null;
 var library = Builder.library(new File("."), "testlib", "demo.testlib", "testlib/TestLib.hpp")
         .publication("example.testlib", "core", "0.1.0");
 
+String webGenerator = Builder.hostPlatform().startsWith("windows-") ? "MinGW Makefiles" : "Unix Makefiles";
+
+String ndk = System.getenv("ANDROID_NDK_HOME");
+String[] androidToolchain = ndk == null ? new String[0] : new String[] {
+        "-DCMAKE_TOOLCHAIN_FILE=" + ndk.replace('\\', '/') + "/build/cmake/android.toolchain.cmake"
+};
+String sdk = System.getenv("EMSDK");
+String[] emscripten = sdk == null ? new String[0] : new String[] {
+        "-DCMAKE_TOOLCHAIN_FILE=" + sdk.replace('\\', '/') + "/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+        "-DJP_WEBIDL_BINDER=" + sdk.replace('\\', '/') + "/upstream/emscripten/tools/webidl_binder.py",
+        "-DJP_WEBIDL_PYTHON=python"
+};
+
 library.shared(s -> {
     s.facadeName("TestLib");
     s.idlFile(new File("src/main/cpp/TestLib.idl"));
     s.prebuiltSdk(engine, "testlib_engine");
-    s.cppStandard(20);
+    s.cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON");
+    s.cmake("-DCMAKE_CXX_STANDARD=20");
     s.cppSource(new File("src/main/cpp/source/TestLib"));
     s.addCppSource(new File("src/main/cpp/source/extensions"));
     s.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
     s.cppExclude("**/benchmarks/**");
-    s.define("TESTLIB_ENABLE_VALIDATION", "1");
-});
+    s.cppFlags("-DTESTLIB_ENABLE_VALIDATION=1");
 
-library.jni(jni -> {
-    jni.windows();
-    jni.linux();
-    jni.macos();
-    jni.android();
+    s.linux(t -> t.cmake("-DCMAKE_INSTALL_RPATH=$ORIGIN"));
+    s.macos(t -> t.cmake("-DCMAKE_INSTALL_RPATH=@loader_path"));
+    s.android(t -> {
+        t.architectures("arm64-v8a", "armeabi-v7a", "x86", "x86_64");
+        t.cmake(androidToolchain);
+        t.cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_ANDROID_ARCH_ABI=@ARCH@");
+        t.cmake("-G", "Ninja");
+        t.cmake("-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static");
+    });
+    s.web(t -> {
+        t.cmake(emscripten);
+        t.cmake("-G", webGenerator);
+    });
 });
 
 library.jni("debug", jni -> {
-    jni.cmake("-DCMAKE_BUILD_TYPE=Debug");
+    jni.generateTask(true);
+    jni.cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON");
     jni.windows();
     jni.linux();
     jni.macos();
@@ -124,42 +146,76 @@ library.jni("debug", jni -> {
 });
 
 library.jni("release", jni -> {
-    jni.cmake("-DCMAKE_BUILD_TYPE=Release");
+    jni.primaryArtifact();
+    jni.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON");
     jni.windows();
     jni.linux();
     jni.macos();
     jni.android();
 });
 
-library.ffm(ffm -> {
+library.ffm("release", ffm -> {
+    ffm.primaryArtifact();
+    ffm.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON");
     ffm.windows();
     ffm.linux();
     ffm.macos();
 });
 
-library.cpp(cpp -> {
-    cpp.shared(s -> {
-        s.staticLibrary();
-        s.sharedLibrary();
+library.cpp("release_shared", cpp -> {
+    cpp.primaryArtifact();
+    cpp.generateTask(true);
+    cpp.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON");
+    cpp.windows(t -> {
+        t.cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL");
     });
-    cpp.windows(w -> w.cmake("-DCMAKE_BUILD_TYPE=Release"));
     cpp.linux();
     cpp.macos();
-    cpp.android(t -> t.staticLibrary());
-    cpp.ios(t -> t.staticLibrary());
+});
+
+library.cpp("release_static", cpp -> {
+    cpp.primaryArtifact();
+    cpp.generateTask(true);
+    cpp.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF");
+    cpp.windows(t -> {
+        t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM);
+        t.cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL");
+    });
+    cpp.linux(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
+    cpp.macos(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
+    cpp.android();
+    cpp.ios(t -> {
+        t.cmake("-DCMAKE_SYSTEM_NAME=iOS");
+        t.architecture("arm64", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_SYSROOT=iphoneos");
+        t.architecture("simulator-arm64", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_SYSROOT=iphonesimulator");
+        t.architecture("simulator-x86_64", "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_OSX_SYSROOT=iphonesimulator");
+        t.cmake("-G", "Unix Makefiles");
+        t.cmake("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0", "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO");
+    });
     cpp.web(t -> {
-        t.staticLibrary();
+        t.cFlags("-pthread");
+        t.cppFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0");
+        t.linkerFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0");
         t.cppFlags("-Wall");
     });
 });
 
-library.web(web -> {
+library.web("release", web -> {
+    web.primaryArtifact();
+    web.generateTask(true);
+    web.cmake("-DCMAKE_BUILD_TYPE=Release");
+    web.cppFlags("-fexceptions");
+    web.linkerFlags("-fexceptions", "--no-entry");
+    web.linkerFlags("-sEXPORTED_FUNCTIONS=@JP_WEB_EXPORTS@");
+    web.linkerFlags("-sMODULARIZE=1", "-sEXPORT_NAME=jp_testlib");
+    web.linkerFlags("-sALLOW_MEMORY_GROWTH=1", "-sALLOW_TABLE_GROWTH=1");
+    web.linkerFlags("-sEXPORTED_RUNTIME_METHODS=HEAP8,UTF8ToString,addFunction,removeFunction");
     web.cppFlags("-Wall");
     web.linkerFlags("-sASSERTIONS=1");
 });
 
 var plan = library.buildDirectory(new File("build/standalone")).plan();
-var target = plan.require(LibraryBackend.CPP, Builder.hostPlatform().split("-")[0], NativeVariant.STATIC);
+var target = plan.require(LibraryBackend.CPP, "release_static", Builder.hostPlatform().split("-")[0], NativeVariant.STATIC);
 File generated = plan.generateBindings();
 File installed = plan.buildNative(target, generated, List.of());
 LibraryArtifacts artifacts = plan.artifacts();
@@ -168,7 +224,7 @@ plan.nativeArchive(target, installed)
         .write(new File("build/standalone/testlib-cpp-0.1.0-" + classifier + ".jar"));
 ```
 
-[LibraryPlan](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/LibraryPlan.java) separates selection from execution. `plan.targets()` contains 25 selections across 14 backend and platform combinations. Each of the four JNI platforms has a default, a Debug and a Release selection. `plan.requests()` expands them into host, mobile and Emscripten builds. Unnamed bindings can share a native build when all native inputs agree. Named builds always get separate work and installation directories. `plan.describe()` lists the inputs, target choices and output classifiers without invoking a compiler.
+[LibraryPlan](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/LibraryPlan.java) separates selection from execution. `plan.targets()` contains 21 selections across 14 backend and platform combinations. Each of the four JNI platforms has a Debug and a Release selection. `plan.requests()` expands them into host, mobile and Emscripten builds. Every configuration has its own working and installation directories. `plan.describe()` lists the inputs, target choices and output classifiers without invoking a compiler.
 
 Call `plan.request(target, "arm64-v8a")` for an Android target or `plan.request(target, "simulator-arm64")` for an iOS simulator target. Pass that request, the generated directory and resolved prerequisites to `plan.buildNative(...)`. Multiple requests can reuse one generation. `plan.payloads(backend)` describes the classifier JARs. `artifacts.sources(backend)` packages the generated sources. `LibraryBindings.verify(generated, sourceJars)` checks their binding headings.
 
@@ -296,7 +352,7 @@ A per-backend override takes precedence over its parent setting. Gradle provides
 
 Each binding uses only `java-library`. The [JNI binding](../examples/TestLib/lib/bindings/jni/build.gradle.kts) defines standard `Jar` tasks, selects the native file with `from` and sets `archiveClassifier` for each desktop or Android target. The builder connects the selected tasks to their native producers and outgoing configurations. Its local `runtimeElements` also carries the selected host file. The Java-only runtime and native variants are published separately. The plugin follows `bindings/<backend>` for Java sources and native packages. Set `emscriptenDirectory` in Gradle or `emscriptenDirectory(File)` in Java to set the native Wasm output directory. [TestLib builder](../examples/TestLib/lib/builder/build.gradle.kts)
 
-The [TestLib desktop JNI launcher](../examples/TestLib/app/platform/desktop/jni/build.gradle.kts) declares `implementation(project(":examples:TestLib:lib:bindings:jni"))`. Run `:examples:TestLib:lib:builder:jni_build` to create the native JAR. The Java `run` task uses the existing host classifier, so repeat the builder task after a native change. FFM uses `ffm_build` the same way. Library publication and verification tasks still build their inputs. Combined launches select the Java binding and the game binary. Each library in a multi-library source build should have a distinct Gradle group.
+The [TestLib desktop JNI launcher](../examples/TestLib/app/platform/desktop/jni/build.gradle.kts) declares `implementation(project(":examples:TestLib:lib:bindings:jni"))`. Run `:examples:TestLib:lib:builder:jni_windows_x64_release` to create the native JAR. The Java `run` task uses the existing host classifier, so repeat the builder task after a native change. FFM uses `ffm_windows_x64_release` the same way. Library publication and verification tasks still build their inputs. Combined launches select the Java binding and the game binary. Each library in a multi-library source build should have a distinct Gradle group.
 
 A library can also apply the plugin in one Gradle project. In that layout each backend build generates its inputs automatically. `:jar` packages the portable API and `:jni_jar`, `:ffm_jar`, `:web_jar` and `:cpp_jar` package the adapters. Separate target projects are an authoring choice. A library with several public modules can set `apiArtifact` to its existing Maven artifact name. The Gradle builder uses `project.group` as its default Maven group and falls back to the Java package when the group is empty.
 
@@ -425,12 +481,27 @@ interface MethodTest {
 TestLib’s builder module configures the plugin with its Maven group and binding inputs.
 
 ```kotlin
+import com.github.xpenatan.jparser.builder.tool.LibraryBackend
+
 plugins {
     id("com.github.xpenatan.jParser")
 }
 
+val androidToolchain = System.getenv("ANDROID_NDK_HOME")?.replace('\\', '/')?.let {
+    arrayOf("-DCMAKE_TOOLCHAIN_FILE=$it/build/cmake/android.toolchain.cmake")
+} ?: emptyArray()
+val emscripten = System.getenv("EMSDK")?.replace('\\', '/')?.let {
+    arrayOf(
+        "-DCMAKE_TOOLCHAIN_FILE=$it/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+        "-DJP_WEBIDL_BINDER=$it/upstream/emscripten/tools/webidl_binder.py",
+        "-DJP_WEBIDL_PYTHON=python"
+    )
+} ?: emptyArray()
+val webGenerator = if (System.getProperty("os.name").startsWith("Windows")) "MinGW Makefiles" else "Unix Makefiles"
+
 jParser {
     shared {
+        cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON")
         mavenGroup.set("example.testlib")
         libName.set("testlib")
         packageName.set("demo.testlib")
@@ -439,23 +510,31 @@ jParser {
         nativeHeader.set("testlib/TestLib.hpp")
         prebuiltSdk(providers.gradleProperty("testlibEngine"), "testlib_engine")
 
-        cppStandard(20)
+        cmake("-DCMAKE_CXX_STANDARD=20")
         cppSourcePath("src/main/cpp/source/TestLib")
         addCppSource("src/main/cpp/source/extensions")
         cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc")
         cppExclude("**/benchmarks/**")
-        define("TESTLIB_ENABLE_VALIDATION", "1")
-    }
+        cppFlags("-DTESTLIB_ENABLE_VALIDATION=1")
 
-    jni {
-        windows {}
-        linux {}
-        macos {}
-        android {}
+        linux { cmake("-DCMAKE_INSTALL_RPATH=\$ORIGIN") }
+        macos { cmake("-DCMAKE_INSTALL_RPATH=@loader_path") }
+        android {
+            architectures("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+            cmake(*androidToolchain)
+            cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_ANDROID_ARCH_ABI=@ARCH@")
+            cmake("-G", "Ninja")
+            cmake("-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static")
+        }
+        web {
+            cmake(*emscripten)
+            cmake("-G", webGenerator)
+        }
     }
 
     jni("debug") {
-        cmake("-DCMAKE_BUILD_TYPE=Debug")
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
@@ -463,38 +542,70 @@ jParser {
     }
 
     jni("release") {
-        cmake("-DCMAKE_BUILD_TYPE=Release")
+        primaryArtifact()
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
         android {}
     }
 
-    ffm {
+    ffm("release") {
+        primaryArtifact()
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
         macos {}
     }
 
-    cpp {
-        shared {
-            staticLibrary()
-            sharedLibrary()
+    cpp("release_shared") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
+        windows {
+            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
         }
-
-        windows { cmake("-DCMAKE_BUILD_TYPE=Release") }
         linux {}
         macos {}
+    }
 
-        android { staticLibrary() }
-        ios { staticLibrary() }
+    cpp("release_static") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF")
+        windows {
+            includeBridge(LibraryBackend.JNI, LibraryBackend.FFM)
+            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
+        }
+        linux { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
+        macos { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
+        android {}
+        ios {
+            cmake("-DCMAKE_SYSTEM_NAME=iOS")
+            architecture("arm64", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_SYSROOT=iphoneos")
+            architecture("simulator-arm64", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_SYSROOT=iphonesimulator")
+            architecture("simulator-x86_64", "-DCMAKE_OSX_ARCHITECTURES=x86_64", "-DCMAKE_OSX_SYSROOT=iphonesimulator")
+            cmake("-G", "Unix Makefiles")
+            cmake("-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0", "-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO")
+        }
         web {
-            staticLibrary()
+            cFlags("-pthread")
+            cppFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0")
+            linkerFlags("-pthread", "-fwasm-exceptions", "-sWASM_LEGACY_EXCEPTIONS=0")
             cppFlags("-Wall")
         }
     }
 
-    web {
+    web("release") {
+        primaryArtifact()
+        generateTask(true)
+        cmake("-DCMAKE_BUILD_TYPE=Release")
+        cppFlags("-fexceptions")
+        linkerFlags("-fexceptions", "--no-entry")
+        linkerFlags("-sEXPORTED_FUNCTIONS=@JP_WEB_EXPORTS@")
+        linkerFlags("-sMODULARIZE=1", "-sEXPORT_NAME=jp_testlib")
+        linkerFlags("-sALLOW_MEMORY_GROWTH=1", "-sALLOW_TABLE_GROWTH=1")
+        linkerFlags("-sEXPORTED_RUNTIME_METHODS=HEAP8,UTF8ToString,addFunction,removeFunction")
         cppFlags("-Wall")
         linkerFlags("-sASSERTIONS=1")
     }
@@ -513,32 +624,57 @@ Each glob is case-sensitive and matches a path relative to **each source root**.
 
 In TestLib the first root contributes `src/MethodTest.cpp` and the second contributes `validation/Positive.cpp`, which implements `MethodTest.requirePositive()`. A new `validation/nested/check.cc` is picked up automatically. A file under `validation/benchmarks/` is skipped, even if its extension matches. [TestLib Java Builder](../examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) · [SDK build template](../jParser/gen/gen-build/src/main/resources/com/github/xpenatan/jparser/native-project.cmake)
 
-When only the primary directory is configured and it contains a `CMakeLists.txt`, jParser delegates to that project. Its target defaults to `<library>_impl`, such as `testlib_impl`. Set `cmakeTarget` to use a different target name. Configuring an additional source root or an include or exclude pattern selects jParser’s generated target and source rules. A configured prebuilt variant uses its supplied binary and headers and skips source discovery.
+When only the primary directory is configured and it contains a `CMakeLists.txt`, jParser delegates to that project. Its target defaults to `<library>_impl`, such as `testlib_impl`. Set `cmakeTarget` to use a different target name. Source selection rules and additional source roots require a source directory without its own CMake project. A configured prebuilt variant uses its supplied binary and headers and skips source discovery.
 
 ### Native build settings
 
-The [TestLib Gradle builder](../examples/TestLib/lib/builder/build.gradle.kts) delegates to the SDK. The SDK resolves scopes from the library’s `shared` block to the binding’s `shared` block to a named target, independent of block order. The top-level `web` block selects the Java browser adapter directly and inherits library defaults. `cpp.web` selects the static SDK for the C++ app. A local C++ linkage declaration replaces the entire inherited set. If neither scope specifies linkage, the SDK builds a static library.
+The [TestLib Gradle builder](../examples/TestLib/lib/builder/build.gradle.kts) delegates to the SDK. The SDK resolves defaults first, then library-wide settings, shared platform settings, named binding settings, binding platform settings and finally architecture-specific settings. The top-level `web` block selects the Java browser adapter directly and inherits library defaults. `cpp.web` selects a C++ SDK for a browser app. Set `BUILD_SHARED_LIBS` for JNI, FFM and C++ in the named block or its platform. `OFF` packages a static library and `ON` packages a shared library. The name only labels the task. Check that your toolchain can produce the chosen format and the application can load or link it.
+
+The Java Builder defaults to ABI major 1, C++17 and a CMake 3.20 header declaring C and CXX. Use `abiMajor(2)` in Java or `abiMajor.set(2)` in Gradle to change the native symbol version. Replace both CMake header lines with `cmakeLists("cmake_minimum_required(VERSION 3.25)", "project(engine LANGUAGES CXX)")`. An empty `cmakeLists()` emits neither declaration.
+
+Selecting Windows or Linux gives x86_64. Selecting macOS gives x86_64 and aarch64. Use `architectures("aarch64")` to replace the inherited macOS list. Android and iOS require explicit architectures. Use `@ARCH@` in cache definitions or `architecture(name, ...)` to map a name to compiler settings. TestLib distinguishes iPhone and simulator SDKs this way.
+
+```java
+library.shared(s -> {
+    s.cmake("-DCMAKE_CXX_STANDARD=20", "-DTRACE=ON");
+    s.windows(w -> w.cmake("-U", "TRACE"));
+});
+library.jni("release", jni -> {
+    jni.cmake("-DBUILD_SHARED_LIBS=ON");
+    jni.windows();
+    jni.linux(l -> l.cmake("-DTRACE=OFF"));
+});
+```
+
+Windows receives C++20 without `TRACE`. Linux receives C++20 and `TRACE=OFF`. Use `clearCmake()` to remove inherited cache entries and the generator, then provide any required linkage again. The header and compiler flags are independent. The Builder passes `-U` to CMake for removed cache keys. Use a fresh CMake build directory when switching generators.
+
+Set `ANDROID_NDK_HOME` for Android. Activate the Emscripten SDK for web builds. The example passes its toolchain file and enables a separate WebIDL compatibility check with `JP_WEBIDL_BINDER` and `JP_WEBIDL_PYTHON`. A C++ static SDK includes extra adapters only when requested through `includeBridge` and the corresponding binding is configured. The desktop examples request JNI bridge source and compiled FFM glue for combined loading. CMake cache entries accept external `-D` overrides when configuring an exported project. Keep linkage consistent with its classifier.
+
 
 | Scope | Enabled by TestLib |
 | --- | --- |
-| `jni` | Default, Debug and Release shared libraries for Windows, Linux, macOS and Android |
+| `jni` | Debug and Release shared libraries for Windows, Linux, macOS and Android |
 | `ffm` | Windows, Linux, and macOS shared libraries |
 | `cpp` | Both linkages on desktop, static on Android, iOS and web |
 | `web` | One Java adapter and the native Wasm library with any required JavaScript glue |
 
-Each scope accepts `define`, `cFlags`, `cppFlags`, `linkerFlags`, `cppStandard`, `addCppSource`, `cppInclude` and `cppExclude`. Pass one toolchain argument per string. Flags accumulate from outer to inner scope. The most specific definition or C++ language standard wins. Static SDKs can carry linker flags for the final application. TestLib requires C++20 for its three-way comparison. SharedLib’s reader and writer declare C++17 because the generated dependency check uses `std::string_view`. The examples select Release for Windows C++ libraries to match the C runtime of the jNative launchers. Their unnamed JNI and FFM blocks leave the build type to the toolchain.
+Use `cmake` for CMake arguments and `cFlags`, `cppFlags` or `linkerFlags` for toolchain arguments. For example, `cmake("-DCMAKE_CXX_STANDARD=20")` sets a CMake cache entry and `cppFlags("-DTESTLIB_ENABLE_VALIDATION=1")` passes a macro directly to the C++ compiler. A more specific cache entry overrides an earlier one. Compiler and linker flags accumulate in order. Static SDKs can carry linker flags for the final application. TestLib requires C++20 for its three-way comparison. The SharedLib reader and writer inherit C++17 because the generated dependency check uses `std::string_view`. The examples select Release for Windows C++ libraries to match the C runtime of the jNative launchers. All examples specify build types explicitly.
 
-Use `plan.describe()` in the Java Builder to inspect the plan for the current host. The `shared {}` block supplies defaults and creates no tasks of its own. Configure platform and variant options inside the corresponding binding blocks. The SDK rejects ambiguous combinations and unsupported linkages such as `cpp.web.sharedLibrary()`.
+Use `plan.tasks()` to list all declared platforms and named configurations on any host. The Gradle plugin registers those tasks before checking host requirements. Desktop builds require the target OS and architecture. iOS builds require macOS and Xcode. The SDK keeps other desktop platforms out of `plan.requests()` and local publications. Their generation tasks write separate platform-qualified CMake projects, such as `build/cmake/macos-aarch64-static` on Windows. Use `plan.describe()` for the task and output inventory. The `shared {}` block supplies defaults and creates no tasks of its own. Configure platform and variant options inside the corresponding binding blocks. The SDK rejects ambiguous selections and missing packaging settings.
 
-**Named builds.** Each named `jni`, `ffm`, `cpp` or `web` block inherits library-wide settings and declares its own targets. Names become snake_case in tasks, directories and classifiers. For example, `jni("fastMath")` adds `jni_fast_math_build` for the chosen desktop host and `jni_fast_math_android_arm64_v8a_build` if it declares Android. Names must be unique within a backend after normalization. You can reuse a name across backends.
+**Named builds.** Every binding requires a nonblank name. Use `primaryArtifact()` to publish a configuration with the base platform classifier. Omit it to keep the configuration name on the classifier. Each `jni`, `ffm`, `cpp` or `web` block inherits library-wide settings and declares its own targets. Names become snake_case in tasks, directories and classifiers. For example, `jni("fastMath")` adds `jni_windows_x64_fast_math` on Windows x64 and `jni_android_fast_math` if it declares Android. Names must be unique within a backend after normalization. You can reuse a name across backends.
 
-Pass one `-DNAME=value` per argument to `cmake`. A block can override library-wide definitions from `shared`, and a platform can override its block. A name such as `debug` has no effect on CMake. Set `CMAKE_BUILD_TYPE` explicitly to change the configuration used for configure, build, install and the exported presets.
+CMake and the compiler choose the build type, generator and compiler flags when omitted. The examples request PIC, platform-specific runtime paths, mobile build settings and Emscripten runtime features explicitly. Use `cmake("-G", "Ninja")` to select a generator. Set the Java release on the owning Java compilation or pass it to the SDK compiler method. Pass each `-DNAME=value` as a single argument. Pass `-G` and the generator name as separate arguments. A block can override library-wide definitions from `shared`, and a platform can override its block. A name such as `debug` has no effect on CMake. Set `CMAKE_BUILD_TYPE` explicitly to change the configuration used for configure, build, install and the exported presets.
 
 ```kotlin
 jni("fastMath") {
-    cmake("-DCMAKE_BUILD_TYPE=Release")
-    windows {}
-    android { cmake("-DCMAKE_BUILD_TYPE=RelWithDebInfo") }
+    cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
+    windows { architectures("x86_64") }
+    android {
+        architectures("arm64-v8a")
+        cmake(*androidToolchain)
+        cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_BUILD_TYPE=RelWithDebInfo")
+    }
 }
 ```
 
@@ -546,9 +682,13 @@ The Java Builder accepts the same name. Select it when requesting a target from 
 
 ```java
 library.jni("fastMath", jni -> {
-    jni.cmake("-DCMAKE_BUILD_TYPE=Release");
-    jni.windows();
-    jni.android(options -> options.cmake("-DCMAKE_BUILD_TYPE=RelWithDebInfo"));
+    jni.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON");
+    jni.windows(o -> o.architectures("x86_64"));
+    jni.android(options -> {
+        options.architectures("arm64-v8a");
+        options.cmake(androidToolchain);
+        options.cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_BUILD_TYPE=RelWithDebInfo");
+    });
 });
 var plan = library.plan();
 var target = plan.require(LibraryBackend.JNI, "fastMath", "windows", NativeVariant.SHARED);
@@ -559,82 +699,68 @@ On Windows x64, this produces a separate install under `jParser/jni_fast_math/sh
 
 ### Native debug symbols
 
-When a setting is absent from every scope, the toolchain chooses the build type, C++ standard and debug information. This applies to JNI, FFM, C++ and web, including static archives. Neither a block name nor a CMake build type selects a jParser symbol policy. For example, `cmake("-DCMAKE_BUILD_TYPE=Release")` requests Release with the toolchain’s own symbol settings.
+The selected CMake configuration and toolchain determine debug information for JNI, FFM, C++ and web. jParser passes through explicit options and leaves symbol generation, stripping and packaging to your build. Put compiler-specific settings in the relevant platform block or in your CMake project if the same platform uses multiple compilers.
 
-`request.build().getConfiguration()` is empty when the build type is unspecified. The installed `sdk.properties` records the configuration CMake actually built. A single-configuration generator can legitimately leave this empty. Configuration and compiler errors fail the build.
-
-| Setting | Result |
-| --- | --- |
-| `debugSymbols(false)` | Disable native debug info for C, C++ and the binding link. Keep the exports and relocation symbols required to load or link the library. |
-| `debugSymbols(true)` | Generate native debug info. MSVC uses embedded information in objects and a separate PDB for a DLL. A macOS shared library gets a dSYM bundle. |
-| `customDebugSymbols()` | Cancel an inherited symbol setting. As with an unset policy, jParser adds no symbol flags, stripping or sidecar installation. |
-
-The most specific setting wins. Library-wide `shared` applies first, followed by the backend's defaults and the selected platform. A direct `web` block configures the browser binding. The `web` block inside `cpp` configures the C++ static library for Emscripten.
-
-For example, keep symbols for desktop JNI, disable them on Android and request only line tables for iOS with Clang.
+For a Linux build using Clang, this example requests line tables for C and C++ sources. The Windows build uses its own toolchain settings.
 
 ```kotlin
-jParser {
-    shared { debugSymbols(true) }
-    jni {
-        windows {}
-        linux {}
-        macos {}
-        android { debugSymbols(false) }
+jni("trace") {
+    cmake("-DBUILD_SHARED_LIBS=ON")
+    linux {
+        architectures("x86_64")
+        cFlags("-gline-tables-only")
+        cppFlags("-gline-tables-only")
     }
-    cpp {
-        shared { debugSymbols(false) }
-        linux {}
-        ios {
-            customDebugSymbols()
-            cFlags("-gline-tables-only")
-            cppFlags("-gline-tables-only")
-        }
-    }
+    windows { architectures("x86_64") }
 }
 ```
 
-The Java Builder accepts the same settings.
+The same configuration in Java uses the platform’s options directly.
 
 ```java
-library.shared(s -> s.debugSymbols(true));
-library.jni(jni -> {
-    jni.windows();
-    jni.linux();
-    jni.macos();
-    jni.android(a -> a.debugSymbols(false));
-});
-library.cpp(cpp -> {
-    cpp.shared(s -> s.debugSymbols(false));
-    cpp.linux();
-    cpp.ios(ios -> {
-        ios.customDebugSymbols();
-        ios.cFlags("-gline-tables-only");
-        ios.cppFlags("-gline-tables-only");
+library.jni("trace", jni -> {
+    jni.cmake("-DBUILD_SHARED_LIBS=ON");
+    jni.linux(options -> {
+        options.architectures("x86_64");
+        options.cFlags("-gline-tables-only");
+        options.cppFlags("-gline-tables-only");
     });
+    jni.windows(o -> o.architectures("x86_64"));
 });
 ```
 
-Use `request.build().getDebugSymbols()` to inspect the resolved policy. `TOOLCHAIN` means jParser leaves symbol handling to your tools. Combine `cFlags`, `cppFlags`, `linkerFlags` and `cmake` as needed. Ordinary flags still accumulate. Put toolchain-specific flags in the relevant platform block.
-
-For managed builds, look for separate PDB or dSYM files in `symbols/` under the native install directory, for example `build/jParser/jni_debug/shared/symbols/` for TestLib. The runtime classifier keeps its normal binary layout. Static library objects carry their own debug information. The final application controls its own link and symbol packaging. Imported prebuilt files are left intact.
+Use `linkerFlags` for explicit link options and `cmake` for cache definitions. The final application controls the link step for a static library.
 
 ### Exporting CMake projects
 
 **Generate CMake without compiling.** Call `library.generateCMake(NativeVariant.STATIC)` from Java or run the named Gradle task below. Gradle writes `examples/TestLib/lib/builder/build/cmake/static/CMakeLists.txt` and `CMakePresets.json`. Java writes `cmake/<variant>/` under the Builder's configured output directory. The project references native sources and generated bindings in the current checkout. Regenerate it after moving the checkout or changing the Builder settings.
 
 ```powershell
-.\gradlew.bat :examples:TestLib:lib:builder:cpp_generate_cmake_static
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_windows_x64_release_static_generate
 ```
 
-The `jParser CMake` group lists the projects available for the current plan. For example, `web_generate_cmake_wasm` and `cpp_web_generate_cmake_static` export the two Emscripten projects. The Java generation step writes files without invoking CMake or a native compiler. For a dependent library, pass its prerequisite SDK archives to `generateCMake(variant, archives)`. For web requests, supply the prerequisite header archives. The separate `<library>-native-web-static` archive is built with the flags required by jNative. Gradle resolves those inputs for you. When a prerequisite comes from a local source project, Gradle can build that prerequisite to obtain its archive. To compile the exported library later, open the returned directory in a CMake IDE or run the two commands below from that directory with CMake 3.21 or later. Use an activated Emscripten shell for the web preset.
+Use `generateTask(true)` on a `jni`, `ffm`, `cpp` or `web` block to expose its companion tasks. For example, TestLib’s `web_wasm_release_generate` and `cpp_web_release_static_generate` export separate Emscripten projects. The option defaults to false and affects only that block. Find each companion beside its build task in groups such as `jparser_cpp_windows` and `jparser_web`. Use `-PandroidAbi=arm64-v8a` or `-PiosTarget=ios-simulator-arm64` for a single mobile target.
+
+Java callers can export any selection directly, even with the option disabled.
+
+```java
+var plan = library.plan();
+var desktop = plan.tasks().stream()
+        .filter(task -> task.name().equals(LibraryTask.desktopName("cpp", "release_static")))
+        .findFirst().orElseThrow();
+var projects = plan.generateProjects(desktop.requests());
+```
+
+Generation writes source files and CMake presets without running CMake, compiling the library or packaging dependencies. For a library with prerequisites, the export directory ends in `-export` to keep resolved imports intact. Supply `JP_DEPENDENCY_INCLUDES` and, for native linkages, `JP_LIBRARIES` as CMake cache lists when building that export manually. Java callers with existing archives can use `generateCMake(variant, archives)` to include SDKs or web prerequisite headers. A normal Gradle build resolves the prerequisites automatically.
+
+To compile the exported library later, open the returned directory in a CMake IDE or run the two commands below from that directory with CMake 3.21 or later. Use an activated Emscripten shell for the web preset.
 
 ```shell
 cmake --preset library
 cmake --build --preset library
 ```
 
-To have jParser build and package the native SDK, use `library.buildNative(NativeVariant.STATIC)` or `:examples:TestLib:lib:builder:cpp_compile_static`. Both use the generated CMake configuration and assemble the SDK under `jParser/<variant>/` in the Builder output directory.
+To have jParser build and package the native SDK, use `library.buildNative(NativeVariant.STATIC)` or `:examples:TestLib:lib:builder:cpp_windows_x64_release_static`. Both use the generated CMake configuration and assemble the SDK under `jParser/<variant>/` in the Builder output directory.
 
 The game code is the same across all four targets.
 
@@ -658,11 +784,11 @@ Run [BuildLib](../examples/TestLib/lib/builder/src/main/java/demo/testlib/build/
 Run one builder command from the checkout root for the desired output. Each build includes generation, Java compilation and native packaging. Stage Maven publications with the corresponding `jni_stage`, `ffm_stage`, `cpp_stage` or `web_stage` task.
 
 ```powershell
-.\gradlew.bat :examples:TestLib:lib:builder:jni_build
-.\gradlew.bat :examples:TestLib:lib:builder:ffm_build
-.\gradlew.bat :examples:TestLib:lib:builder:cpp_build
-.\gradlew.bat :examples:TestLib:lib:builder:web_build
-.\gradlew.bat :examples:TestLib:lib:builder:cpp_web_build
+.\gradlew.bat :examples:TestLib:lib:builder:jni_windows_x64_release
+.\gradlew.bat :examples:TestLib:lib:builder:ffm_windows_x64_release
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_windows_x64_release_static
+.\gradlew.bat :examples:TestLib:lib:builder:web_wasm_release
+.\gradlew.bat :examples:TestLib:lib:builder:cpp_web_release_static
 .\gradlew.bat :examples:TestLib:lib:builder:jni_stage
 ```
 
@@ -755,12 +881,12 @@ The library builder compiles the generated Java native declarations and a C++ JN
 
 #### ManualLib JNI modules
 
-ManualLib generates its reusable JNI implementation in `examples/ManualLib/lib/bindings/jni`. The builder reads the binding headings in `ManualMath.java` and writes the concrete API and `natives/ManualNatives.java` under `bindings/jni/src/main/java/demo/manual/`. The builder’s `jni_build` task produces `manual-jni-0.1.0.jar` and its host classifier. [Library builder](../examples/ManualLib/lib/builder/build.gradle.kts) · [Handwritten bindings](../examples/ManualLib/lib/base/src/main/java/demo/manual/ManualMath.java) · [JNI binding module](../examples/ManualLib/lib/bindings/jni/build.gradle.kts)
+ManualLib generates its reusable JNI implementation in `examples/ManualLib/lib/bindings/jni`. The builder reads the binding headings in `ManualMath.java` and writes the concrete API and `natives/ManualNatives.java` under `bindings/jni/src/main/java/demo/manual/`. The builder’s `jni_windows_x64_release` task produces `manual-jni-0.1.0.jar` and its host classifier. [Library builder](../examples/ManualLib/lib/builder/build.gradle.kts) · [Handwritten bindings](../examples/ManualLib/lib/base/src/main/java/demo/manual/ManualMath.java) · [JNI binding module](../examples/ManualLib/lib/bindings/jni/build.gradle.kts)
 
 The ManualLib launcher uses the `manual-jni` binding JAR. Its default runtime adds the host classifier with `manual.dll` on Windows. Combined mode supplies the native methods from the game binary. [JNI launcher](../examples/ManualLib/app/platform/desktop/jni/build.gradle.kts)
 
 ```powershell
-.\gradlew.bat :examples:ManualLib:lib:builder:jni_build
+.\gradlew.bat :examples:ManualLib:lib:builder:jni_windows_x64_release
 .\gradlew.bat :examples:ManualLib:app:platform:desktop:jni:run
 ```
 
@@ -793,7 +919,7 @@ iOS uses the C++ static SDK. The simulator launches each executable with `xcrun 
 | `prepareJNativeSharedSdk` | `build/jparser/shared/` | Use the same generator and CMake inputs, and distribute the contents of `runtime/` beside the executable. |
 | `prepareJNativeWebStaticSdk` | `build/jparser/web_static/` | Supply the Emscripten archive and required final-link flags to the app’s jNative build. |
 
-`GameBuilder.cppVariants(platform, linkage)` resolves the applicable SDKs before dependency resolution. The example SDK tasks depend on binding generation. For mixed links, include the prepared `runtime/` directory's contents even when the default is static.
+`GameBuilder.cppVariants(platform, requested, linkage)` validates the requested SDK variants and per-library linkage before dependency resolution. The example SDK tasks depend on binding generation. For mixed links, include the prepared `runtime/` directory's contents even when the default is static.
 
 The app sets its entry point with `NativeBuilder.mainClass(...)` and configures CMake options and output paths on `NativeBuilder`. The [Java Builder example](#builder-sdk) shows how to pass the generated bindings and prepared SDK to jNative.
 
@@ -801,7 +927,7 @@ The recipe is serialized **build output**. It records the operation’s Java sig
 
 ## Source builds and prebuilt libraries
 
-For a **published library**, the game resolves the API, generated recipe and SDKs from Maven. For TestLib on Windows x64 the release variants include `testlib-native-windows-x86_64-static` and `testlib-native-windows-x86_64-shared`. Debug variants have a `-debug` suffix. A static archive is a link input. A Windows shared SDK carries the import library used by the linker and the DLL used at runtime.
+For a **published library**, the game resolves the API, generated recipe and SDKs from Maven. For TestLib on Windows x64 the release variants include `testlib-native-windows-x86_64-static` and `testlib-native-windows-x86_64-shared`. Additional named builds carry a configuration suffix. A static archive is a link input. A Windows shared SDK carries the import library used by the linker and the DLL used at runtime.
 
 For Android, iOS and Emscripten, the C++ launcher depends directly on the binding project, such as `implementation(project(":examples:TestLib:lib:bindings:cpp"))`. The example build selects the `<target>-static` variant in that module. [Packaging and classifier selection](native-packaging.md#linking-a-c-executable)
 
@@ -832,7 +958,7 @@ examples/SharedLib/
 The writer in `libB` includes the header from `libA` and operates on its state. The writer’s builder declares the native dependency and the imported Java type. [Writer builder](../examples/SharedLib/libB/builder/build.gradle.kts)
 
 ```kotlin
-nativeDependency("corelib", "example.shared:corelib-core:0.1.0", "1")
+nativeDependency("corelib", "example.shared:corelib-core:0.1.0", "1", "any")
 importType("corelib", "State", "demo.shared.corelib.State")
 webHost.set("corelib")
 ```

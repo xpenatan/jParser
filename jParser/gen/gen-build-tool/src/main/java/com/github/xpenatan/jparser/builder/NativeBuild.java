@@ -30,6 +30,8 @@ import java.util.stream.Collectors;
 
 /** Native inputs and build steps for one library variant. */
 public final class NativeBuild implements Serializable {
+    private final String projectHeader;
+    private final Set<String> removedKeys;
     private final NativeVariant variant;
     private final String platform;
     private final Set<LibraryBackend> backends;
@@ -40,18 +42,19 @@ public final class NativeBuild implements Serializable {
     private final List<String> excludes;
     private final List<NativeFlag> flags;
     private final Map<String, String> cmake;
-    private final DebugSymbols debugSymbols;
     private final Map<String, String> prebuilt;
     private final Map<String, String> features;
 
     public NativeBuild(NativeVariant variant, String cmakeTarget, String sourcePath, Map<String, String> prebuilt, Map<String, String> features) {
-        this(variant, cmakeTarget, sourcePath, prebuilt, features, List.of(), List.of(), List.of(), List.of(), Map.of(), null,
-                variant.isWeb() ? "web" : Builder.hostPlatform(), Set.of(LibraryBackend.values()));
+        this(variant, cmakeTarget, sourcePath, prebuilt, features, List.of(), List.of(), List.of(), List.of(), NativeBuildOptions.defaults().cmake,
+                variant.isWeb() ? "web" : Builder.hostPlatform(), Set.of(), Builder.DEFAULT_CMAKE_HEADER, Set.of());
     }
 
     NativeBuild(NativeVariant variant, String cmakeTarget, String sourcePath, Map<String, String> prebuilt,
                 Map<String, String> features, List<String> additionalSources, List<String> includes, List<String> excludes, List<NativeFlag> flags,
-                Map<String, String> cmake, DebugSymbols debugSymbols, String platform, Set<LibraryBackend> backends) {
+                Map<String, String> cmake, String platform, Set<LibraryBackend> backends, String projectHeader, Set<String> removedKeys) {
+        this.removedKeys = removedKeys;
+        this.projectHeader = projectHeader;
         this.platform = platform;
         this.backends = Set.copyOf(backends);
         this.variant = variant;
@@ -60,38 +63,34 @@ public final class NativeBuild implements Serializable {
         this.additionalSources = List.copyOf(additionalSources);
         this.flags = List.copyOf(flags);
         this.cmake = Collections.unmodifiableMap(new LinkedHashMap<>(cmake));
-        this.debugSymbols = debugSymbols != null ? debugSymbols : DebugSymbols.TOOLCHAIN;
         this.includes = List.copyOf(includes);
         this.excludes = List.copyOf(excludes);
         this.prebuilt = Map.copyOf(prebuilt);
         this.features = Collections.unmodifiableMap(new LinkedHashMap<>(features));
     }
 
-    NativeBuild withBackends(Set<LibraryBackend> selected) {
-        return new NativeBuild(variant, cmakeTarget, sourcePath, prebuilt, features, additionalSources, includes, excludes, flags, cmake, debugSymbols, platform, selected);
-    }
-
-    boolean sameInputs(NativeBuild other) {
-        return variant == other.variant && debugSymbols == other.debugSymbols && platform.equals(other.platform) && cmakeTarget.equals(other.cmakeTarget)
-                && prebuilt.equals(other.prebuilt) && sourcePath.equals(other.sourcePath) && features.equals(other.features)
-                && additionalSources.equals(other.additionalSources) && includes.equals(other.includes)
-                && excludes.equals(other.excludes) && flags.equals(other.flags) && cmake.equals(other.cmake);
-    }
-
     String describe() {
-        return platform + " " + variant + " debugSymbols=" + debugSymbols + " bridges=" + backends.stream().sorted().toList()
-                + " target=" + cmakeTarget + " source=" + sourcePath + " additional=" + additionalSources
+        return platform + " " + variant + " bridges=" + backends.stream().sorted().toList()
+                + " project=" + projectHeader + " target=" + cmakeTarget + " source=" + sourcePath + " additional=" + additionalSources
                 + " include=" + includes + " exclude=" + excludes + " flags=" + flags.stream().map(flag -> flag.kind() + "=" + flag.value()).toList()
                 + (cmake.isEmpty() ? "" : " cmake=" + new TreeMap<>(cmake))
+                + (removedKeys.isEmpty() ? "" : " unset=" + removedKeys.stream().sorted().toList())
                 + " features=" + new TreeMap<>(features) + " prebuilt=" + new TreeMap<>(prebuilt);
     }
 
     public String getPlatform() { return platform; }
+
+    /** CMake export works on any desktop. Only compilation needs a matching host. */
+    public String hostRequirement() {
+        String host = Builder.hostPlatform();
+        if (platform.startsWith("ios-") && !host.startsWith("macos-")) return "macOS and Xcode";
+        if (!variant.isWeb() && !MobileToolchain.mobile(platform) && !platform.equals(host)) return platform;
+        return null;
+    }
     public Set<LibraryBackend> getBackends() { return backends; }
     public NativeVariant getVariant() { return variant; }
     /** Requested CMake configuration. An empty string leaves it up to CMake. */
-    public String getConfiguration() { return cmake.getOrDefault("CMAKE_BUILD_TYPE", variant.getConfiguration()); }
-    public DebugSymbols getDebugSymbols() { return debugSymbols; }
+    public String getConfiguration() { return cmake.getOrDefault("CMAKE_BUILD_TYPE", ""); }
     public Map<String, String> getCmakeDefinitions() { return cmake; }
     public String getCmakeTarget() { return cmakeTarget; }
     public String getSourcePath() { return sourcePath; }
@@ -145,21 +144,7 @@ public final class NativeBuild implements Serializable {
                 project = new File(destination, "imported");
             }
             if (project == null) throw new IllegalArgumentException("No source project or prebuilt " + model.library() + " SDK for " + variant);
-            var standard = flags.stream().filter(f -> f.kind() == NativeFlag.Kind.CPP_STANDARD)
-                    .mapToInt(f -> Integer.parseInt(f.value())).reduce((old, value) -> value);
-            if (standard.isPresent() && standard.getAsInt() < 20) {
-                for (var op : model.operations()) {
-                    if (op.member() != null && op.member().kind() == Recipe.MemberKind.OPERATOR && op.member().name().equals("<=>")) {
-                        throw new IllegalArgumentException(op.source() + ":" + op.line() + ": operator <=> requires C++20. Set cppStandard(20).");
-                    }
-                }
-            }
-            standard.ifPresent(value -> {
-                settings.put("CMAKE_CXX_STANDARD", Integer.toString(value));
-                if (!cmake.containsKey("CMAKE_CXX_STANDARD_REQUIRED")) settings.put("CMAKE_CXX_STANDARD_REQUIRED", "ON");
-            });
             settings.put("JP_NAME", model.library());
-            if (debugSymbols != DebugSymbols.TOOLCHAIN) settings.put("JP_DEBUG_SYMBOLS", debugSymbols.name());
             for (var backend : LibraryBackend.values()) {
                 settings.put("JP_" + backend.name(), backends.contains(backend) ? "ON" : "OFF");
             }
@@ -168,7 +153,15 @@ public final class NativeBuild implements Serializable {
             settings.put("JP_GENERATED", path(generated));
             settings.put("JP_LINKAGE", variant.getLinkage().toUpperCase(Locale.ROOT));
             settings.put("JP_DEPENDENCIES", path(new File(destination, "dependencies.cmake")));
-            writeDependencies(stage, destination, dependencies);
+            if (dependencies.isEmpty() && !model.dependencies().isEmpty()) {
+                // Exported projects can be opened before their prerequisite SDKs have been built.
+                String names = model.dependencies().stream().map(Recipe.Dependency::library).collect(Collectors.joining(", "));
+                String inputs = "set(JP_DEPENDENCY_INCLUDES \"\" CACHE STRING \"Include directories for " + names + "\")\n";
+                if (!variant.isWeb()) inputs += "set(JP_LIBRARIES \"\" CACHE STRING \"Libraries for " + names + "\")\n";
+                Files.writeString(stage.toPath().resolve("dependencies.cmake"), inputs);
+            } else {
+                writeDependencies(stage, destination, dependencies);
+            }
             String selection = "";
             if (prebuilt.isEmpty() && !(additionalSources.isEmpty() && includes.isEmpty() && excludes.isEmpty())) {
                 CMakeSourceSelection.write(stage.toPath().resolve("source-selection.cmake"), sourceDirectories(directory), includes, excludes);
@@ -177,33 +170,28 @@ public final class NativeBuild implements Serializable {
             settings.put("JP_SOURCE_SELECTION", selection);
             boolean web = variant.isWeb();
             if (web) settings.putAll(EmscriptenToolchain.settings(model));
-            MobileToolchain.configure(platform, settings);
-            String generator = web ? EmscriptenToolchain.generator(Builder.hostPlatform())
-                    : MobileToolchain.mobile(platform) ? MobileToolchain.generator(platform) : null;
-            CMakeProject.write(stage, settings, compilerOptions(), getConfiguration(), destination.getName(), generator, cmake);
+            if (platform.startsWith("android-")) settings.put("JP_PLATFORM", "Android");
+            if (platform.startsWith("ios-")) settings.put("JP_PLATFORM", "iOS");
+            if (web) settings.put("JP_PLATFORM", "Emscripten");
+            var cache = new LinkedHashMap<>(cmake);
+            String generator = cache.remove("CMAKE_GENERATOR");
+            CMakeProject.write(stage, settings, compilerOptions(settings.get("JP_WEB_EXPORTS")), getConfiguration(), destination.getName(), generator, cache, projectHeader);
         });
     }
 
-    private String compilerOptions() {
+    private String compilerOptions(String webExports) {
         var options = new StringBuilder();
-        var definitions = new LinkedHashMap<String, String>();
         for (var flag : flags) {
             String value = flag.value();
-            if (flag.kind() == NativeFlag.Kind.CPP_STANDARD) continue;
-            if (flag.kind() == NativeFlag.Kind.DEFINE) {
-                definitions.put(value.substring(0, value.indexOf('=')), value);
-                continue;
+            if (webExports != null && flag.kind() == NativeFlag.Kind.LINK) {
+                value = value.replace("@JP_WEB_EXPORTS@", webExports);
             }
             String command = switch (flag.kind()) {
                 case C -> "list(APPEND jp_c_flags ";
                 case CPP -> "list(APPEND jp_cxx_flags ";
                 case LINK -> "add_link_options(";
-                default -> throw new IllegalStateException("Unexpected flag " + flag.kind());
             };
             options.append(command).append(CMakeProject.literal(value.replace(";", "\\;"))).append(")\n");
-        }
-        for (String definition : definitions.values()) {
-            options.append("add_compile_definitions(").append(CMakeProject.literal(definition.replace(";", "\\;"))).append(")\n");
         }
         return options.toString();
     }
@@ -217,6 +205,7 @@ public final class NativeBuild implements Serializable {
     }
 
     File build(File directory, File generated, Collection<? extends File> dependencies, File destination, File work, File project) {
+        requireBuildHost();
         var protectedInputs = inputs(directory, generated, dependencies);
         BuildFiles.protectInputs(project, protectedInputs);
         protectedInputs.add(project);
@@ -229,6 +218,7 @@ public final class NativeBuild implements Serializable {
     }
 
     public File compileProject(File project, File generated, File destination, File work) {
+        requireBuildHost();
         BuildFiles.protectInputs(destination, List.of(project, generated, work));
         return BuildFiles.exclusive(projectLock(project), () -> compileWithLock(project, generated, destination, work));
     }
@@ -237,34 +227,31 @@ public final class NativeBuild implements Serializable {
         return BuildFiles.exclusive(new File(work, ".native-build.lock"), () -> compile(project, generated, destination, work));
     }
 
+    private void requireBuildHost() {
+        String required = hostRequirement();
+        if (required != null) throw new IllegalStateException("Building " + platform + " requires " + required + " on the build host");
+    }
+
     private File compile(File project, File generated, File destination, File work) throws IOException {
         var model = RecipeIO.read(generated.toPath().resolve("recipe/binding.json"));
-        String host = Builder.hostPlatform();
         var obj = new File(work, "objects");
         var configure = new ArrayList<>(List.of("cmake", "-S", project.getAbsolutePath(), "-B", obj.getAbsolutePath()));
-        Map<String, String> environment;
-        if (variant.isWeb()) {
-            configure.addAll(List.of("-G", EmscriptenToolchain.generator(host)));
-            environment = EmscriptenToolchain.environmentForBuild();
-        } else {
-            if (MobileToolchain.mobile(platform)) {
-                if (platform.startsWith("ios-") && !host.startsWith("macos-"))
-                    throw new IllegalStateException("Building " + platform + " requires macOS and Xcode");
-                configure.addAll(List.of("-G", MobileToolchain.generator(platform)));
-            }
-            environment = Map.of();
-        }
+        String generator = cmake.get("CMAKE_GENERATOR");
+        if (generator != null) configure.addAll(List.of("-G", generator));
+        Map<String, String> environment = Map.of();
         // CMake keeps -D arguments across reconfigures. Unset only definitions this build stopped supplying.
         var previous = work.toPath().resolve("cmake-definitions.txt");
-        if (Files.isRegularFile(previous)) {
-            for (String key : Files.readAllLines(previous)) {
-                if (!cmake.containsKey(key)) configure.add("-U" + key);
-            }
-        }
-        cmake.forEach((name, value) -> configure.add("-D" + name + "=" + value));
+        var unset = new java.util.TreeSet<>(removedKeys);
+        if (Files.isRegularFile(previous)) unset.addAll(Files.readAllLines(previous));
+        unset.removeAll(cmake.keySet());
+        unset.remove("CMAKE_GENERATOR");
+        for (String key : unset) configure.add("-U" + key);
+        cmake.forEach((name, value) -> {
+            if (!name.equals("CMAKE_GENERATOR")) configure.add("-D" + name + "=" + value);
+        });
         BuildProcess.run(configure, environment);
         if (!cmake.isEmpty() || Files.exists(previous)) Files.write(previous, cmake.keySet());
-        BuildProcess.run(CMakeProject.command("--build", obj.getAbsolutePath(), getConfiguration(), "--parallel", "4"), environment);
+        BuildProcess.run(CMakeProject.command("--build", obj.getAbsolutePath(), getConfiguration()), environment);
         // Multi-config generators can choose different defaults for build and install.
         String config = Files.readString(obj.toPath().resolve("jparser-configuration.txt")).strip();
         return BuildFiles.publish(destination, stage -> {
@@ -276,16 +263,9 @@ public final class NativeBuild implements Serializable {
                         || v.startsWith("-sWASM_LEGACY_EXCEPTIONS") || v.startsWith("-sMEMORY64") || v.startsWith("-sSHARED_MEMORY") || v.startsWith("-sUSE_PTHREADS")
                         || v.startsWith("-sPTHREADS")).distinct().sorted().toList();
                 Files.write(stage.toPath().resolve("abi-options.txt"), abiFlags);
-                if (!variant.isWeb()) {
+                if (backends.contains(LibraryBackend.JNI)) {
                     var bridge = stage.toPath().resolve("bridge");
                     Files.createDirectories(bridge);
-                    var definitions = new LinkedHashMap<String, String>();
-                    for (var flag : flags) {
-                        if (flag.kind() == NativeFlag.Kind.DEFINE) {
-                            definitions.put(flag.value().substring(0, flag.value().indexOf('=')), flag.value());
-                        }
-                    }
-                    Files.write(bridge.resolve("definitions.txt"), definitions.values());
                     Files.write(bridge.resolve("cpp-options.txt"), flags.stream()
                             .filter(flag -> flag.kind() == NativeFlag.Kind.CPP).map(NativeFlag::value).toList());
                 }

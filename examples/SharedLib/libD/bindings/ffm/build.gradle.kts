@@ -1,5 +1,7 @@
 plugins { `java-library` }
 
+tasks.compileJava { options.release.set(22) }
+
 val builder = parent!!.parent!!.project("builder")
 val arch = when (val cpu = System.getProperty("os.arch").lowercase()) {
     "amd64" -> "x86_64"
@@ -18,9 +20,8 @@ val binary = desktop.second
 val desktopJar = tasks.register<Jar>("ffm_desktop_jar") {
     archiveBaseName.set("label-ffm")
     archiveClassifier.set(host)
-    // JNI and FFM share a binary when their compiler inputs match.
     from(provider {
-        val compile = builder.tasks.findByName("ffm_compile_shared") ?: builder.tasks.getByName("jni_compile_shared")
+        val compile = builder.tasks.getByName("ffm_release_compile_shared")
         compile.outputs.files.singleFile.resolve(binary)
     })
 }

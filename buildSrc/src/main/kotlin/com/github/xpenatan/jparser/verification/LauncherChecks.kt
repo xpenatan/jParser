@@ -1,10 +1,11 @@
 package com.github.xpenatan.jparser.verification
 
+import com.github.xpenatan.jparser.builder.LibraryTask
+
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 import com.github.xpenatan.jparser.gradle.bindingTarget
 import com.github.xpenatan.jparser.gradle.bindingsOnly
-import com.github.xpenatan.jparser.builder.cmake.EmscriptenToolchain
 import com.github.xpenatan.jparser.generator.BindingVerifier
 import com.github.xpenatan.jparser.model.RecipeIO
 import java.io.ByteArrayOutputStream
@@ -62,7 +63,7 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
     val cBuild = verificationBuild.resolve("abi")
     val sdk = checkout.resolve("examples/TestLib/lib/builder/build/jParser/static")
     val configureC = tasks.register<Exec>("configureNativeCCheck") {
-        dependsOn(":examples:TestLib:lib:builder:cpp_compile_static")
+        dependsOn(":examples:TestLib:lib:builder:${LibraryTask.desktopName("cpp", "release_static")}")
         commandLine("cmake", "-S", builds.inputs.resolve("abi"), "-B", cBuild, "-DCMAKE_BUILD_TYPE=Release", "-DSDK=" + sdk.invariantSeparatorsPath)
     }
     val buildC = tasks.register<Exec>("buildNativeCCheck") {
@@ -92,8 +93,8 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 group = "verification"
                 val app = launcher.tasks.named<JavaExec>("run").get()
                 if (run == "run") {
-                    val name = if (launcher.name == "jni" && jniVariant != null) "jni_$jniVariant" else launcher.name
-                    dependsOn(producers.map { "${it.path}:${name}_build" })
+                    val name = LibraryTask.desktopName(launcher.name, if (launcher.name == "jni") jniVariant ?: "release" else "release")
+                    dependsOn(producers.map { "${it.path}:$name" })
                     classpath = app.classpath
                 } else {
                     val main = launcher.extensions.getByType<SourceSetContainer>().getByName("main")
@@ -121,14 +122,26 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
             val kind = LibraryBackend.valueOf(launcher.name.uppercase())
             tasks.register("combine${sample.name}$kind") {
                 val runtime = bindingClasses(launcher)
-                val archives = files(producers.map { it.tasks.named("cpp_package_static_sdk") })
+                val archives = files(producers.map { it.tasks.named("cpp_release_static_package_sdk") })
                 val recipes = files(producers.map { it.tasks.named("recipe_jar") })
                 val output = verificationBuild.resolve("combined/${sample.name}/$kind/game_native-runtime.jar")
                 inputs.files(runtime, recipes, archives)
                 outputs.file(output)
                 doLast {
                     val game = Builder.game(runtime.files)
-                    val cmake = game.generateCombinedCMake("game_native", kind, recipes.files, archives.files, temporaryDir.resolve("cmake"))
+                    val host = com.github.xpenatan.jparser.builder.Builder.hostPlatform()
+                    val windowsHost = host.startsWith("windows-")
+                    val settings = mutableMapOf("BUILD_SHARED_LIBS" to "ON", "CMAKE_BUILD_TYPE" to "Release")
+                    if (windowsHost) settings["CMAKE_MSVC_RUNTIME_LIBRARY"] = "MultiThreadedDLL"
+                    val link = com.github.xpenatan.jparser.builder.game.GameBuilder.CombinedOptions(
+                        "cmake_minimum_required(VERSION 3.24)\nproject(jparser_combined LANGUAGES C CXX)", settings,
+                        "$<LINK_LIBRARY:WHOLE_ARCHIVE,@LIBRARY@>",
+                        when {
+                            windowsHost -> ""
+                            host.startsWith("macos-") -> "LINKER:-u,_@SYMBOL@"
+                            else -> "LINKER:--undefined=@SYMBOL@"
+                        }, windowsHost)
+                    val cmake = game.generateCombinedCMake("game_native", kind, recipes.files, archives.files, temporaryDir.resolve("cmake"), link)
                     game.buildCombinedNatives(cmake, temporaryDir.resolve("objects"), output)
                 }
             }
@@ -140,9 +153,11 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                 doFirst {
                     val runtime = classpath.files
                     for (builder in sample.subprojects.filter { it.name == "builder" }) {
-                        val jar = builder.parent!!.project("bindings:jni").tasks.named<Jar>("jni_${jniVariant}_desktop_jar").get().archiveFile.get().asFile
+                        val jarTask = if (jniVariant == "release") "jni_desktop_jar" else "jni_${jniVariant}_desktop_jar"
+                        val jar = builder.parent!!.project("bindings:jni").tasks.named<Jar>(jarTask).get().archiveFile.get().asFile
                         check(jar in runtime) { "Missing ${jar.name} from ${sample.name} runtime" }
-                        val sdk = builder.layout.buildDirectory.file("jParser/jni_$jniVariant/shared/sdk.properties").get().asFile
+                        val folder = if (jniVariant == "release") "jni-shared" else "jni_$jniVariant/shared"
+                        val sdk = builder.layout.buildDirectory.file("jParser/$folder/sdk.properties").get().asFile
                         val configuration = Properties().apply { sdk.inputStream().use(::load) }.getProperty("configuration")
                         // These expectations match the explicit cmake() calls in the example builders.
                         val expected = mapOf("debug" to "Debug", "release" to "Release")[jniVariant]
@@ -346,7 +361,8 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         dependsOn("verifySharedLibJNativeStatic")
         val extensions = mapOf("libB" to "writer", "libC" to "reader")
         for (module in extensions.keys) {
-            dependsOn(":examples:SharedLib:$module:builder:cpp_build")
+            dependsOn(":examples:SharedLib:$module:builder:${LibraryTask.desktopName("cpp", "release_static")}")
+            dependsOn(":examples:SharedLib:$module:builder:${LibraryTask.desktopName("cpp", "release_shared")}")
         }
         doLast {
             for ((module, id) in extensions) {
@@ -370,24 +386,23 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         group = "verification"
         description = "Compiles each example's upstream Binder glue and runs TestLib directly from JavaScript."
         val builder = project(":examples:TestLib:lib:builder")
-        dependsOn(builder.path + ":cpp_web_compile_static")
+        dependsOn(builder.path + ":cpp_web_release_static")
         for (library in listOf("libA", "libB", "libC", "libD")) {
-            dependsOn(":examples:SharedLib:$library:builder:web_compile_wasm")
+            dependsOn(":examples:SharedLib:$library:builder:web_wasm_release")
         }
         doLast {
             val work = verificationBuild.resolve("webidl").apply { mkdirs() }
             val probe = builds.inputs.resolve("webidl")
             val artifacts = builder.layout.buildDirectory.get().asFile
-            val environment = EmscriptenToolchain.environmentForBuild()
             val emsdk = File(System.getenv("EMSDK"))
             val configure = listOf("cmake", "-S", probe.absolutePath, "-B", work.absolutePath,
-                "-G", EmscriptenToolchain.generator(if (windows) "windows" else "unix"),
+                "-G", if (windows) "MinGW Makefiles" else "Unix Makefiles",
                 "-DCMAKE_TOOLCHAIN_FILE=" + emsdk.resolve("upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake").invariantSeparatorsPath,
                 "-DGENERATED=" + artifacts.resolve("generated/jparser").invariantSeparatorsPath,
                 "-DGLUE=" + artifacts.resolve("tmp/native/web_static/objects/webidl").invariantSeparatorsPath,
                 "-DSDK=" + artifacts.resolve("jParser/web_static").invariantSeparatorsPath)
-            command(work, configure, environment)
-            command(work, listOf("cmake", "--build", work.absolutePath), environment)
+            command(work, configure)
+            command(work, listOf("cmake", "--build", work.absolutePath))
             val node = System.getenv("EMSDK_NODE") ?: "node"
             logger.lifecycle(command(work, listOf(node, probe.resolve("check.cjs").absolutePath, work.resolve("binder-smoke.js").absolutePath)))
         }

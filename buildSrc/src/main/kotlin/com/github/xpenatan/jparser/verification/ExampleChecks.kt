@@ -14,7 +14,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
 
     tasks.register<JavaExec>("installChromium") {
         group = "verification"
-        classpath = checks.toolClasspath
+        classpath = checks.toolClasspath(project)
         mainClass.set("com.microsoft.playwright.CLI")
         args("install", "chromium")
     }
@@ -79,7 +79,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
             dependsOn("$cpp:runJNativeStatic", "$cpp:runJNativeShared")
         }
         for (builder in project(":examples").subprojects.filter { it.name == "builder" }) {
-            dependsOn("${builder.path}:web_build")
+            dependsOn("${builder.path}:web_wasm_release")
         }
         dependsOn(":examples:TestLib:app:platform:desktop:ffm:verifyDistributionFailures",
             ":examples:SharedLib:app:platform:desktop:ffm:verifyWrongCoreAbiSdk")
@@ -142,19 +142,19 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
         val launcher = sample.project("app:platform:android:jni")
         val cpp = sample.project("app:platform:android:cpp")
         val abi = providers.gradleProperty("androidAbi").getOrElse("x86_64")
-        val jniTarget = providers.gradleProperty("jniVariant").map { "$abi-$it" }.getOrElse(abi)
+        val jniTarget = providers.gradleProperty("jniVariant").map { if (it == "release") abi else "$abi-$it" }.getOrElse(abi)
         val apkDirectory = launcher.layout.buildDirectory.dir("outputs/apk/${jniTarget.replace('-', '_')}/debug")
         cpp.tasks.register<JavaExec>("checkBinaries") {
             group = "verification"
             dependsOn("buildJNativeStatic", launcher.path + ":assembleDebug")
-            classpath = checks.toolClasspath
+            classpath = checks.toolClasspath(project)
             mainClass.set("demo.tools.AndroidBinaryCheck")
             args(sample.name, abi, cpp.layout.buildDirectory.file("$abi/artifact.txt").get().asFile, apkDirectory.get().asFile)
         }
         launcher.tasks.register<JavaExec>("checkGame") {
             group = "verification"
             dependsOn("assembleDebug")
-            classpath = checks.toolClasspath
+            classpath = checks.toolClasspath(project)
             mainClass.set("demo.tools.AndroidCheck")
             args(sample.name, abi, apkDirectory.get().asFile)
         }

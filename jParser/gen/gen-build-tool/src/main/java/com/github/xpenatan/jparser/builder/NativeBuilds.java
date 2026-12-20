@@ -53,12 +53,6 @@ public final class NativeBuilds {
         return platform;
     }
 
-    // WEB flags apply to both the web binding and the C++ web SDK.
-    void legacyVariant(NativeVariant variant, Consumer<NativeBuildOptions> configure) {
-        if (variant == NativeVariant.WEB) platform("web", configure);
-        else add(null, variant, configure);
-    }
-
     private void add(String platform, NativeVariant variant, Consumer<NativeBuildOptions> configure) {
         var options = new NativeBuildOptions();
         configure.accept(options);
@@ -66,7 +60,7 @@ public final class NativeBuilds {
     }
 
     NativeBuildOptions resolve(String platform, NativeVariant variant) {
-        var combined = new NativeBuildOptions();
+        var combined = NativeBuildOptions.defaults();
         for (var scope : scopes) {
             if (scope.matches(platform, variant)) combined.append(scope.options());
         }

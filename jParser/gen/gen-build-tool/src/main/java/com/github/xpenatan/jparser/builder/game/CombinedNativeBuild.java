@@ -40,7 +40,7 @@ final class CombinedNativeBuild {
     }
 
     static File generate(String name, LibraryBackend backend, List<Recipe> recipes,
-                         Collection<? extends File> archives, File destination) {
+                         Collection<? extends File> archives, File destination, GameBuilder.CombinedOptions settings) {
         if (!name.matches("[A-Za-z_][A-Za-z_0-9]*")) throw new IllegalArgumentException("Invalid native output name: " + name);
         if (recipes.isEmpty()) throw new IllegalArgumentException("No native libraries on the game API classpath");
         String platform = Builder.hostPlatform();
@@ -53,7 +53,8 @@ final class CombinedNativeBuild {
             if (!members.keySet().equals(Set.copyOf(ids))) {
                 throw new IllegalArgumentException("Expected static SDKs for " + ids + " on " + platform + ", received " + members.keySet());
             }
-            String config = sdks.get(0).configuration();
+            String inputConfiguration = sdks.get(0).configuration();
+            String config = settings.cache().getOrDefault("CMAKE_BUILD_TYPE", "");
             var abiOptions = new HashSet<List<String>>();
             var symbols = new LinkedHashSet<String>();
             var linkOptions = new LinkedHashSet<String>();
@@ -70,7 +71,7 @@ final class CombinedNativeBuild {
                     }
                 }
                 var sdk = members.get(recipe.library());
-                if (!sdk.abi().equals(recipe.abiFingerprint()) || !config.equals(sdk.configuration())) {
+                if (!sdk.abi().equals(recipe.abiFingerprint()) || !inputConfiguration.equals(sdk.configuration())) {
                     throw new IllegalArgumentException("Incompatible ABI or configuration for " + sdk.name());
                 }
                 Path root = sdk.root().toPath();
@@ -95,8 +96,7 @@ final class CombinedNativeBuild {
                     var methods = JNI_SYMBOL.matcher(Files.readString(source));
                     while (methods.find()) addSymbol(symbols, methods.group(1));
                     bridges.add(bridge);
-                    appendBridgeSettings(bridgeSettings, bridge, root.resolve("bridge/definitions.txt"), "COMPILE_DEFINITIONS");
-                    appendBridgeSettings(bridgeSettings, bridge, root.resolve("bridge/cpp-options.txt"), "COMPILE_OPTIONS");
+                    appendBridgeSettings(bridgeSettings, bridge, root.resolve("bridge/cpp-options.txt"));
                 }
             }
             if (abiOptions.size() != 1) throw new IllegalArgumentException("Incompatible memory or threading options: " + abiOptions);
@@ -106,15 +106,16 @@ final class CombinedNativeBuild {
             Files.writeString(stage.toPath().resolve("imports.cmake"), imports + bridgeSettings);
             Files.writeString(stage.toPath().resolve("entry.cpp"), "// The public entry points are supplied by the selected static SDKs.\n");
             Files.writeString(stage.toPath().resolve("CMakeLists.txt"),
-                    cmake(name, sdks.get(0), ids, bridges, symbols, linkOptions, resourcePath));
+                    cmake(name, sdks.get(0), ids, bridges, symbols, linkOptions, resourcePath, settings));
             Files.writeString(stage.toPath().resolve("combined.properties"), "backend=" + backend + "\nconfiguration=" + config + "\n");
-            CMakeProject.writePresets(stage, config, name, null);
+            var cache = new TreeMap<>(settings.cache());
+            CMakeProject.writePresets(stage, config, name, cache.remove("CMAKE_GENERATOR"), cache);
         });
     }
 
-    private static void appendBridgeSettings(StringBuilder script, String source, Path file, String property) throws IOException {
+    private static void appendBridgeSettings(StringBuilder script, String source, Path file) throws IOException {
         for (String value : Files.readAllLines(file)) {
-            script.append("set_property(SOURCE ").append(source).append(" APPEND PROPERTY ").append(property)
+            script.append("set_property(SOURCE ").append(source).append(" APPEND PROPERTY COMPILE_OPTIONS")
                     .append(' ').append(CMakeProject.literal(value.replace(";", "\\;"))).append(")\n");
         }
     }
@@ -125,31 +126,30 @@ final class CombinedNativeBuild {
     }
 
     private static String cmake(String name, NativeSdk toolchain, List<String> ids, List<String> bridges,
-                                Set<String> symbols, Set<String> options, String resourcePath) {
-        String config = toolchain.configuration();
-        var script = new StringBuilder("cmake_minimum_required(VERSION 3.24)\n");
-        if (!config.isEmpty()) {
-            script.append("set(CMAKE_BUILD_TYPE ").append(config).append(")\nset(CMAKE_CONFIGURATION_TYPES ").append(config).append(")\n");
-        }
-        script.append("project(jparser_combined LANGUAGES C CXX)\ninclude(imports.cmake)\n");
+                                Set<String> symbols, Set<String> options, String resourcePath, GameBuilder.CombinedOptions settings) {
+        var script = new StringBuilder();
+        new TreeMap<>(settings.cache()).forEach((key, value) -> {
+            if (!key.equals("CMAKE_GENERATOR")) script.append(CMakeProject.cacheEntry(key, value));
+        });
+        script.append(settings.cmakeLists() == null ? "project(jparser_combined)" : settings.cmakeLists())
+                .append("\ninclude(imports.cmake)\n");
         script.append("if(NOT CMAKE_CXX_COMPILER_ID STREQUAL ").append(CMakeProject.literal(toolchain.compiler()))
                 .append(" OR NOT CMAKE_CXX_COMPILER_VERSION MATCHES ").append(CMakeProject.literal("^" + toolchain.compilerMajor() + "([.]|$)"))
                 .append(")\n    message(FATAL_ERROR \"Compiler incompatible with selected jParser static SDKs\")\nendif()\n");
-        if (toolchain.compiler().equals("MSVC")) {
-            script.append("set(CMAKE_MSVC_RUNTIME_LIBRARY ").append(CMakeProject.literal(toolchain.crt())).append(")\n");
-        }
-        script.append("add_library(bundle SHARED entry.cpp)\n");
-        script.append("if(MSVC)\n    target_sources(bundle PRIVATE bundle.def)\nelse()\n");
-        script.append("    foreach(symbol IN ITEMS ").append(String.join(" ", symbols)).append(")\n");
         script.append("""
-                    if(APPLE)
-                        target_link_options(bundle PRIVATE "LINKER:-u,_${symbol}")
-                    else()
-                        target_link_options(bundle PRIVATE "LINKER:--undefined=${symbol}")
-                    endif()
-                endforeach()
-            endif()
-            """);
+                add_library(bundle entry.cpp)
+                get_target_property(bundle_type bundle TYPE)
+                if(NOT bundle_type STREQUAL "SHARED_LIBRARY")
+                    message(FATAL_ERROR "A loadable JNI or FFM bundle requires BUILD_SHARED_LIBS=ON")
+                endif()
+                """);
+        if (settings.useDefFile()) script.append("target_sources(bundle PRIVATE bundle.def)\n");
+        if (!settings.symbolOption().isEmpty()) {
+            for (String symbol : symbols) {
+                String option = settings.symbolOption().replace("@SYMBOL@", symbol);
+                script.append("target_link_options(bundle PRIVATE ").append(CMakeProject.literal(option)).append(")\n");
+            }
+        }
         if (!bridges.isEmpty()) {
             script.append("find_package(JNI REQUIRED)\ntarget_include_directories(bundle PRIVATE ${JNI_INCLUDE_DIRS})\n");
             for (String bridge : bridges) script.append("target_sources(bundle PRIVATE ").append(bridge).append(")\n");
@@ -158,7 +158,9 @@ final class CombinedNativeBuild {
         var linkOrder = new ArrayList<>(ids);
         Collections.reverse(linkOrder);
         for (String id : linkOrder) {
-            script.append("target_link_libraries(bundle PRIVATE \"$<LINK_LIBRARY:WHOLE_ARCHIVE,jp_sdk_").append(id).append(">\")\n");
+            String library = "jp_sdk_" + id;
+            if (!settings.libraryExpression().isEmpty()) library = settings.libraryExpression().replace("@LIBRARY@", library);
+            script.append("target_link_libraries(bundle PRIVATE ").append(CMakeProject.literal(library)).append(")\n");
         }
         for (String option : options) script.append("target_link_options(bundle PRIVATE ").append(CMakeProject.literal(option)).append(")\n");
         script.append("install(DIRECTORY runtime/ DESTINATION .)\ninstall(FILES \"$<TARGET_FILE:bundle>\" DESTINATION ").append(resourcePath).append(")\n");
@@ -174,8 +176,8 @@ final class CombinedNativeBuild {
             requireDesktopBackend(LibraryBackend.valueOf(props.getProperty("backend")));
             String config = props.getProperty("configuration");
             String objects = new File(work, "objects").getAbsolutePath();
-            BuildProcess.run(List.of("cmake", "-S", project.getAbsolutePath(), "-B", objects), Map.of());
-            BuildProcess.run(CMakeProject.command("--build", objects, config, "--parallel", "4"), Map.of());
+            BuildProcess.run(List.of("cmake", "-S", project.getAbsolutePath(), "-B", objects, "--preset", "library"), Map.of());
+            BuildProcess.run(CMakeProject.command("--build", objects, config), Map.of());
             return BuildFiles.temporary(stage -> {
                 BuildProcess.run(CMakeProject.command("--install", objects, config, "--prefix", stage.getAbsolutePath()), Map.of());
                 return new LibraryArchive(List.of(new ArchiveInput(stage))).write(jar);
