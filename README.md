@@ -118,6 +118,51 @@ Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. Each la
 
 See [native build settings](docs/architecture.md#native-build-settings) for platform overrides and the Java Builder API.
 
+### FFM generation
+
+The [Java Builder](jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/Builder.java) resolves the generation settings once for all named FFM builds. The Gradle plugin forwards the same [FFM options](jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/FfmBindingOptions.java). Only named builds select native targets. Omitting all named FFM builds skips FFM generation and removes its generated files on the next binding generation.
+
+```kotlin
+import com.github.xpenatan.jparser.builder.CriticalMode
+
+// Inside jParser in the TestLib builder
+shared {
+    ffm {
+        criticalMethodListener { method ->
+            if (method.key() == "ValueView.read()I") CriticalMode.ENABLE
+            else CriticalMode.INHERIT
+        }
+        directBuffer("Transfers.paintBytes(Ljava/nio/ByteBuffer;)V", "data")
+        cStringInput("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", "text")
+        cStringReturn("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", 4096)
+        symbolMap(true)
+    }
+}
+```
+
+```java
+library.shared(s -> s.ffm(f -> {
+    f.criticalMethodListener(method -> method.key().equals("ValueView.read()I")
+            ? CriticalMode.ENABLE : CriticalMode.INHERIT);
+    f.directBuffer("Transfers.paintBytes(Ljava/nio/ByteBuffer;)V", "data");
+    f.cStringInput("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", "text");
+    f.cStringReturn("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", 4096);
+    f.symbolMap(true);
+}));
+```
+
+| Setting | Default and contract |
+|---|---|
+| `defaultCritical`, `criticalAccessors`, `criticalMethodListener` | Ordinary downcalls. Enable critical mode only for audited, very short calls that never block or call Java in **any** build. `DISABLE` overrides automatic selection. `clearCriticalMethodListener()` removes the listener. |
+| `directBuffer` | Copy the remaining bytes. Opting in passes a direct buffer slice as a pointer and an explicit byte count. The native method must accept both arguments and finish using them before return. |
+| `cStringInput`, `cStringReturn` | Use length-aware string storage. Opting in borrows UTF-8 pointers for one call. The return bound includes the NUL terminator. The native pointer must remain valid through decoding. |
+| `obfuscateSymbols`, `symbolSalt`, `symbolMap` | Inherit library symbol naming, empty salt, no report. `symbolMap(true)` writes `reports/jparser/ffm/FFMGlue.mapping.txt` under the builder output directory. `inheritSymbolNames()` clears the override. |
+| `downcallHelper`, `nativeUtils`, `logMethod` | Off. Enable manual downcalls, bounded memory copies or generation-time decision logging separately. |
+
+Use `removeDirectBuffer(method, parameter)`, `removeCStringInput(method, parameter)` and `removeCStringReturn(method)` to clear individual rules. A new value for an existing setting replaces its previous value. A method body marked `[-FFM;-NATIVE]` overrides the shared C++ implementation for FFM.
+
+The outer `shared` scope also accepts `nativeHelpers`, `manualOwnership`, `ownedString`, `javaChar`, `javaCharReturn`, `subPackage`, `finalClass` and `generationDebugListener`. Each is opt-in. An owned string transfers a separate allocation to the native receiver, which must free it with `delete[]`. After releasing ownership of a wrapper, invalidate it with `native_reset()` before external deletion. See the matching [TestLib Gradle](examples/TestLib/lib/builder/build.gradle.kts) and [plain Java](examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) examples.
+
 ## One app, multiple bindings
 
 [TestLib](examples/TestLib), [ManualLib](examples/ManualLib) and [SharedLib](examples/SharedLib) each run their own portable Java checks from `app/core`. Every launcher has one `build.gradle.kts`. The application chooses the entry point and compiler. Only library builders apply jParser. Desktop Java apps get the binding classes and the existing host classifier through an ordinary project dependency.
@@ -183,6 +228,20 @@ Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bin
 ./gradlew :examples:TestLib:app:platform:desktop:cpp:runJNativeStatic
 ./gradlew :examples:TestLib:app:platform:desktop:cpp:runJNativeShared
 ```
+
+### TestLib FFM variants and measurements
+
+The debug and release native classifiers use the same Java binding. Build each classifier once before launching it. The default TestLib project dependency selects release.
+
+```sh
+./gradlew :examples:TestLib:lib:builder:ffm_windows_x64_debug :examples:TestLib:lib:builder:ffm_windows_x64_release :examples:TestLib:lib:builder:jni_windows_x64_release
+./gradlew :examples:TestLib:app:platform:desktop:ffm:run -PffmVariant=debug
+./gradlew :examples:TestLib:app:platform:desktop:ffm:run
+./gradlew :examples:TestLib:app:platform:desktop:ffm:run --args="--benchmark all"
+./gradlew :examples:TestLib:app:platform:desktop:jni:run --args="--benchmark all"
+```
+
+To record compiler and flags alongside the measurements, set `TESTLIB_NATIVE_BUILD` to the build description. Each launcher writes a CSV under its own `build/benchmarks`. Times and Java allocations are per batch. An allocation value of `-1` means unavailable. Repeat `startup` in fresh processes. The other individual scenarios are `throughput`, `enum`, `fps`, `buffers`, `strings`, and `callbacks`. The manual `fps-interactive` loop runs separately.
 
 ### Browser
 

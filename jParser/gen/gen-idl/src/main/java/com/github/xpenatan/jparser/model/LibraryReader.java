@@ -55,6 +55,15 @@ public final class LibraryReader {
             binderInput = BinderInput.merge(file, bindings.sdkTypes(), prefixes);
         }
         var bases = BaseReader.read(root, root.resolve(definition.base()));
+        if (definition.settings() != null && !definition.settings().helpers().isEmpty()) {
+            var expanded = new java.util.ArrayList<>(idl);
+            for (String name : definition.settings().helpers()) {
+                if (references.containsKey(name) || name.equals(definition.facade()) || bases.methods().stream().anyMatch(b -> b.owner().equals(name)))
+                    throw new IllegalArgumentException("Native helper name already in use: " + name);
+                NativeHelper.parse(name).declare(expanded);
+            }
+            idl = expanded;
+        }
         var declarations = BindingDeclarations.merge(idl, bases.methods());
         if (declarations.isEmpty()) {
             throw new IllegalArgumentException(root + ": no binding declarations in the IDL or base Java sources");
@@ -71,10 +80,11 @@ public final class LibraryReader {
         validateDependencies(definition, references);
         var dependencies = List.copyOf(definition.dependencies());
         String fingerprint = RecipeIO.fingerprint(definition.abiMajor(), operations, dependencies);
+        if (definition.settings() != null) fingerprint = definition.settings().fingerprint(fingerprint);
         var recipe = new Recipe(Recipe.SCHEMA, definition.library(), definition.javaPackage(), definition.facade(),
                 definition.abiMajor(), definition.header(), operations, dependencies, fingerprint,
                 definition.webHost(), definition.webMain(), includes(definition.cHeader(), "C", bases.includes()),
-                includes(definition.header(), "CPP", bases.includes()), definition.obfuscateBindings(), prefixes, enumerations);
+                includes(definition.header(), "CPP", bases.includes()), definition.obfuscateBindings(), prefixes, enumerations, definition.settings());
         return new Bindings(recipe, binderInput);
     }
 

@@ -74,6 +74,15 @@ public final class LibraryBindings {
                         Files.writeString(input.resolve("check.cpp"), sdkHeader + includes + binder.cppAliases() + "#include \"binder.cpp\"\n");
                     }
                     generateOutputs(recipe, request.publication(), core, sources, temporary, stage);
+                    Path report = request.ffmMapping().toPath();
+                    if (request.writesFfmMapping()) {
+                        var rows = recipe.operations().stream().filter(op -> op.block("FFM","REMOVE") == null
+                                && com.github.xpenatan.jparser.generator.Sources.replacement(op, "FFM") == null)
+                                .map(op -> recipe.ffmSymbol(op) + " = " + recipe.ownerPackage(op.owner()) + "." + op.owner() + "#" + op.name() + op.descriptor())
+                                .sorted().toList();
+                        Files.createDirectories(report.getParent());
+                        Files.write(report, rows);
+                    } else Files.deleteIfExists(report);
                     for (var entry : request.roots().entrySet()) {
                         var backend = entry.getKey();
                         if (!sources.containsKey(backend) && new File(destination, "api/" + backend.getDirectory() + "-sources.sha256").isFile()) {

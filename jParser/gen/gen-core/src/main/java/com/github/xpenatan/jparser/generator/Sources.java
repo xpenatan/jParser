@@ -30,7 +30,7 @@ public final class Sources {
 
     /** Each platform supplies the public API classes and its existing launcher entry point. */
     public static void writePlatformApi(Recipe recipe, Path directory, String suffix) throws IOException {
-        JavaApiSource.writePlatform(recipe, directory);
+        JavaApiSource.writePlatform(recipe, directory, suffix.equals("Ffm"));
         String entry = recipe.prefix() + suffix;
         String open = suffix.equals("Web")
                 ? "    public static void open(java.util.function.Consumer<" + recipe.facade() + "> ready, java.util.function.Consumer<String> error) {\n"
@@ -73,6 +73,21 @@ public final class Sources {
 
     public static String prototype(Operation op, String symbol) {
         return op.wireResult().c + " " + symbol + "(" + op.cParams() + ")";
+    }
+
+    public static String ffmPrototype(Recipe recipe, Operation op) {
+        var policy = recipe.ffmCall(op);
+        var symbol = recipe.ffmSymbol(op);
+        if (policy == null || !policy.transfer()) return prototype(op, symbol);
+        var args = new java.util.ArrayList<String>();
+        for (var p : op.wireParameters()) {
+            if (policy.direct().contains(p.name())) {
+                args.add("uint8_t* " + p.name());
+                args.add("int32_t " + p.name() + "_size");
+            } else args.add((policy.strings().contains(p.name()) ? "const char*" : p.type().c) + " " + p.name());
+        }
+        return (policy.maxBytes() > 0 ? "const char*" : op.wireResult().c) + " " + symbol + "("
+                + (args.isEmpty() ? "void" : String.join(", ", args)) + ")";
     }
 
     public static String bridge(Operation op, String target) {

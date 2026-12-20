@@ -9,8 +9,13 @@ public final class TestLibApp {
     }
 
     public static boolean run() {
+        return run(null);
+    }
+
+    public static boolean run(Runnable platformChecks) {
         try {
             JParserLibraryLoader.load("testlib");
+            if (platformChecks != null) platformChecks.run();
         } catch (Throwable error) {
             return fail(error);
         }

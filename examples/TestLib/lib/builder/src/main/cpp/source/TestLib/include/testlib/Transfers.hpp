@@ -1,10 +1,36 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <stdexcept>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+class TextProbe {
+    inline static std::atomic<int32_t> live{0};
+    std::unique_ptr<char[]> owned;
+public:
+    TextProbe() { ++live; }
+    ~TextProbe() { --live; }
+    static int32_t liveTextProbes() { return live.load(); }
+    const char* echoText(const char* text) const { return text; }
+    void retain(char* text) { owned.reset(text); }
+    const char* retained() const { return owned ? owned.get() : ""; }
+    uint16_t codeUnit(uint16_t value) { return value; }
+};
+
 struct Transfers {
+    static void paintBytes(uint8_t* data, int32_t size) {
+        if (size < 3) throw std::out_of_range("three bytes required");
+        data[0] = 42;
+        data[size - 1] = 99;
+    }
+
+    static void paintBytes(std::vector<uint8_t>& data) {
+        paintBytes(data.data(), static_cast<int32_t>(data.size()));
+    }
+
     static std::string surround(const std::string& prefix, const std::string& text) {
         return prefix + text + prefix;
     }

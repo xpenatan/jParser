@@ -98,7 +98,7 @@ public final class JNativeGenerator implements BindingGenerator {
     private static String importType(NativeType type) {
         return switch (type) {
             case HANDLE -> "int64_t";
-            case BOOL, BYTE, SHORT -> "int32_t";
+            case BOOL, BYTE, CHAR, SHORT -> "int32_t";
             default -> type.c;
         };
     }

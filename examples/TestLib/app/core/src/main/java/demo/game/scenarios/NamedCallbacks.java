@@ -87,6 +87,15 @@ public final class NamedCallbacks {
         check(api.activeRegistrations() == before, "registration survived driver disposal");
     }
 
+    public static java.util.function.IntSupplier benchmark(TestLib api, TestDerived child) {
+        Receiver receiver = new Receiver(api, child);
+        return () -> {
+            int result = api.dispatch(receiver, child);
+            receiver.verifyCalls(3);
+            return result;
+        };
+    }
+
     private static final class Receiver implements CallbackClassImpl, CallbackClassManualImpl {
         private final TestLib api;
         private final long address;

@@ -36,7 +36,7 @@ final class IdlBindings {
         types = new IdlTypeResolver(file, library, references);
         for (var declaration : file.declarations()) {
             if (declaration instanceof IdlClass owner) {
-                validateAttributes(owner, Set.of("NoDelete", "Skip"), Set.of("JavaType", "JSImplementation", "Prefix"));
+                validateAttributes(owner, Set.of("NoDelete", "Skip"), Set.of("JavaType", "JSImplementation", "Prefix", "SubPackage"));
                 String prefix = owner.value("Prefix");
                 if (prefix != null) {
                     if (!prefix.matches("([A-Za-z_][A-Za-z_0-9]*::)+")) throw types.error(owner, "Invalid C++ Prefix " + prefix);

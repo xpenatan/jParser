@@ -28,8 +28,28 @@ public final class LibraryPlan {
 
     /** This is also the complete request passed to the Gradle generation task. */
     public record Bindings(File directory, LibraryDefinition definition, LibraryPublication publication, File core,
-                           Map<LibraryBackend, File> roots, Set<LibraryBackend> backends)
+                           Map<LibraryBackend, File> roots, Set<LibraryBackend> backends, File output)
             implements Serializable {
+        public Bindings(File directory, LibraryDefinition definition, LibraryPublication publication, File core,
+                        Map<LibraryBackend, File> roots, Set<LibraryBackend> backends) {
+            this(directory, definition, publication, core, roots, backends, new File(directory, "build"));
+        }
+
+        public File ffmMapping() { return new File(output, "reports/jparser/ffm/FFMGlue.mapping.txt"); }
+
+        public boolean writesFfmMapping() {
+            var settings = definition.settings();
+            return backends.contains(LibraryBackend.FFM) && settings != null && settings.symbolMap();
+        }
+
+        public boolean current(File generated) {
+            String name = definition.library();
+            return writesFfmMapping() == ffmMapping().isFile()
+                    && ModuleJavaSources.current(name, core, generated, "core")
+                    && sources().entrySet().stream().allMatch(entry ->
+                            ModuleJavaSources.current(name, entry.getValue(), generated, entry.getKey().getDirectory()));
+        }
+
         public Bindings {
             roots = Map.copyOf(roots);
             backends = Set.copyOf(backends);
@@ -152,7 +172,7 @@ public final class LibraryPlan {
         targets = selection == null ? List.of() : List.copyOf(selection.resolve());
         var adapters = EnumSet.noneOf(LibraryBackend.class);
         for (var target : targets) adapters.add(target.backend());
-        bindings = new Bindings(builder.getDirectory(), builder.definition(), builder.getPublication(), core, roots, adapters);
+        bindings = new Bindings(builder.getDirectory(), builder.definition(adapters.contains(LibraryBackend.FFM)), builder.getPublication(), core, roots, adapters, output);
         generated = new File(output, "generated/jparser");
         headers = builder.publicHeaders();
         projects = resolve(builder, output, host, selection);

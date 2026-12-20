@@ -10,6 +10,7 @@ import demo.game.scenarios.OperatorCalls;
 import demo.game.scenarios.InheritanceCalls;
 import demo.game.scenarios.ObjectCalls;
 import demo.game.scenarios.RawArrayCalls;
+import demo.game.scenarios.RuntimeCalls;
 import demo.game.scenarios.ScalarCalls;
 import demo.game.scenarios.TransferCalls;
 import demo.game.scenarios.TypedCallbacks;
@@ -17,6 +18,7 @@ import demo.testlib.TestLib;
 
 public final class Game {
     public static void verify(TestLib api) {
+        RuntimeCalls.verify(api);
         ScalarCalls.verify(api);
         TransferCalls.verify(api);
         ArrayCalls.verify(api);

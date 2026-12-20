@@ -1,3 +1,4 @@
+import com.github.xpenatan.jparser.builder.CriticalMode
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend
 
 plugins {
@@ -25,6 +26,22 @@ jParser {
         facadeName.set("TestLib")
         idlFile.set(file("src/main/cpp/TestLib.idl"))
         nativeHeader.set("testlib/TestLib.hpp")
+        nativeHelpers("NativeInt", "NativeFloat3", "NativeFloatArray", "NativeString")
+        manualOwnership("TextProbe")
+        javaChar("TextProbe.codeUnit(S)S", "value")
+        javaCharReturn("TextProbe.codeUnit(S)S")
+        ffm {
+            criticalMethodListener { method ->
+                if (method.key() == "ValueView.read()I") CriticalMode.ENABLE
+                else CriticalMode.INHERIT
+            }
+            downcallHelper(true)
+            nativeUtils(true)
+            symbolMap(true)
+            directBuffer("Transfers.paintBytes(Ljava/nio/ByteBuffer;)V", "data")
+            cStringInput("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", "text")
+            cStringReturn("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", 4096)
+        }
         prebuiltSdk(providers.gradleProperty("testlibEngine"), "testlib_engine")
 
         cmake("-DCMAKE_CXX_STANDARD=20")
@@ -65,6 +82,13 @@ jParser {
         linux {}
         macos {}
         android {}
+    }
+
+    ffm("debug") {
+        cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON")
+        windows {}
+        linux {}
+        macos {}
     }
 
     ffm("release") {

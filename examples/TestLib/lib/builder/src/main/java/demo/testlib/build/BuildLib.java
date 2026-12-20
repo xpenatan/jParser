@@ -1,6 +1,7 @@
 package demo.testlib.build;
 
 import com.github.xpenatan.jparser.builder.Builder;
+import com.github.xpenatan.jparser.builder.CriticalMode;
 import com.github.xpenatan.jparser.builder.LibraryArtifacts;
 import com.github.xpenatan.jparser.builder.NativeVariant;
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
@@ -47,6 +48,20 @@ public final class BuildLib {
         };
 
         library.shared(s -> {
+            s.nativeHelpers("NativeInt", "NativeFloat3", "NativeFloatArray", "NativeString");
+            s.manualOwnership("TextProbe");
+            s.javaChar("TextProbe.codeUnit(S)S", "value");
+            s.javaCharReturn("TextProbe.codeUnit(S)S");
+            s.ffm(f -> {
+                f.criticalMethodListener(method -> method.key().equals("ValueView.read()I")
+                        ? CriticalMode.ENABLE : CriticalMode.INHERIT);
+                f.downcallHelper(true);
+                f.nativeUtils(true);
+                f.symbolMap(true);
+                f.directBuffer("Transfers.paintBytes(Ljava/nio/ByteBuffer;)V", "data");
+                f.cStringInput("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", "text");
+                f.cStringReturn("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", 4096);
+            });
             s.facadeName("TestLib");
             s.idlFile(new File("src/main/cpp/TestLib.idl"));
             s.prebuiltSdk(engine, "testlib_engine");
@@ -89,6 +104,13 @@ public final class BuildLib {
             jni.linux();
             jni.macos();
             jni.android();
+        });
+
+        library.ffm("debug", ffm -> {
+            ffm.cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON");
+            ffm.windows();
+            ffm.linux();
+            ffm.macos();
         });
 
         library.ffm("release", ffm -> {

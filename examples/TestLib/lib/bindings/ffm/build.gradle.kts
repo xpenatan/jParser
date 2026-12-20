@@ -17,16 +17,20 @@ val desktop = when (System.getProperty("os.name").substringBefore(' ')) {
 val host = desktop.first
 val binary = desktop.second
 
-val desktopJar = tasks.register<Jar>("ffm_desktop_jar") {
-    archiveBaseName.set("testlib-ffm")
-    archiveClassifier.set(host)
-    from(provider {
-        val compile = builder.tasks.getByName("ffm_release_compile_shared")
-        compile.outputs.files.singleFile.resolve(binary)
-    })
-}
-
-tasks.jar { mustRunAfter(desktopJar) }
-configurations.runtimeElements {
-    outgoing.artifact(providers.provider { desktopJar.get().archiveFile.get().asFile })
+val selected = providers.gradleProperty("ffmVariant").getOrElse("release")
+val variants = listOf("debug", "release")
+require(selected in variants) { "Unknown ffmVariant $selected. Choose one of $variants" }
+for (variant in variants) {
+    val block = if (variant == "release") "ffm" else "ffm_$variant"
+    val desktopJar = tasks.register<Jar>("${block}_desktop_jar") {
+        archiveBaseName.set("testlib-ffm")
+        archiveClassifier.set(if (variant == "release") host else "$host-$variant")
+        from(provider { builder.tasks.getByName("ffm_${variant}_compile_shared").outputs.files.singleFile.resolve(binary) })
+    }
+    if (variant == selected) {
+        tasks.jar { mustRunAfter(desktopJar) }
+        configurations.runtimeElements {
+            outgoing.artifact(providers.provider { desktopJar.get().archiveFile.get().asFile })
+        }
+    }
 }

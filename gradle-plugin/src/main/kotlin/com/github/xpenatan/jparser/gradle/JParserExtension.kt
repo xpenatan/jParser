@@ -2,6 +2,7 @@ package com.github.xpenatan.jparser.gradle
 
 import com.github.xpenatan.jparser.model.LibraryDefinition
 import com.github.xpenatan.jparser.builder.Builder
+import com.github.xpenatan.jparser.builder.FfmBindingOptions
 import com.github.xpenatan.jparser.builder.NativeBuilds
 import com.github.xpenatan.jparser.builder.NativeBuildOptions
 import com.github.xpenatan.jparser.builder.LibraryTargets.WebOptions
@@ -76,9 +77,35 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
 
     /** Shared platform settings are inherited only by bindings that select that platform. */
     fun shared(configure: JParserExtension.() -> Unit) {
-        configureLibrary.add { shared {} }
+        val start = configureLibrary.size
         configure()
+        val actions = configureLibrary.subList(start, configureLibrary.size).toList()
+        configureLibrary.subList(start, configureLibrary.size).clear()
+        configureLibrary.add { shared { sdk -> actions.forEach { it(sdk) } } }
     }
+
+    /** Generation only. Defaults and listener resolution belong to the Java Builder. */
+    fun ffm(configure: @JParserDsl FfmBindingOptions.() -> Unit) {
+        configureLibrary.add { ffm(configure) }
+    }
+
+    fun generationDebugListener(enabled: Boolean) { configureLibrary.add { generationDebugListener(enabled) } }
+    fun finalClass(value: Boolean) { configureLibrary.add { finalClass(value) } }
+    fun finalClass(type: String, value: Boolean) { configureLibrary.add { finalClass(type, value) } }
+    fun removeFinalClass(type: String) { configureLibrary.add { removeFinalClass(type) } }
+    fun subPackage(type: String, path: String) { configureLibrary.add { subPackage(type, path) } }
+    fun removeSubPackage(type: String) { configureLibrary.add { removeSubPackage(type) } }
+    fun manualOwnership(type: String) { configureLibrary.add { manualOwnership(type) } }
+    fun removeManualOwnership(type: String) { configureLibrary.add { removeManualOwnership(type) } }
+    fun nativeHelpers(vararg types: String) { configureLibrary.add { nativeHelpers(*types) } }
+    fun removeNativeHelper(type: String) { configureLibrary.add { removeNativeHelper(type) } }
+    fun ownedString(key: String, parameter: String) { configureLibrary.add { ownedString(key, parameter) } }
+    fun removeOwnedString(key: String, parameter: String) { configureLibrary.add { removeOwnedString(key, parameter) } }
+    fun javaChar(key: String, parameter: String) { configureLibrary.add { javaChar(key, parameter) } }
+    fun removeJavaChar(key: String, parameter: String) { configureLibrary.add { removeJavaChar(key, parameter) } }
+    fun javaCharReturn(key: String) { configureLibrary.add { javaCharReturn(key) } }
+    fun removeJavaCharReturn(key: String) { configureLibrary.add { removeJavaCharReturn(key) } }
+
 
     fun windows(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { windows(configure) } }
     fun linux(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { linux(configure) } }

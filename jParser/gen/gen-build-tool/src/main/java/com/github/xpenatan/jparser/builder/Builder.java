@@ -116,7 +116,47 @@ public final class Builder {
         return targets;
     }
 
-    public Builder shared(Consumer<Builder> configure) { targets(); configure.accept(this); return this; }
+    private final BindingPolicy policy = new BindingPolicy();
+    private boolean sharing;
+
+    public Builder shared(Consumer<Builder> configure) {
+        targets();
+        boolean previous = sharing;
+        sharing = true;
+        try { configure.accept(this); } finally { sharing = previous; }
+        return this;
+    }
+
+    /** Shared FFM generation rules. No native build is selected. See {@link FfmBindingOptions}. */
+    public Builder ffm(Consumer<FfmBindingOptions> configure) {
+        if (!sharing) throw new IllegalArgumentException("Use shared { ffm { ... } } for generation or ffm(name) for a build");
+        if (policy.ffm == null) policy.ffm = new FfmBindingOptions();
+        configure.accept(policy.ffm);
+        return this;
+    }
+
+    /** Off by default. Enable only for a separate diagnostic generation. */
+    public Builder generationDebugListener(boolean enabled) { policy.trace = enabled; return this; }
+    /** By default generated leaf types are final. Base classes always remain extensible. */
+    public Builder finalClass(boolean value) { policy.finalClasses = value; return this; }
+    public Builder finalClass(String type, boolean value) { policy.overrides.put(type, value); return this; }
+    public Builder removeFinalClass(String type) { policy.overrides.remove(type); return this; }
+    public Builder subPackage(String type, String path) { policy.packages.put(type, path); return this; }
+    public Builder removeSubPackage(String type) { policy.packages.remove(type); return this; }
+    /** Generate explicit ownership controls for this native class. Disabled by default. */
+    public Builder manualOwnership(String type) { policy.ownership.add(type); return this; }
+    public Builder removeManualOwnership(String type) { policy.ownership.remove(type); return this; }
+    /** Select native helper classes by name. No helpers are generated implicitly. */
+    public Builder nativeHelpers(String... types) { policy.helpers.addAll(List.of(types)); return this; }
+    public Builder removeNativeHelper(String type) { policy.helpers.remove(type); return this; }
+    /** Transfer an independent new char[] copy. The receiver must delete[] it. Default is borrowed. */
+    public Builder ownedString(String key, String parameter) { FfmBindingOptions.add(policy.owned, key, parameter); return this; }
+    public Builder removeOwnedString(String key, String parameter) { FfmBindingOptions.remove(policy.owned, key, parameter); return this; }
+    /** Map one unsigned 16-bit code unit. Uses the original descriptor before mapping. */
+    public Builder javaChar(String key, String parameter) { FfmBindingOptions.add(policy.chars, key, parameter); return this; }
+    public Builder removeJavaChar(String key, String parameter) { FfmBindingOptions.remove(policy.chars, key, parameter); return this; }
+    public Builder javaCharReturn(String key) { policy.results.add(key); return this; }
+    public Builder removeJavaCharReturn(String key) { policy.results.remove(key); return this; }
     /** Shared windows options. Does not select this platform. */
     public Builder windows(Consumer<NativeBuildOptions> configure) {
         targets().platform("windows", configure);
@@ -452,11 +492,13 @@ public final class Builder {
         return this;
     }
 
-    public LibraryDefinition definition() {
+    public LibraryDefinition definition() { return definition(true); }
+
+    LibraryDefinition definition(boolean ffmSelected) {
         if (idl != null && !idl.isFile()) throw new IllegalArgumentException("IDL file does not exist: " + idl);
         var input = idl == null ? new File(directory, DEFAULT_CPP_PATH + "/" + name + ".idl") : idl;
-        return new LibraryDefinition(name, javaPackage, facade, major, header, input.isFile() ? relative(input) : null, relative(base),
-                symbols, methods, imports, dependencies, host, main, cHeader, javaTypes, obfuscateBindings);
+        return policy.resolve(directory, new LibraryDefinition(name, javaPackage, facade, major, header, input.isFile() ? relative(input) : null, relative(base),
+                symbols, methods, imports, dependencies, host, main, cHeader, javaTypes, obfuscateBindings), ffmSelected);
     }
 
     public Map<String, String> binaryFor(String platform, NativeVariant variant) {

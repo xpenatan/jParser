@@ -9,7 +9,25 @@ public record LibraryDefinition(String library, String javaPackage, String facad
                                 String header, String idl, String base, Map<String,String> symbols,
                                 Map<String,String> nativeMethods, List<Recipe.Ref> imports,
                                 List<Recipe.Dependency> dependencies, String webHost, boolean webMain, String cHeader,
-                                Map<String,String> javaTypes, boolean obfuscateBindings) implements Serializable {
+                                Map<String,String> javaTypes, boolean obfuscateBindings, GenerationSettings settings) implements Serializable {
+    public LibraryDefinition(String library, String javaPackage, String facade, int abiMajor, String header,
+                             String idl, String base, Map<String,String> symbols, Map<String,String> nativeMethods,
+                             List<Recipe.Ref> imports, List<Recipe.Dependency> dependencies, String webHost, boolean webMain,
+                             String cHeader, Map<String,String> javaTypes, boolean obfuscateBindings) {
+        this(library, javaPackage, facade, abiMajor, header, idl, base, symbols, nativeMethods, imports,
+                dependencies, webHost, webMain, cHeader, javaTypes, obfuscateBindings, null);
+    }
+
+    public LibraryDefinition readable() {
+        return new LibraryDefinition(library, javaPackage, facade, abiMajor, header, idl, base, symbols,
+                nativeMethods, imports, dependencies, webHost, webMain, cHeader, javaTypes, false, settings);
+    }
+
+    public LibraryDefinition withSettings(GenerationSettings value) {
+        return new LibraryDefinition(library, javaPackage, facade, abiMajor, header, idl, base, symbols,
+                nativeMethods, imports, dependencies, webHost, webMain, cHeader, javaTypes, obfuscateBindings, value);
+    }
+
     public LibraryDefinition(String library, String javaPackage, String facade, int abiMajor, String header,
                              String idl, String base, Map<String,String> symbols, Map<String,String> nativeMethods,
                              List<Recipe.Ref> imports, List<Recipe.Dependency> dependencies, String webHost, boolean webMain) {

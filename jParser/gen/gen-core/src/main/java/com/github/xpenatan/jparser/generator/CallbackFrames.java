@@ -137,9 +137,10 @@ final class CallbackFrames {
         write(javaFile(directory, r, cb.name()), declaration.append("}\n").toString());
         if (!platform) return;
         String frame = cb.frame();
-        var source = new StringBuilder(JavaApiSource.apiPackage(r, true)).append("final class ").append(frame).append(" implements IntListener {\n")
+        String access = r.splitPackages() ? "public " : "";
+        var source = new StringBuilder(JavaApiSource.apiPackage(r, true)).append(access).append("final class ").append(frame).append(" implements IntListener {\n")
                 .append("    private final ").append(cb.name()).append(" callback;\n\n")
-                .append("    ").append(frame).append("(").append(cb.name()).append(" callback) { this.callback = callback; }\n\n");
+                .append("    ").append(access).append(frame).append("(").append(cb.name()).append(" callback) { this.callback = callback; }\n\n");
         if (cb.methods().stream().anyMatch(CallbackFrames::borrows)) {
             source.append("    private static final class Scope implements ").append(r.lifetimeName())
                     .append(" {\n        boolean alive = true;\n        public boolean jParserAlive() { return alive; }\n    }\n\n");

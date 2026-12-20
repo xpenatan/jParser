@@ -69,6 +69,10 @@ public final class GeneratedBindings {
             return StaticJavaParser.parseMethodDeclaration(override.body()).getParameters().stream()
                     .map(parameter -> parameter.getTypeAsString()).toList();
         }
+        var call = recipe.ffmCall(operation);
+        if (target.name.equals("FFM") && call != null && call.transfer())
+            return operation.wireParameters().stream().map(p -> call.direct().contains(p.name()) ? "java.nio.ByteBuffer"
+                    : call.strings().contains(p.name()) ? "String" : p.type().java).toList();
         return operation.wireParameters().stream().map(p -> override == null ? target.wireType(p.type().java) : p.type().java).toList();
     }
 

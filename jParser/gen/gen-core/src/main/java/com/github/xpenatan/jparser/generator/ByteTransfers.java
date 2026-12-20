@@ -60,8 +60,12 @@ public final class ByteTransfers {
     }
 
     static String publicBody(Recipe r,Operation op, String owner) {
+        return publicBody(r, op, owner, false);
+    }
+
+    static String publicBody(Recipe r, Operation op, String owner, boolean ffm) {
         var scoped = op.parameters().stream().filter(Param::scoped).toList();
-        String call = callBody(r, op, owner);
+        String call = callBody(r, op, owner, ffm);
         if (scoped.isEmpty()) return call;
         var source = new StringBuilder();
         for (var p : scoped) source.append("long __jpScoped").append(p.name()).append(" = 0;\n");
@@ -80,8 +84,11 @@ public final class ByteTransfers {
         return source.append("}\n").toString();
     }
 
-    private static String callBody(Recipe r, Operation op, String owner) {
-        var input = op.parameters().stream().filter(p -> p.type().usesBytes()).toList();
+    private static String callBody(Recipe r, Operation op, String owner, boolean ffm) {
+        var policy = ffm ? r.ffmCall(op) : null;
+        var input = op.parameters().stream().filter(p -> p.type().usesBytes() && (policy == null || !policy.address(p.name()))).toList();
+        boolean cString = policy != null && policy.maxBytes() > 0;
+        boolean byteResult = op.result().usesBytes() && !cString;
         StringBuilder code = new StringBuilder();
         var arguments = new ArrayList<String>();
         for (var p : op.wireParameters()) arguments.add(p.name());
@@ -122,8 +129,8 @@ public final class ByteTransfers {
             }
             code.append("long __jp").append(p.name()).append(" = 0;\n");
         }
-        if (op.result().usesBytes()) code.append("long __jpResult = 0;\n");
-        boolean cleanup = !input.isEmpty() || op.result().usesBytes();
+        if (byteResult) code.append("long __jpResult = 0;\n");
+        boolean cleanup = !input.isEmpty() || byteResult;
         StringBuilder body = new StringBuilder();
         for (var p : input) {
             String bytes = p.name()+".getBytes(java.nio.charset.StandardCharsets.UTF_8)";
@@ -135,18 +142,25 @@ public final class ByteTransfers {
                     .append("for (int i = 0; i < ").append(bytes).append(".length; i++) ").append(bytes).append("[i] = ")
                     .append(p.name()).append(".get(").append(p.name()).append(".position()+i);\n");
             }
-            body.append("__jp").append(p.name()).append(" = "+r.bindingClass()+".copyBytesIn(").append(bytes).append(");\n")
-                .append("if (__jp").append(p.name()).append(" == 0) throw new IllegalStateException(\"Native byte allocation failed\");\n");
+            boolean owned = r.ownedString(op, p.name());
+            String space = owned ? "    " : "";
+            if (owned) {
+                body.append("if ("+p.name()+" != null) {\n")
+                    .append("    if ("+p.name()+".indexOf(0) >= 0) throw new IllegalArgumentException(\"NUL in owned string\");\n");
+            }
+            body.append(space).append("__jp").append(p.name()).append(" = "+r.bindingClass()+".copyBytesIn(").append(bytes).append(");\n")
+                .append(space).append("if (__jp").append(p.name()).append(" == 0) throw new IllegalStateException(\"Native byte allocation failed\");\n");
+            if (owned) body.append("}\n");
         }
         String call = ""+r.bindingClass()+"."+op.hook()+"("+String.join(", ",arguments)+")";
         if (op.kind()==Kind.CREATE) body.append("long __jpHandle = "+call+";\n");
         else if (op.status()) body.append("int __jpStatus = "+call+";\n");
-        else if (op.result().usesBytes()) body.append("__jpResult = "+call+";\nif (__jpResult == 0) throw new IllegalStateException(\"Native byte result failed\");\n");
+        else if (byteResult) body.append("__jpResult = "+call+";\nif (__jpResult == 0) throw new IllegalStateException(\"Native byte result failed\");\n");
         else if (op.result()==NativeType.REFERENCE) body.append("long __jpValue = "+call+";\n");
         else if (op.result()==NativeType.VOID) body.append(call+";\n");
         else body.append(op.result().java+" __jpValue = "+call+";\n");
         var errors = new ArrayList<String>();
-        if (r.usesExceptionSlot(op)) errors.add(""+r.bindingClass()+"."+r.exceptionStatus().hook()+"() != 0");
+        if (r.usesExceptionSlot(op) || ffm && op.block("FFM","NATIVE") != null) errors.add(""+r.bindingClass()+"."+r.exceptionStatus().hook()+"() != 0");
         if (op.status()) errors.add("__jpStatus != 0");
         if (!errors.isEmpty()) {
             String failed = String.join(" || ", errors);
@@ -162,8 +176,9 @@ public final class ByteTransfers {
             body.append(bytes+" = "+r.bindingClass()+".copyBytesOut(__jp"+p.name()+");\nif ("+bytes+".length != "+p.name()+".remaining()) throw new IllegalStateException(\"Native slice changed length\");\n")
                 .append("for (int i = 0; i < "+bytes+".length; i++) "+p.name()+".put("+p.name()+".position()+i, "+bytes+"[i]);\n");
         }
-        if (op.kind()==Kind.CREATE) body.append("return new "+owner+"(__jpHandle);\n");
+        if (op.kind()==Kind.CREATE) body.append(r.helper(owner) ? "return __jpHandle;\n" : "return new "+owner+"(__jpHandle);\n");
         else if (op.result()==NativeType.REFERENCE) body.append("return " + (op.reference().nullable() ? "__jpValue == 0 ? null : " : "") + "new "+op.javaResult()+"(__jpValue" + (op.reference().byValue() ? "" : ",this") + ");\n");
+        else if (cString) body.append("return __jpValue;\n");
         else if (op.result()==NativeType.STRING) body.append("return new String("+r.bindingClass()+".copyBytesOut(__jpResult), java.nio.charset.StandardCharsets.UTF_8);\n");
         else if (op.reference() != null && op.reference().isArray()) body.append("return JParserArrays.decode" + Recipe.title(op.reference().element().java) + "("+r.bindingClass()+".copyBytesOut(__jpResult));\n");
         else if (op.result()==NativeType.BUFFER) body.append("return java.nio.ByteBuffer.wrap("+r.bindingClass()+".copyBytesOut(__jpResult));\n");
@@ -171,7 +186,7 @@ public final class ByteTransfers {
         else if (op.result()!=NativeType.VOID) body.append("return __jpValue;\n");
         if (!cleanup) return body.toString();
         code.append("try {\n").append(indent(body.toString(),4)).append("} finally {\n");
-        if (op.result().usesBytes()) code.append("    if (__jpResult != 0) "+r.bindingClass()+".freeBytes(__jpResult);\n");
+        if (byteResult) code.append("    if (__jpResult != 0) "+r.bindingClass()+".freeBytes(__jpResult);\n");
         for (var p : input) code.append("    if (__jp"+p.name()+" != 0) "+r.bindingClass()+".freeBytes(__jp"+p.name()+");\n");
         return code.append("}\n").toString();
     }

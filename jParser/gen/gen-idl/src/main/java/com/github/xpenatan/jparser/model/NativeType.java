@@ -6,6 +6,7 @@ public enum NativeType {
     VOID("void", "void", "V", "void", null),
     BOOL("boolean", "uint8_t", "Z", "jboolean", "JAVA_BOOLEAN"),
     BYTE("byte", "int8_t", "B", "jbyte", "JAVA_BYTE"),
+    CHAR("char", "uint16_t", "C", "jchar", "JAVA_CHAR"),
     SHORT("short", "int16_t", "S", "jshort", "JAVA_SHORT"),
     INT("int", "int32_t", "I", "jint", "JAVA_INT"),
     LONG("long", "int64_t", "J", "jlong", "JAVA_LONG"),

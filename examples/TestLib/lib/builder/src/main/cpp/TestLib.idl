@@ -243,7 +243,19 @@ interface ScalarMethods {
     static double combine(byte small, short medium, long integer, long long wide, float fraction, double precision, boolean negate);
 };
 
+interface TextProbe {
+    void TextProbe();
+    static long liveTextProbes();
+    [Const] DOMString echoText([Const] DOMString text);
+    [Const, BindTo="echoText"] DOMString echoCopy([Const] DOMString text);
+    void retain(DOMString text); //[-OWNED_STRING=text]
+    [Const] DOMString retained();
+    unsigned short codeUnit(unsigned short value);
+};
+
 interface Transfers {
+    [BindTo="paintBytes"] static void paintCopy(/* @jparser MinBytes=3 */ [Ref] NativeBytes data);
+    static void paintBytes(/* @jparser MinBytes=3 */ [Ref] NativeBytes data);
     [Value] static NativeText surround([Ref] NativeText prefix, [Ref] NativeText text);
     static void reverseBytes([Ref] NativeBytes bytes);
     static void fill(/* @jparser MinBytes=3 */ [Ref] NativeBytes bytes);

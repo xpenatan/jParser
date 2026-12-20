@@ -79,7 +79,8 @@ final class PrimitiveArrays {
     }
 
     static void writeJava(Recipe recipe, Path dir) throws IOException {
-        var source = new StringBuilder(packageLine(recipe)).append("final class JParserArrays {\n    private JParserArrays() {}\n\n");
+        String access = recipe.splitPackages() ? "public " : "";
+        var source = new StringBuilder(packageLine(recipe)).append(access).append("final class JParserArrays {\n    private JParserArrays() {}\n\n");
         var types = new java.util.LinkedHashSet<NativeType>();
         var objects = new java.util.HashSet<String>();
         for (var array : recipe.arrayTypes()) {
@@ -132,7 +133,9 @@ final class PrimitiveArrays {
 
                     """.formatted(name, width, bits, cast, Recipe.title(name)));
         }
-        write(javaFile(dir, recipe, "JParserArrays"), source.append("}\n").toString());
+        String code = source.append("}\n").toString();
+        if (recipe.splitPackages()) code = code.replace("    static ", "    public static ");
+        write(javaFile(dir, recipe, "JParserArrays"), code);
     }
 
     private PrimitiveArrays() {}

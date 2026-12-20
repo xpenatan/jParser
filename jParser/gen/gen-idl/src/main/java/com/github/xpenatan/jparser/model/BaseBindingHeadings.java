@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 final class BaseBindingHeadings {
     private static final Pattern HEADER = Pattern.compile("\\[(-[A-Z_]+);(-[A-Z_]+)](.*)", Pattern.DOTALL);
     private static final Set<String> TARGETS = Set.of("JNI", "FFM", "TEAVM", "JNATIVE", "TEAVM_C");
-    private static final Set<String> LANGUAGES = Set.of("C", "CPP", "JS");
+    private static final Set<String> LANGUAGES = Set.of("C", "CPP", "JS", "FFM");
     private static final Set<String> COMMANDS = Set.of("NATIVE", "REPLACE", "REPLACE_BLOCK", "ADD", "ADD_RAW", "REMOVE");
     private static final Pattern INCLUDE_LINE = Pattern.compile("#\\h*include\\h*(" + Recipe.INCLUDE_OPERAND.pattern() + ")");
     private static final Pattern METHOD_INCLUDE = Pattern.compile("(?m)^\\h*#\\h*include\\b");
@@ -87,7 +87,9 @@ final class BaseBindingHeadings {
             if (headers.isEmpty()) throw error(line, "empty -" + target + ";-INCLUDE");
             return new Block(target, command, String.join("\n", headers), source, line);
         }
-        if (command.equals("NATIVE") && TARGETS.contains(target)) {
+        if (command.equals("NATIVE") && target.equals("FFM") && body.startsWith("extern "))
+            throw error(line, "FFM native blocks contain only the implementation body");
+        if (command.equals("NATIVE") && TARGETS.contains(target) && !target.equals("FFM")) {
             throw error(line, "use -C, -CPP or -JS for a native body instead of -" + target);
         }
         if (!(command.equals("NATIVE") ? LANGUAGES.contains(target) : TARGETS.contains(target)) || !COMMANDS.contains(command)) {

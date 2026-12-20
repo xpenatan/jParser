@@ -9,7 +9,28 @@ import javax.lang.model.SourceVersion;
 public record Recipe(int schema, String library, String javaPackage, String facade, int abiMajor,
                      String header, List<Operation> operations, List<Dependency> dependencies, String abiFingerprint,
                      String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes, boolean obfuscateBindings,
-                     Map<String, String> prefixes, List<Ref> enumerations) {
+                     Map<String, String> prefixes, List<Ref> enumerations, GenerationSettings settings) {
+    public GenerationSettings.Call ffmCall(Operation op) {
+        return settings == null ? null : settings.calls().get(op.key());
+    }
+
+    public String ffmSymbol(Operation op) {
+        var call = ffmCall(op);
+        return call == null ? op.ffmSymbol() : call.symbol();
+    }
+
+    public boolean ownedString(Operation op, String param) {
+        return settings != null && settings.ownedStrings().getOrDefault(op.key(), java.util.Set.of()).contains(param);
+    }
+
+    public Recipe(int schema, String library, String javaPackage, String facade, int abiMajor, String header,
+                  List<Operation> operations, List<Dependency> dependencies, String abiFingerprint,
+                  String webHost, boolean webMain, List<String> cIncludes, List<String> cppIncludes, boolean obfuscateBindings,
+                  Map<String,String> prefixes, List<Ref> enumerations) {
+        this(schema, library, javaPackage, facade, abiMajor, header, operations, dependencies, abiFingerprint,
+                webHost, webMain, cIncludes, cppIncludes, obfuscateBindings, prefixes, enumerations, null);
+    }
+
     public Recipe {
         prefixes = prefixes == null ? Map.of() : java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(prefixes));
         enumerations = enumerations == null ? List.of() : List.copyOf(enumerations);
@@ -266,6 +287,17 @@ public record Recipe(int schema, String library, String javaPackage, String faca
     }
 
     public String prefix() { return schema >= 5 && facade.equalsIgnoreCase(library) ? facade : title(library); }
+    public String ownerPackage(String name) {
+        var pkg = settings == null ? null : settings.packages().get(name);
+        return pkg == null ? javaPackage : javaPackage + "." + pkg;
+    }
+
+    public boolean helper(String owner) { return settings != null && settings.helpers().contains(owner); }
+
+    public boolean splitPackages() {
+        return settings != null && !settings.packages().isEmpty();
+    }
+
     public String lifetimeName() { return prefix() + "Lifetime"; }
     public String bindingPackage() {
         return obfuscateBindings ? "n.p" + RecipeIO.digest(javaPackage + "|" + library).substring(0, 16) : javaPackage + ".natives";
@@ -300,6 +332,10 @@ public record Recipe(int schema, String library, String javaPackage, String faca
             for (var method : callback.methods()) {
                 members += "\n" + callback.javaName() + (schema < 7 ? "" : "." + method.name()) + method.descriptor();
             }
+        }
+        if (settings != null) {
+            if (splitPackages()) members += "\npackages:" + settings.packages();
+            if (!settings.ownership().isEmpty()) members += "\nownership:" + settings.ownership();
         }
         return RecipeIO.digest(javaPackage+"."+facade+"\n"+members);
     }

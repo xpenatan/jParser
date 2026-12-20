@@ -42,7 +42,11 @@ final class IdlTypeResolver {
         for (var declaration : file.declarations()) {
             String name = declaration.name();
             if (!names.add(name)) throw error(declaration, "Duplicate declaration " + name);
-            String javaType = library.javaPackage() + "." + name;
+            String subpackage = library.settings() == null ? null : library.settings().packages().get(name);
+            if (subpackage == null) subpackage = declaration.value("SubPackage");
+            if (subpackage != null && !javax.lang.model.SourceVersion.isName(subpackage))
+                throw error(declaration, "Invalid SubPackage");
+            String javaType = library.javaPackage() + "." + (subpackage == null ? "" : subpackage + ".") + name;
             if (declaration instanceof IdlEnum enumeration) {
                 var values = enumeration.values().stream().map(IdlEnumValue::value).toList();
                 var constants = enumeration.values().stream().map(IdlEnumValue::javaName).toList();
@@ -51,11 +55,6 @@ final class IdlTypeResolver {
                 for (var value : enumeration.values()) {
                     if (!exports.add(value.name())) throw new IllegalArgumentException(file.source() + ":" + value.range().line() +
                             ": Overlapping Binder enum export " + value.name());
-                }
-                String subpackage = declaration.value("SubPackage");
-                if (subpackage != null) {
-                    if (!javax.lang.model.SourceVersion.isName(subpackage)) throw error(enumeration, "Invalid enum SubPackage");
-                    javaType = library.javaPackage() + "." + subpackage + "." + name;
                 }
                 if (references.putIfAbsent(name, new Ref(library.library(), javaType, name, values, false, null, constants)) != null)
                     throw error(enumeration, "Duplicate enum " + name);

@@ -24,16 +24,16 @@ public final class ApiClasses {
 
     private void verifyMethods() {
         String prefix = model.javaPackage().replace('.', '/') + "/";
-        long owners = model.operations().stream().filter(op -> op.kind() == Recipe.Kind.CREATE).map(Recipe.Operation::owner).distinct().count();
+        long owners = model.operations().stream().filter(op -> op.kind() == Recipe.Kind.CREATE && !model.helper(op.owner())).map(Recipe.Operation::owner).distinct().count();
         for (var callback : model.callbacks()) {
             for (var method : callback.methods()) check(callback.name(), method.name(), method.descriptor());
         }
         for (var op : model.operations().stream().flatMap(method -> method.publicForms().stream()).toList()) {
-            if (!op.exposed()) continue;
+            if (!op.exposed() || op.kind() == Recipe.Kind.CREATE && model.helper(op.owner())) continue;
             String signature = op.descriptor().replace("LIntListener;", "L" + prefix + "IntListener;");
             switch (op.kind()) {
                 case CREATE -> check(model.facade(), owners > 1 ? "create" + op.owner() : "create",
-                        signature.substring(0, signature.indexOf(')') + 1) + "L" + prefix + op.owner() + ";");
+                        signature.substring(0, signature.indexOf(')') + 1) + "L" + model.ownerPackage(op.owner()).replace('.', '/') + "/" + op.owner() + ";");
                 case STATIC -> check(model.facade(), op.name(), signature);
                 case INSTANCE -> check(op.owner(), op.name(), signature);
                 case DESTROY -> check(op.owner(), "close", "()V");
@@ -42,7 +42,7 @@ public final class ApiClasses {
     }
 
     private void check(String owner, String name, String descriptor) {
-        String type = model.javaPackage() + "." + owner;
+        String type = model.ownerPackage(owner) + "." + owner;
         var methods = signatures.computeIfAbsent(type, key -> {
             try {
                 var members = new HashSet<String>();

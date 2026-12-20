@@ -108,7 +108,9 @@ public final class RecipeIO {
             for (var b : op.blocks()) if (!digest(b.body()).equals(b.sha256()))
                 throw new IllegalArgumentException(source+": binding digest mismatch for "+op.key()+"/"+b.target()+"/"+b.command());
         }
-        if (!fingerprint(schema, value.abiMajor(), value.operations(),value.dependencies()).equals(value.abiFingerprint())) {
+        var expected = fingerprint(schema, value.abiMajor(), value.operations(), value.dependencies());
+        if (value.settings() != null) expected = value.settings().fingerprint(expected);
+        if (!expected.equals(value.abiFingerprint())) {
             throw new IllegalArgumentException("Native ABI fingerprint mismatch for " + value.library() + " in " + source);
         }
         return value;

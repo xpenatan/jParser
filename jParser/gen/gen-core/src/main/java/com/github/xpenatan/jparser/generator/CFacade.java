@@ -31,8 +31,17 @@ final class CFacade {
             cpp.append("#include <").append(r.header()).append(">\n");
         }
         r.prefixes().forEach((name, prefix) -> cpp.append("using ").append(name).append(" = ").append(prefix).append(name).append(";\n"));
+        if (r.settings() != null && !r.settings().helpers().isEmpty()) {
+            var path = r.library() + "/helpers.hpp";
+            write(root.resolve("include").resolve(path), HelperSource.cpp(r));
+            cpp.append("#include <" + path + ">\n");
+            for (var helper : r.settings().helpers()) cpp.append("using jp_" + r.library() + "_helpers::" + helper + ";\n");
+        }
         c.append('\n');
         cpp.append("#include <cstdint>\n#include <exception>\n#include <iterator>\n#include <stdexcept>\n");
+        if (r.settings() != null && !r.settings().ownedStrings().isEmpty()) {
+            cpp.append("#include <memory>\n#include <algorithm>\n");
+        }
         boolean hasC = false;
         StringBuilder checks = new StringBuilder();
         if (!r.dependencies().isEmpty()) cpp.append("#include <string_view>\n#include <cstdio>\n");
@@ -57,6 +66,8 @@ final class CFacade {
         header.append(macro+" "+prototype(status,status.symbol())+";\n");
         cpp.append("namespace { thread_local int32_t jp_error = 0; }\n")
                 .append("extern \"C\" "+prototype(status,status.symbol())+" { int32_t code = jp_error; jp_error = 0; return code; }\n\n");
+        if (r.operations().stream().anyMatch(op -> op.block("FFM", "NATIVE") != null))
+            cpp.append("void jp_" + r.library() + "_ffm_error(int code) { jp_error = code; }\n");
         if (r.usesBytes()) {
             header.append(ByteTransfers.header(r,macro));
             cpp.append(ByteTransfers.cpp(r));
@@ -69,9 +80,22 @@ final class CFacade {
             for (var callback : r.callbacks()) cpp.append(CallbackFrames.nativeFrame(callback));
         }
         for (var op : r.operations()) {
+            var policy = r.ffmCall(op);
+            if (policy != null && policy.alternate() && op.block("FFM","NATIVE") == null) {
+                var proto = Sources.ffmPrototype(r, op);
+                header.append(macro).append(" ").append(proto).append(";\n");
+                String ffmBody = policy.transfer() ? upstreamBody(r, op, policy)
+                        : returned(op.wireResult(), op.symbol() + "(" + op.args() + ")");
+                cpp.append("extern \"C\" ").append(proto).append(" {\n    jp_error = 0;\n    try {\n")
+                   .append(indent(ffmBody, 8)).append("    } catch (...) {\n        jp_error = 1; ")
+                   .append(op.wireResult()==NativeType.VOID ? "return;" : "return 0;").append("\n    }\n}\n");
+            }
             if (!mapped(op)) continue;
             String prototype = prototype(op,op.symbol());
-            header.append(macro).append(" ").append(prototype).append(";\n");
+            if (policy != null && policy.alternate() && !op.external()) {
+                header.append("#if defined(JP_FFM_ONLY)\n#if defined(__GNUC__)\n__attribute__((visibility(\"hidden\")))\n#endif\n#else\n")
+                      .append(macro).append("\n#endif\n").append(prototype).append(";\n");
+            } else header.append(macro).append(" ").append(prototype).append(";\n");
             var custom = op.compiledBody();
             if (op.external() && custom == null) continue;
             if (custom != null && custom.target().equals("C")) {
@@ -83,7 +107,7 @@ final class CFacade {
                 c.append(indent(body, 4)).append("}\n\n");
                 continue;
             }
-            String body = custom != null ? custom.body() : upstreamBody(op);
+            String body = custom != null ? custom.body() : upstreamBody(r, op, null);
             // Keep C++ exceptions behind the C ABI and let the caller retrieve this thread's failure.
             String failure = "jp_error = 1; " + (op.wireResult()==NativeType.VOID ? "return;" : op.status() ? "return -1;" : "return 0;");
             cpp.append("extern \"C\" ").append(prototype).append(" {\n    jp_error = 0;\n    try {\n").append(indent(body,8))
@@ -102,10 +126,20 @@ final class CFacade {
         exports.append("    ").append(status.symbol()).append("\n");
         if (r.usesBytes()) ByteTransfers.symbols(r).forEach(s -> exports.append("    ").append(s).append("\n"));
         if (r.usesListeners()) ListenerSupport.symbols(r).forEach(s -> exports.append("    ").append(s).append("\n"));
+        var ffmExports = new StringBuilder(exports);
         for (var op : r.operations()) {
             if (mapped(op)) exports.append("    ").append(op.symbol()).append("\n");
-            if (op.block("FFM","NATIVE") != null && (!mapped(op) || !op.ffmSymbol().equals(op.symbol())))
-                exports.append("    ").append(op.ffmSymbol()).append("\n");
+            if (mapped(op) || op.block("FFM", "NATIVE") != null)
+                ffmExports.append("    ").append(r.ffmSymbol(op)).append("\n");
+            if (op.block("FFM", "NATIVE") == null && !r.ffmSymbol(op).equals(op.symbol()))
+                exports.append("    ").append(r.ffmSymbol(op)).append("\n");
+        }
+        if (!ffmExports.toString().contentEquals(exports)) {
+            write(root.resolve("src").resolve(r.library()+"_ffm.def"),ffmExports.toString());
+            var combined = new StringBuilder(exports);
+            for (var op : r.operations()) if (op.block("FFM","NATIVE") != null)
+                combined.append("    ").append(r.ffmSymbol(op)).append("\n");
+            write(root.resolve("src").resolve(r.library()+"_combined.def"),combined.toString());
         }
         write(root.resolve("src").resolve(r.library()+".def"),exports.toString());
     }
@@ -122,11 +156,13 @@ final class CFacade {
         return String.join("\n", lines.subList(firstStatement, lines.size()));
     }
 
-    private static String upstreamBody(Operation op) {
+    private static String upstreamBody(Recipe recipe, Operation op, GenerationSettings.Call policy) {
         String object = "reinterpret_cast<" + op.owner() + "*>(static_cast<uintptr_t>(self))";
         var arguments = op.parameters().stream().map(p -> switch (p.type()) {
-            case STRING -> "jp_string("+p.name()+")";
+            case STRING -> recipe.ownedString(op, p.name()) ? "__owned_" + p.name() + ".release()"
+                    : policy != null && policy.strings().contains(p.name()) ? p.name() : "jp_string("+p.name()+")";
             case BUFFER -> {
+                if (policy != null && policy.direct().contains(p.name())) yield p.name() + ", " + p.name() + "_size";
                 if (p.reference() == null || !p.reference().isArray()) yield "jp_bytes(" + p.name() + ")";
                 String array = "__array_" + p.name();
                 if (!p.reference().rawArray()) yield array;
@@ -166,6 +202,7 @@ final class CFacade {
                 if (op.result()==NativeType.REFERENCE || op.result()==NativeType.POINTER) call = "reinterpret_cast<uintptr_t>("+call+")";
                 if (op.reference() != null && op.reference().isEnum()) call = "jp_enum_" + op.reference().cppType() + "::toWire(" + call + ")";
                 if (op.reference() != null && op.reference().isArray()) call = "jp_pack_array(" + call + ")";
+                else if (policy != null && policy.maxBytes() > 0) { /* borrowed const char* */ }
                 else if (op.result() == NativeType.STRING) call = "jp_save_string(" + call + ")";
                 else if (op.result().usesBytes()) call = "jp_save_bytes(" + call + ")";
                 String body = returned(op.wireResult(),call);
@@ -177,8 +214,22 @@ final class CFacade {
                 yield body;
             }
         };
-        if (arrays.isEmpty()) return resultBody;
+        var prepare = new StringBuilder();
+        for (var p : op.parameters()) {
+            if (recipe.ownedString(op, p.name())) {
+                prepare.append("""
+                        std::unique_ptr<char[]> __owned_@;
+                        if (@) {
+                            const auto& input = jp_bytes(@);
+                            __owned_@ = std::make_unique<char[]>(input.size() + 1);
+                            std::copy(input.begin(), input.end(), __owned_@.get());
+                        }
+                        """.replace("@", p.name()));
+            }
+        }
+        if (arrays.isEmpty()) return prepare + resultBody;
         var body = new StringBuilder();
+        body.append(prepare);
         for (var p : arrays) {
             var ref = p.reference();
             String type = ref.cppType();
@@ -196,6 +247,7 @@ final class CFacade {
         boolean returns = op.wireResult() != NativeType.VOID;
         if (returns) body.append("auto __result = ").append(resultBody.substring("return ".length()));
         else body.append(resultBody);
+        body.append(prepare);
         for (var p : arrays) {
             if (p.reference().inputOnly()) continue;
             String copy = p.reference().rawArray() && p.reference().cppType().equals("bool") ? "jp_copy_bools" : "jp_copy_array";
