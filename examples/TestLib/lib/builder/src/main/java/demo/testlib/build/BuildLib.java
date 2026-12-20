@@ -36,22 +36,13 @@ public final class BuildLib {
 
         String webGenerator = Builder.hostPlatform().startsWith("windows-") ? "MinGW Makefiles" : "Unix Makefiles";
 
-        String ndk = System.getenv("ANDROID_NDK_HOME");
-        String[] androidToolchain = ndk == null ? new String[0] : new String[] {
-                "-DCMAKE_TOOLCHAIN_FILE=" + ndk.replace('\\', '/') + "/build/cmake/android.toolchain.cmake"
-        };
-        String sdk = System.getenv("EMSDK");
-        String[] emscripten = sdk == null ? new String[0] : new String[] {
-                "-DCMAKE_TOOLCHAIN_FILE=" + sdk.replace('\\', '/') + "/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
-                "-DJP_WEBIDL_BINDER=" + sdk.replace('\\', '/') + "/upstream/emscripten/tools/webidl_binder.py",
-                "-DJP_WEBIDL_PYTHON=python"
-        };
-
         library.shared(s -> {
+            // Builder defaults to ABI 1, CMake 3.20 (C and CXX) and C++17.
             s.nativeHelpers("NativeInt", "NativeFloat3", "NativeFloatArray", "NativeString");
             s.manualOwnership("TextProbe");
             s.javaChar("TextProbe.codeUnit(S)S", "value");
             s.javaCharReturn("TextProbe.codeUnit(S)S");
+            // All FFM calls are ordinary by default. Both builds use the same selection.
             s.ffm(f -> {
                 f.criticalMethodListener(method -> method.key().equals("ValueView.read()I")
                         ? CriticalMode.ENABLE : CriticalMode.INHERIT);
@@ -63,42 +54,45 @@ public final class BuildLib {
                 f.cStringReturn("TextProbe.echoText(Ljava/lang/String;)Ljava/lang/String;", 4096);
             });
             s.facadeName("TestLib");
-            s.idlFile(new File("src/main/cpp/TestLib.idl"));
+            s.idlFile(new File("src/main/cpp/TestLib.idl")); // Default filename is testlib.idl.
             s.prebuiltSdk(engine, "testlib_engine");
-            s.cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON");
-            s.cmake("-DCMAKE_CXX_STANDARD=20");
-            s.cppSource(new File("src/main/cpp/source/TestLib"));
+            // TestLib needs C++20 for <=>. Use position-independent code for shared and combined libraries.
+            s.cmake("-DCMAKE_CXX_STANDARD=20", "-DCMAKE_CXX_STANDARD_REQUIRED=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON");
+            s.cppSource(new File("src/main/cpp/source/TestLib")); // Default source root is src/main/cpp.
             s.addCppSource(new File("src/main/cpp/source/extensions"));
             s.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
             s.cppExclude("**/benchmarks/**");
             s.cppFlags("-DTESTLIB_ENABLE_VALIDATION=1");
 
+            // Only needed to find the optional prebuilt testlib_engine_shared beside the binding.
             s.linux(t -> t.cmake("-DCMAKE_INSTALL_RPATH=$ORIGIN"));
             s.macos(t -> t.cmake("-DCMAKE_INSTALL_RPATH=@loader_path"));
             s.android(t -> {
                 t.architectures("arm64-v8a", "armeabi-v7a", "x86", "x86_64");
-                t.cmake(androidToolchain);
-                t.cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_ANDROID_ARCH_ABI=@ARCH@");
+                t.androidNdkToolchain(); // Uses ANDROID_NDK_HOME. The Builder has no default toolchain.
                 t.cmake("-G", "Ninja");
-                t.cmake("-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static");
+                // The NDK derives CMAKE_ANDROID_ARCH_ABI from ANDROID_ABI and defaults to c++_static.
+                t.cmake("-DANDROID_ABI=@ARCH@", "-DANDROID_PLATFORM=android-26");
             });
             s.web(t -> {
-                t.cmake(emscripten);
+                t.emscriptenToolchain(); // Uses EMSDK for both web targets.
+                t.webIdlBinder("python"); // Optional Emscripten compatibility check.
                 t.cmake("-G", webGenerator);
             });
         });
 
         library.jni("debug", jni -> {
-            jni.generateTask(true);
+            jni.generateTask(true); // Generation-only tasks are off by default.
+            // The name only labels the task. CMake chooses the build type unless set here.
             jni.cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON");
-            jni.windows();
-            jni.linux();
-            jni.macos();
-            jni.android();
+            jni.windows(); // Default x86_64
+            jni.linux();   // Default x86_64
+            jni.macos();   // Default x86_64 and aarch64
+            jni.android(); // Inherits the explicit ABIs from shared
         });
 
         library.jni("release", jni -> {
-            jni.primaryArtifact();
+            jni.primaryArtifact(); // By default the classifier includes the build name. Omit it here.
             jni.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON");
             jni.windows();
             jni.linux();
@@ -125,9 +119,7 @@ public final class BuildLib {
             cpp.primaryArtifact();
             cpp.generateTask(true);
             cpp.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON");
-            cpp.windows(t -> {
-                t.cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL");
-            });
+            cpp.windows(); // CMake defaults to MultiThreadedDLL for MSVC Release.
             cpp.linux();
             cpp.macos();
         });
@@ -136,10 +128,7 @@ public final class BuildLib {
             cpp.primaryArtifact();
             cpp.generateTask(true);
             cpp.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF");
-            cpp.windows(t -> {
-                t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM);
-                t.cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL");
-            });
+            cpp.windows(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
             cpp.linux(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
             cpp.macos(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
             cpp.android();

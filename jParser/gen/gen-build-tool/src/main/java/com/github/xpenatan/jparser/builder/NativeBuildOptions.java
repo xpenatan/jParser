@@ -34,6 +34,43 @@ public class NativeBuildOptions {
         return options;
     }
 
+    /**
+     * Opt in to the NDK toolchain at {@code ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake}.
+     * Sets only {@code CMAKE_TOOLCHAIN_FILE}. If the variable is unset, leaves the cache unchanged
+     * so other platforms can still be configured. Set {@code ANDROID_ABI} and the API level explicitly.
+     */
+    public void androidNdkToolchain() {
+        String ndk = System.getenv("ANDROID_NDK_HOME");
+        if (ndk != null && !ndk.isBlank()) {
+            put("CMAKE_TOOLCHAIN_FILE", new File(ndk, "build/cmake/android.toolchain.cmake").getPath().replace('\\', '/'));
+        }
+    }
+
+    /**
+     * Opt in to the Emscripten CMake toolchain under {@code EMSDK/upstream/emscripten}.
+     * Leaves the cache unchanged without {@code EMSDK}. The generator and WebIDL check are separate choices.
+     */
+    public void emscriptenToolchain() {
+        String sdk = System.getenv("EMSDK");
+        if (sdk != null && !sdk.isBlank()) {
+            put("CMAKE_TOOLCHAIN_FILE", new File(sdk, "upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")
+                    .getPath().replace('\\', '/'));
+        }
+    }
+
+    /**
+     * Enable the optional WebIDL check using {@code EMSDK/upstream/emscripten/tools/webidl_binder.py}
+     * and the given Python executable. Leaves both {@code JP_WEBIDL_*} entries unchanged without {@code EMSDK}.
+     */
+    public void webIdlBinder(String python) {
+        if (python.isBlank()) throw new IllegalArgumentException("Expected a Python executable");
+        String sdk = System.getenv("EMSDK");
+        if (sdk != null && !sdk.isBlank()) {
+            put("JP_WEBIDL_BINDER", new File(sdk, "upstream/emscripten/tools/webidl_binder.py").getPath().replace('\\', '/'));
+            put("JP_WEBIDL_PYTHON", python);
+        }
+    }
+
     /** Replace the complete {@link Builder#DEFAULT_CMAKE_HEADER} or call without arguments to omit it. */
     public void cmakeLists(String... lines) {
         project = String.join("\n", lines);

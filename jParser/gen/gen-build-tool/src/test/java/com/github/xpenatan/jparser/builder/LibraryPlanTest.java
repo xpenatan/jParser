@@ -289,6 +289,38 @@ class LibraryPlanTest {
     }
 
     @Test
+    void sdkPathsAreOptInAndCanBeOverriddenOrRemoved() {
+        var android = new NativeBuildOptions();
+        android.androidNdkToolchain();
+        String ndk = System.getenv("ANDROID_NDK_HOME");
+        if (ndk == null || ndk.isBlank()) {
+            assertTrue(android.cmake.isEmpty());
+        } else {
+            assertEquals(Map.of("CMAKE_TOOLCHAIN_FILE",
+                    Path.of(ndk, "build/cmake/android.toolchain.cmake").toString().replace('\\', '/')), android.cmake);
+        }
+        android.cmake("-DCMAKE_TOOLCHAIN_FILE=custom.cmake");
+        assertEquals(Map.of("CMAKE_TOOLCHAIN_FILE", "custom.cmake"), android.cmake);
+
+        var web = new NativeBuildOptions();
+        web.emscriptenToolchain();
+        assertFalse(web.cmake.containsKey("JP_WEBIDL_BINDER"));
+        assertThrows(IllegalArgumentException.class, () -> web.webIdlBinder(" "));
+        web.webIdlBinder("python3");
+        String sdk = System.getenv("EMSDK");
+        if (sdk == null || sdk.isBlank()) {
+            assertTrue(web.cmake.isEmpty());
+        } else {
+            String em = Path.of(sdk, "upstream/emscripten").toString().replace('\\', '/');
+            assertEquals(Map.of("CMAKE_TOOLCHAIN_FILE", em + "/cmake/Modules/Platform/Emscripten.cmake",
+                    "JP_WEBIDL_BINDER", em + "/tools/webidl_binder.py", "JP_WEBIDL_PYTHON", "python3"), web.cmake);
+        }
+        web.cmake("-U", "JP_WEBIDL_BINDER", "-U", "JP_WEBIDL_PYTHON");
+        assertFalse(web.cmake.containsKey("JP_WEBIDL_BINDER"));
+        assertFalse(web.cmake.containsKey("JP_WEBIDL_PYTHON"));
+    }
+
+    @Test
     void defaultHeaderAndStandardApplyWithoutAdditionalCompilerOrLinkerPolicy() throws Exception {
         var sdk = library().jni("debug", j -> { j.cmake("-DBUILD_SHARED_LIBS=ON"); j.android(LibraryPlanTest::android); })
                 .ffm("release", f -> { f.cmake("-DBUILD_SHARED_LIBS=ON"); desktop(f); })

@@ -98,40 +98,30 @@ var library = Builder.library(new File("."), "testlib", "demo.testlib", "testlib
 
 String webGenerator = Builder.hostPlatform().startsWith("windows-") ? "MinGW Makefiles" : "Unix Makefiles";
 
-String ndk = System.getenv("ANDROID_NDK_HOME");
-String[] androidToolchain = ndk == null ? new String[0] : new String[] {
-        "-DCMAKE_TOOLCHAIN_FILE=" + ndk.replace('\\', '/') + "/build/cmake/android.toolchain.cmake"
-};
-String sdk = System.getenv("EMSDK");
-String[] emscripten = sdk == null ? new String[0] : new String[] {
-        "-DCMAKE_TOOLCHAIN_FILE=" + sdk.replace('\\', '/') + "/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
-        "-DJP_WEBIDL_BINDER=" + sdk.replace('\\', '/') + "/upstream/emscripten/tools/webidl_binder.py",
-        "-DJP_WEBIDL_PYTHON=python"
-};
-
 library.shared(s -> {
     s.facadeName("TestLib");
     s.idlFile(new File("src/main/cpp/TestLib.idl"));
     s.prebuiltSdk(engine, "testlib_engine");
-    s.cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON");
-    s.cmake("-DCMAKE_CXX_STANDARD=20");
+    // The Builder defaults to C++17. TestLib needs C++20 for <=>.
+    s.cmake("-DCMAKE_CXX_STANDARD=20", "-DCMAKE_CXX_STANDARD_REQUIRED=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON");
     s.cppSource(new File("src/main/cpp/source/TestLib"));
     s.addCppSource(new File("src/main/cpp/source/extensions"));
     s.cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc");
     s.cppExclude("**/benchmarks/**");
     s.cppFlags("-DTESTLIB_ENABLE_VALIDATION=1");
 
+    // Find the optional prebuilt engine beside the binding.
     s.linux(t -> t.cmake("-DCMAKE_INSTALL_RPATH=$ORIGIN"));
     s.macos(t -> t.cmake("-DCMAKE_INSTALL_RPATH=@loader_path"));
     s.android(t -> {
         t.architectures("arm64-v8a", "armeabi-v7a", "x86", "x86_64");
-        t.cmake(androidToolchain);
-        t.cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_ANDROID_ARCH_ABI=@ARCH@");
+        t.androidNdkToolchain();
         t.cmake("-G", "Ninja");
-        t.cmake("-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static");
+        t.cmake("-DANDROID_ABI=@ARCH@", "-DANDROID_PLATFORM=android-26");
     });
     s.web(t -> {
-        t.cmake(emscripten);
+        t.emscriptenToolchain();
+        t.webIdlBinder("python"); // Optional compatibility check.
         t.cmake("-G", webGenerator);
     });
 });
@@ -166,9 +156,7 @@ library.cpp("release_shared", cpp -> {
     cpp.primaryArtifact();
     cpp.generateTask(true);
     cpp.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON");
-    cpp.windows(t -> {
-        t.cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL");
-    });
+    cpp.windows();
     cpp.linux();
     cpp.macos();
 });
@@ -177,10 +165,7 @@ library.cpp("release_static", cpp -> {
     cpp.primaryArtifact();
     cpp.generateTask(true);
     cpp.cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF");
-    cpp.windows(t -> {
-        t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM);
-        t.cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL");
-    });
+    cpp.windows(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
     cpp.linux(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
     cpp.macos(t -> t.includeBridge(LibraryBackend.JNI, LibraryBackend.FFM));
     cpp.android();
@@ -487,21 +472,10 @@ plugins {
     id("com.github.xpenatan.jParser")
 }
 
-val androidToolchain = System.getenv("ANDROID_NDK_HOME")?.replace('\\', '/')?.let {
-    arrayOf("-DCMAKE_TOOLCHAIN_FILE=$it/build/cmake/android.toolchain.cmake")
-} ?: emptyArray()
-val emscripten = System.getenv("EMSDK")?.replace('\\', '/')?.let {
-    arrayOf(
-        "-DCMAKE_TOOLCHAIN_FILE=$it/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
-        "-DJP_WEBIDL_BINDER=$it/upstream/emscripten/tools/webidl_binder.py",
-        "-DJP_WEBIDL_PYTHON=python"
-    )
-} ?: emptyArray()
 val webGenerator = if (System.getProperty("os.name").startsWith("Windows")) "MinGW Makefiles" else "Unix Makefiles"
 
 jParser {
     shared {
-        cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON")
         mavenGroup.set("example.testlib")
         libName.set("testlib")
         packageName.set("demo.testlib")
@@ -510,24 +484,26 @@ jParser {
         nativeHeader.set("testlib/TestLib.hpp")
         prebuiltSdk(providers.gradleProperty("testlibEngine"), "testlib_engine")
 
-        cmake("-DCMAKE_CXX_STANDARD=20")
+        // The Builder defaults to C++17. TestLib needs C++20 for <=>.
+        cmake("-DCMAKE_CXX_STANDARD=20", "-DCMAKE_CXX_STANDARD_REQUIRED=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
         cppSourcePath("src/main/cpp/source/TestLib")
         addCppSource("src/main/cpp/source/extensions")
         cppInclude("src/**", "validation/**/*.cpp", "validation/**/*.cc")
         cppExclude("**/benchmarks/**")
         cppFlags("-DTESTLIB_ENABLE_VALIDATION=1")
 
+        // Find the optional prebuilt engine beside the binding.
         linux { cmake("-DCMAKE_INSTALL_RPATH=\$ORIGIN") }
         macos { cmake("-DCMAKE_INSTALL_RPATH=@loader_path") }
         android {
             architectures("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-            cmake(*androidToolchain)
-            cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_ANDROID_ARCH_ABI=@ARCH@")
+            androidNdkToolchain()
             cmake("-G", "Ninja")
-            cmake("-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static")
+            cmake("-DANDROID_ABI=@ARCH@", "-DANDROID_PLATFORM=android-26")
         }
         web {
-            cmake(*emscripten)
+            emscriptenToolchain()
+            webIdlBinder("python") // Optional compatibility check.
             cmake("-G", webGenerator)
         }
     }
@@ -562,9 +538,7 @@ jParser {
         primaryArtifact()
         generateTask(true)
         cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
-        windows {
-            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
-        }
+        windows {}
         linux {}
         macos {}
     }
@@ -573,10 +547,7 @@ jParser {
         primaryArtifact()
         generateTask(true)
         cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF")
-        windows {
-            includeBridge(LibraryBackend.JNI, LibraryBackend.FFM)
-            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
-        }
+        windows { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
         linux { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
         macos { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
         android {}
@@ -648,7 +619,19 @@ library.jni("release", jni -> {
 
 Windows receives C++20 without `TRACE`. Linux receives C++20 and `TRACE=OFF`. Use `clearCmake()` to remove inherited cache entries and the generator, then provide any required linkage again. The header and compiler flags are independent. The Builder passes `-U` to CMake for removed cache keys. Use a fresh CMake build directory when switching generators.
 
-Set `ANDROID_NDK_HOME` for Android. Activate the Emscripten SDK for web builds. The example passes its toolchain file and enables a separate WebIDL compatibility check with `JP_WEBIDL_BINDER` and `JP_WEBIDL_PYTHON`. A C++ static SDK includes extra adapters only when requested through `includeBridge` and the corresponding binding is configured. The desktop examples request JNI bridge source and compiled FFM glue for combined loading. CMake cache entries accept external `-D` overrides when configuring an exported project. Keep linkage consistent with its classifier.
+The Builder leaves `CMAKE_TOOLCHAIN_FILE` unset by default. Java and Gradle share these opt-in [SDK helpers](../jParser/gen/gen-build-tool/src/main/java/com/github/xpenatan/jparser/builder/NativeBuildOptions.java).
+
+| Call | CMake setting |
+| --- | --- |
+| `androidNdkToolchain()` | `CMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake` |
+| `emscriptenToolchain()` | `CMAKE_TOOLCHAIN_FILE=$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake` |
+| `webIdlBinder("python")` | `JP_WEBIDL_BINDER=$EMSDK/upstream/emscripten/tools/webidl_binder.py` and `JP_WEBIDL_PYTHON=python` |
+
+When the corresponding environment variable is missing, these calls leave the settings unchanged so desktop builds still work. For a cross-build, set the SDK variable or supply your own toolchain with `cmake("-DCMAKE_TOOLCHAIN_FILE=/path/to/custom.cmake")`. The Android examples pass the selected ABI through `ANDROID_ABI=@ARCH@` and target API 26. The NDK derives `CMAKE_ANDROID_ARCH_ABI` and defaults to `c++_static`.
+
+CMake leaves the install RPATH empty by default. The SharedLib reader and writer use `$ORIGIN` on Linux and `@loader_path` on macOS to locate `corelib` beside the installed binding. TestLib uses them for its optional prebuilt engine. Omit both settings for a self-contained library.
+
+A C++ static SDK includes extra adapters only when requested through `includeBridge` and the corresponding binding is configured. The desktop examples request JNI bridge source and compiled FFM glue for combined loading. CMake cache entries accept external `-D` overrides when configuring an exported project. Keep linkage consistent with its classifier.
 
 
 | Scope | Enabled by TestLib |
@@ -672,7 +655,7 @@ jni("fastMath") {
     windows { architectures("x86_64") }
     android {
         architectures("arm64-v8a")
-        cmake(*androidToolchain)
+        androidNdkToolchain()
         cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_BUILD_TYPE=RelWithDebInfo")
     }
 }
@@ -686,7 +669,7 @@ library.jni("fastMath", jni -> {
     jni.windows(o -> o.architectures("x86_64"));
     jni.android(options -> {
         options.architectures("arm64-v8a");
-        options.cmake(androidToolchain);
+        options.androidNdkToolchain();
         options.cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_BUILD_TYPE=RelWithDebInfo");
     });
 });

@@ -4,52 +4,49 @@ plugins {
     id("com.github.xpenatan.jParser")
 }
 
-val androidToolchain = System.getenv("ANDROID_NDK_HOME")?.replace('\\', '/')?.let {
-    arrayOf("-DCMAKE_TOOLCHAIN_FILE=$it/build/cmake/android.toolchain.cmake")
-} ?: emptyArray()
-val emscripten = System.getenv("EMSDK")?.replace('\\', '/')?.let {
-    arrayOf("-DCMAKE_TOOLCHAIN_FILE=$it/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")
-} ?: emptyArray()
 val webGenerator = if (System.getProperty("os.name").startsWith("Windows")) "MinGW Makefiles" else "Unix Makefiles"
 
 jParser {
     shared {
-        cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON")
+        // Builder defaults to ABI 1, CMake 3.20 (C and CXX) and C++17.
         mavenGroup.set("example.manual")
         libName.set("manual")
-        cppSourcePath("src/main/cpp/source/ManualLib")
+        cppSourcePath("src/main/cpp/source/ManualLib") // Default source root is src/main/cpp.
         packageName.set("demo.manual")
         nativeHeader.set("math/math.h")
         facadeName.set("MathLibrary")
         bindSymbol("ManualMath.internal_native_echoBits(J)J", "jp_manual_v1_echo_bits")
         bindSymbol("ManualMath.packedVersion()I", "jp_manual_v1_packed_version")
 
-        linux { cmake("-DCMAKE_INSTALL_RPATH=\$ORIGIN") }
-        macos { cmake("-DCMAKE_INSTALL_RPATH=@loader_path") }
+        // Require C++17 and compile position-independent code for shared and combined libraries.
+        cmake("-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD_REQUIRED=ON")
+
         android {
             architectures("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
-            cmake(*androidToolchain)
-            cmake("-DANDROID_ABI=@ARCH@", "-DCMAKE_ANDROID_ARCH_ABI=@ARCH@")
+            androidNdkToolchain() // Uses ANDROID_NDK_HOME. The Builder has no default toolchain.
             cmake("-G", "Ninja")
-            cmake("-DANDROID_PLATFORM=android-26", "-DANDROID_STL=c++_static")
+            // The NDK derives CMAKE_ANDROID_ARCH_ABI from ANDROID_ABI and defaults to c++_static.
+            cmake("-DANDROID_ABI=@ARCH@", "-DANDROID_PLATFORM=android-26")
         }
+
         web {
-            cmake(*emscripten)
+            emscriptenToolchain() // Uses EMSDK for both web targets.
             cmake("-G", webGenerator)
         }
     }
 
     jni("debug") {
-        generateTask(true)
+        generateTask(true) // Generation-only tasks are off by default.
+        // The name only labels the task. CMake chooses the build type unless set here.
         cmake("-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_SHARED_LIBS=ON")
-        windows {}
-        linux {}
-        macos {}
-        android {}
+        windows {} // Default x86_64
+        linux {}   // Default x86_64
+        macos {}   // Default x86_64 and aarch64
+        android {} // Inherits the explicit ABIs from shared
     }
 
     jni("release") {
-        primaryArtifact()
+        primaryArtifact() // By default the classifier includes the build name. Omit it here.
         cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
         windows {}
         linux {}
@@ -69,9 +66,7 @@ jParser {
         primaryArtifact()
         generateTask(true)
         cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=ON")
-        windows {
-            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
-        }
+        windows {} // CMake defaults to MultiThreadedDLL for MSVC Release.
         linux {}
         macos {}
     }
@@ -80,10 +75,7 @@ jParser {
         primaryArtifact()
         generateTask(true)
         cmake("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF")
-        windows {
-            includeBridge(LibraryBackend.JNI, LibraryBackend.FFM)
-            cmake("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL")
-        }
+        windows { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
         linux { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
         macos { includeBridge(LibraryBackend.JNI, LibraryBackend.FFM) }
         android {}

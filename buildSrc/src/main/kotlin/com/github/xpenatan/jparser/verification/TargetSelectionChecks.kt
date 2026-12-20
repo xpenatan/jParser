@@ -96,8 +96,8 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
             verify("only-ffm", "ffm", "ffm(\"release\") { primaryArtifact(); cmake(\"-DBUILD_SHARED_LIBS=ON\"); $os { architectures(\"$arch\") } }", LibraryTask.desktopName("ffm", "release"))
             check(handwritten.readText().contains("class User"))
             check(bindings.resolve("jni/build/libs").listFiles().orEmpty().none { it.name.startsWith("manual-jni-0.1.0-$os-") })
-            verify("only-web", "web", "web(\"release\") { primaryArtifact(); cmake(*emscripten); cmake(\"-G\", webGenerator); linkerFlags(\"--no-entry\", \"-sMODULARIZE=1\", \"-sEXPORTED_FUNCTIONS=@JP_WEB_EXPORTS@\") }", "web_wasm_release")
-            verify("only-cpp-web", "cpp", "cpp(\"release_static\") { primaryArtifact(); cmake(\"-DBUILD_SHARED_LIBS=OFF\"); web { cmake(*emscripten); cmake(\"-G\", webGenerator) } }", "cpp_web_release_static")
+            verify("only-web", "web", "web(\"release\") { primaryArtifact(); linkerFlags(\"--no-entry\", \"-sMODULARIZE=1\", \"-sEXPORTED_FUNCTIONS=@JP_WEB_EXPORTS@\") }", "web_wasm_release")
+            verify("only-cpp-web", "cpp", "cpp(\"release_static\") { primaryArtifact(); cmake(\"-DBUILD_SHARED_LIBS=OFF\"); web {} }", "cpp_web_release_static")
             val cpp = bindings.resolve("cpp/build/libs/manual-cpp-0.1.0-web-static.jar")
             JarFile(cpp).use { jar ->
                 for (entry in listOf("lib/libmanual.a", "link-options.txt", "include/math/math.h", "META-INF/jparser/recipes/manual.json"))

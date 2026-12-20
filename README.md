@@ -16,7 +16,7 @@ jParser {
         idlFile.set(file("src/main/cpp/TestLib.idl"))
         nativeHeader.set("testlib/TestLib.hpp")
         cppSourcePath("src/main/cpp/source/TestLib")
-        cmake("-DCMAKE_CXX_STANDARD=20")
+        cmake("-DCMAKE_CXX_STANDARD=20") // Builder default is 17. TestLib uses <=>.
     }
 
     jni("release") {
@@ -64,6 +64,11 @@ The Gradle DSL forwards your settings to the [Java Builder](jParser/gen/gen-buil
 | Windows and Linux | x86_64 | `linux { architectures("aarch64") }` |
 | macOS | x86_64 and aarch64 | `macos { architectures("aarch64") }` |
 | Android and iOS | Explicit architectures required | `android { architectures("arm64-v8a") }` |
+| Toolchain | Unset | `android { androidNdkToolchain() }` or `web { emscriptenToolchain() }` |
+| WebIDL Binder check | Off | `web { webIdlBinder("python") }` |
+| Install RPATH | Empty in CMake | `linux { cmake("-DCMAKE_INSTALL_RPATH=\$ORIGIN") }` or `macos { cmake("-DCMAKE_INSTALL_RPATH=@loader_path") }` |
+
+The [SDK helpers](docs/architecture.md#native-build-settings) use `ANDROID_NDK_HOME` and `EMSDK` when set. Add an install RPATH only when a library needs to find another shared library beside it, as in the [SharedLib writer](examples/SharedLib/libB/builder/build.gradle.kts).
 
 ```kotlin
 shared {
