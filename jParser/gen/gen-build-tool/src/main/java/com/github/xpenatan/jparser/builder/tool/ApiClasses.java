@@ -28,7 +28,7 @@ public final class ApiClasses {
         if (model.schema() >= 8) check(model.facade(), "memory", "()Lcom/github/xpenatan/jparser/api/NativeMemory;");
         long owners = model.operations().stream().filter(op -> op.kind() == Recipe.Kind.CREATE).map(Recipe.Operation::owner).distinct().count();
         for (var callback : model.callbacks()) {
-            for (var method : callback.methods()) check(callback.name(), method.name(), method.descriptor());
+            for (var method : callback.methods()) check(callback.name(), model.callbackMethodName(method), method.descriptor());
         }
         for (var op : model.operations().stream().flatMap(method -> method.publicForms().stream()).toList()) {
             if (!op.exposed()) continue;

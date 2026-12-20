@@ -1,5 +1,6 @@
 package com.github.xpenatan.jparser.builder;
 
+import com.github.xpenatan.jparser.idl.IDLRenaming;
 import com.github.xpenatan.jparser.model.*;
 import com.github.xpenatan.jparser.idl.IdlParser;
 import java.io.*;
@@ -8,6 +9,7 @@ import java.util.*;
 
 /** Mutable SDK input. Resolve all callbacks to data before handing a plan to Gradle. */
 final class BindingPolicy {
+    IDLRenaming renaming;
     FfmBindingOptions ffm;
     boolean trace;
     Boolean finalClasses;
@@ -24,17 +26,25 @@ final class BindingPolicy {
         try {
             String idl = base.idl() == null ? "" : Files.readString(directory.toPath().resolve(base.idl()));
             boolean annotated = idl.contains("OWNED_STRING");
-            if (opts == null && !annotated && !trace && finalClasses == null && overrides.isEmpty()
+            if (renaming == null && opts == null && !annotated && !trace && finalClasses == null && overrides.isEmpty()
                     && placement.isEmpty() && ownership.isEmpty() && transfers.isEmpty()
                     && chars.isEmpty() && results.isEmpty() && !idl.contains("SubPackage")
                     && !idl.contains("-BUFFER=") && !idl.contains("-INVALIDATE_BUFFERS")) return base;
             var file = base.idl() == null ? null : IdlParser.parse(base.idl(), idl);
+            var methodNames = new TreeMap<String,String>();
             if (file != null) for (var type : file.classes()) {
+                if (renaming != null && !type.has("Skip")) for (var method : type.methods()) {
+                    if (method.has("Skip") || method.has("OwnedFactory")) continue;
+                    String name = Objects.requireNonNullElse(method.value("JavaName"), method.name());
+                    String javaName = renaming.getIDLMethodName(name.replaceFirst("__[0-9]+$", ""));
+                    Recipe.identifier(javaName, file.source() + ":" + method.range().line());
+                    if (!name.equals(javaName)) methodNames.put(name, javaName);
+                }
                 if (type.has("SubPackage")) placement.putIfAbsent(type.name(), type.value("SubPackage"));
             }
             for (var pkg : placement.values()) if (!javax.lang.model.SourceVersion.isName(pkg))
                 throw new IllegalArgumentException("Invalid subpackage " + pkg);
-            var settings = settings(opts, Map.of(), placement, transfers);
+            var settings = settings(opts, Map.of(), placement, transfers, methodNames);
             var model = LibraryReader.readBindings(directory.toPath(), base.withSettings(settings), file).recipe();
             if (annotated) {
                 var lines = idl.lines().toList();
@@ -86,21 +96,22 @@ final class BindingPolicy {
                         FfmBindingOptions.add(transfers, sibling.key(), param);
                 }
             }
-            settings = settings(opts, Map.of(), placement, transfers);
+            settings = settings(opts, Map.of(), placement, transfers, methodNames);
             if (opts == null) return base.withSettings(settings);
             var plain = base.obfuscateBindings()
                     ? LibraryReader.readBindings(directory.toPath(), base.readable().withSettings(settings), file).recipe()
                     : model;
-            return base.withSettings(settings(opts, opts.resolve(model, plain, settings), placement, transfers));
+            return base.withSettings(settings(opts, opts.resolve(model, plain, settings), placement, transfers, methodNames));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
     private GenerationSettings settings(FfmBindingOptions opts, Map<String,GenerationSettings.Call> calls,
-                                        Map<String,String> placement, Map<String,Set<String>> transfers) {
+                                        Map<String,String> placement, Map<String,Set<String>> transfers,
+                                        Map<String,String> methodNames) {
         return new GenerationSettings(calls, opts != null && opts.log, opts != null && opts.map,
                 opts != null && opts.helper, opts != null && opts.utils, trace, finalClasses, overrides,
-                placement, ownership, transfers, chars, results);
+                placement, ownership, transfers, chars, results, methodNames);
     }
 }

@@ -1,5 +1,6 @@
 package demo.game;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.TestLib;
 import demo.testlib.NativeUtils;
 import demo.testlib.FFMDowncallHelper;
@@ -56,7 +57,7 @@ public final class FfmMain {
             try {
                 api.paintBytes(invalid);
                 throw new AssertionError("Invalid direct buffer accepted");
-            } catch (IllegalArgumentException expected) {
+            } catch (JParserException expected) {
                 // Only a writable direct slice with at least three bytes is valid.
             }
         }
@@ -74,14 +75,17 @@ public final class FfmMain {
                 // MemorySegment checks the full range.
             }
         }
-        try (var text = api.createTextProbe()) {
+        var text = api.createTextProbe();
+        try {
             if (text.echoText(null) != null || !"é".equals(text.echoText("é"))) throw new AssertionError("C string");
             try {
                 text.echoText("a\0b");
                 throw new AssertionError("Embedded NUL accepted");
-            } catch (IllegalArgumentException expected) {
+            } catch (JParserException expected) {
                 // Embedded NUL is not a C string.
             }
+        } finally {
+            text.dispose();
         }
     }
 }

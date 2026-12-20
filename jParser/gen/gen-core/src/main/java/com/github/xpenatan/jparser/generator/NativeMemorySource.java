@@ -66,8 +66,8 @@ final class NativeMemorySource {
             return p.name();
         }).collect(Collectors.joining(", "));
         source.append("    public " + op.javaResult() + " " + op.name() + "(" + args + ") {\n");
-        String body = "try (var __lease = " + pointer + ".borrow(" + recipe.facade() + ".MEMORY, " + buffer.write() + ")) {\n"
-                + "    " + (op.result() == NativeType.VOID ? "" : "return ") + op.name() + "(" + call + ");\n}\n";
+        String body = "var __lease = " + pointer + ".borrow(" + recipe.facade() + ".MEMORY, " + buffer.write() + ");\ntry {\n"
+                + "    " + (op.result() == NativeType.VOID ? "" : "return ") + op.name() + "(" + call + ");\n} finally {\n    __lease.close();\n}\n";
         source.append(indent(platform ? body : JavaApiSource.STUB, 8)).append("    }\n\n");
     }
 

@@ -35,7 +35,7 @@ final class FfmSupport {
                     private NativeUtils() {}
                     /** Base of this direct view. Keep the buffer alive until after the last native access. */
                     public static long address(ByteBuffer view) {
-                        if (!view.isDirect()) throw new IllegalArgumentException("Expected a direct buffer");
+                        if (!view.isDirect()) throw new com.github.xpenatan.jparser.api.JParserException("Expected a direct buffer");
                         return MemorySegment.ofBuffer(view.duplicate().clear()).address();
                     }
                     public static void copyToByteBuffer(MemorySegment source, ByteBuffer destination, long offset, int count) {

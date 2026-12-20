@@ -1,5 +1,6 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.CallbackTest;
 import demo.testlib.EnumTest;
 import demo.testlib.MethodTest;
@@ -17,19 +18,30 @@ public final class EnumCalls {
         verifyMapping(api, TestMode.Writing, 94);
         verifyUnknownNativeValue(api);
 
-        try (EnumTest state = api.createEnumTest(TestMode.Disabled);
-             MethodTest methods = api.createMethodTest();
-             CallbackTest callbacks = api.createCallbackTest()) {
-            verifyScopes(api, state);
-            check(state.getMode() == TestMode.Disabled && state.currentNativeValue() == -9, "constructor");
-            state.setMode(TestMode.Writing);
-            check(state.getMode() == TestMode.Writing && state.currentNativeValue() == 94, "attribute");
-            check(methods.changeMode(TestMode.Reading) == TestMode.Writing, "instance method");
-            check(methods.changeMode(TestMode.Writing) == TestMode.Disabled, "instance fallback");
-            callbacks.setModeCallback(EnumCalls::nextMode);
-            check(callbacks.callMode(TestMode.Disabled) == TestMode.Reading, "callback Disabled");
-            check(callbacks.callMode(TestMode.Reading) == TestMode.Writing, "callback Reading");
-            check(callbacks.callMode(TestMode.Writing) == TestMode.Disabled, "callback Writing");
+        EnumTest state = api.createEnumTest(TestMode.Disabled);
+        try {
+            MethodTest methods = api.createMethodTest();
+            try {
+                CallbackTest callbacks = api.createCallbackTest();
+                try {
+                    verifyScopes(api, state);
+                    check(state.getMode() == TestMode.Disabled && state.currentNativeValue() == -9, "constructor");
+                    state.setMode(TestMode.Writing);
+                    check(state.getMode() == TestMode.Writing && state.currentNativeValue() == 94, "attribute");
+                    check(methods.changeMode(TestMode.Reading) == TestMode.Writing, "instance method");
+                    check(methods.changeMode(TestMode.Writing) == TestMode.Disabled, "instance fallback");
+                    callbacks.setModeCallback(EnumCalls::nextMode);
+                    check(callbacks.callMode(TestMode.Disabled) == TestMode.Reading, "callback Disabled");
+                    check(callbacks.callMode(TestMode.Reading) == TestMode.Writing, "callback Reading");
+                    check(callbacks.callMode(TestMode.Writing) == TestMode.Disabled, "callback Writing");
+                } finally {
+                    callbacks.dispose();
+                }
+            } finally {
+                methods.dispose();
+            }
+        } finally {
+            state.dispose();
         }
     }
 
@@ -45,27 +57,32 @@ public final class EnumCalls {
         check(api.scopedValue(scoped) == 35 && state.echoScoped(scoped) == scoped, "nested scoped enum");
         var namespace = TestEnumInNamespace.e_namespace_val;
         check(api.namespaceValue(namespace) == 78 && state.echoNamespace(namespace) == namespace, "namespace enum");
+        state.setGlobalMode(TestEnumLib.TEST_FIRST.or(TestEnumLib.TEST_SECOND));
+        check(state.getGlobalMode() == TestEnumLib.CUSTOM && state.getGlobalMode().getValue() == 6, "native flag mask");
+        check(state.getGlobalMode().contains(TestEnumLib.TEST_SECOND), "flag membership");
+        check(state.getGlobalMode().and(TestEnumLib.TEST_FIRST).isEqual(TestEnumLib.TEST_FIRST), "flag intersection");
+        check(TestEnumLib.fromValue(0) == TestEnumLib.CUSTOM && TestEnumLib.CUSTOM.getValue() == 0, "custom zero");
+        check(TestEnumLib.fromValue(4) == TestEnumLib.TEST_SECOND, "known value");
         try {
-            TestEnumLib.fromWire(3);
-            throw new RuntimeException("accepted invalid enum ordinal");
-        } catch (IllegalArgumentException expected) {
-            check(TestEnumLib.fromWire(2) == TestEnumLib.TEST_SECOND, "valid wire ordinal after failure");
+            TestEnumLib.TEST_FIRST.setValue(5);
+            throw new RuntimeException("Changed a named constant");
+        } catch (JParserException expected) {
+            check(TestEnumLib.TEST_FIRST.getValue() == 2, "immutable named constant");
         }
     }
 
     private static void verifyMapping(TestLib api, TestMode mode, int nativeValue) {
+        check(mode.getValue() == nativeValue && TestMode.fromValue(nativeValue) == mode, "cached native enum value");
         check(api.nativeValue(mode) == nativeValue, "Java enum argument to C++ integer");
         check(api.modeForValue(nativeValue) == mode, "C++ integer to Java enum result");
     }
 
     private static void verifyUnknownNativeValue(TestLib api) {
-        try {
-            api.modeForValue(1234);
-        } catch (IllegalStateException expected) {
-            check(api.modeForValue(27) == TestMode.Reading, "valid result after rejected native value");
-            return;
-        }
-        throw new IllegalStateException("Accepted an undeclared C++ enum value");
+        check(api.modeForValue(1234) == TestMode.CUSTOM && TestMode.CUSTOM.getValue() == 1234, "custom result");
+        check(api.nativeValue(TestMode.CUSTOM.setValue(1000)) == 1000, "custom argument");
+        check(TestEnumLib.fromValue(3).isNotEqual(TestEnumLib.TEST_FIRST), "custom comparison");
+        check(TestMode.CUSTOM.getValue() == 1000, "separate custom values per enum");
+        check(api.modeForValue(27) == TestMode.Reading, "known result after custom value");
     }
 
     private static TestMode nextMode(TestMode mode) {

@@ -72,7 +72,6 @@ final class CFacade {
             cpp.append(ByteTransfers.cpp(r));
         }
         if (!r.arrayTypes().isEmpty()) cpp.append(PrimitiveArrays.arraySupport());
-        for (var enumeration : r.enumTypes()) cpp.append(EnumBindings.nativeMapping(enumeration));
         if (r.usesListeners()) {
             header.append(ListenerSupport.header(r,macro));
             cpp.append(ListenerSupport.cpp(r));
@@ -171,7 +170,7 @@ final class CFacade {
             case LISTENER -> (p.callback() == null ? "jp_listener" : p.callback().frame() + "::bind") + "(" + p.name() + ")";
             case POINTER -> "reinterpret_cast<void*>(static_cast<uintptr_t>(" + p.name() + "))";
             case REFERENCE -> (p.reference().passing() == null ? "" : "*") + "reinterpret_cast<"+p.reference().cppType()+"*>(static_cast<uintptr_t>("+p.name()+"))";
-            default -> p.reference() != null && p.reference().isEnum() ? "jp_enum_" + p.reference().cppType() + "::fromWire(" + p.name() + ")" : p.name();
+            default -> p.reference() != null && p.reference().isEnum() ? "static_cast<" + p.reference().cppType() + ">(" + p.name() + ")" : p.name();
         }).toList();
         String args = String.join(", ", arguments);
         var arrays = op.parameters().stream().filter(p -> p.reference() != null && p.reference().isArray()).toList();
@@ -200,7 +199,7 @@ final class CFacade {
                 if (op.result() == NativeType.REFERENCE && op.reference().byValue()) call = "new " + op.reference().cppType() + "(" + call + ")";
                 if (op.result() == NativeType.REFERENCE && op.reference().byReference()) call = "&(" + call + ")";
                 if (op.result()==NativeType.REFERENCE || op.result()==NativeType.POINTER) call = "reinterpret_cast<uintptr_t>("+call+")";
-                if (op.reference() != null && op.reference().isEnum()) call = "jp_enum_" + op.reference().cppType() + "::toWire(" + call + ")";
+                if (op.reference() != null && op.reference().isEnum()) call = "static_cast<int32_t>(" + call + ")";
                 if (op.reference() != null && op.reference().isArray()) call = "jp_pack_array(" + call + ")";
                 else if (policy != null && policy.maxBytes() > 0) { /* borrowed const char* */ }
                 else if (op.result() == NativeType.STRING) call = "jp_save_string(" + call + ")";

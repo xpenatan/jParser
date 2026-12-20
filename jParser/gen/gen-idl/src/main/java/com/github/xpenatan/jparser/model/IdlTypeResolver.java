@@ -51,6 +51,7 @@ final class IdlTypeResolver {
                 var values = enumeration.values().stream().map(IdlEnumValue::value).toList();
                 var constants = enumeration.values().stream().map(IdlEnumValue::javaName).toList();
                 if (new HashSet<>(constants).size() != constants.size()) throw error(enumeration, "Duplicate Java enum name");
+                if (constants.contains("CUSTOM")) throw error(enumeration, "CUSTOM is reserved for temporary values. Use //[-RENAME=OtherName] after the constant.");
                 for (var constant : constants) Recipe.identifier(constant, file.source() + ":" + declaration.range().line());
                 for (var value : enumeration.values()) {
                     if (!exports.add(value.name())) throw new IllegalArgumentException(file.source() + ":" + value.range().line() +

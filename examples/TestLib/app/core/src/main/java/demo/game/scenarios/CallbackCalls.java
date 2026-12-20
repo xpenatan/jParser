@@ -1,5 +1,6 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.MethodTest;
 import demo.testlib.TestLib;
 import demo.testlib.IntListener;
@@ -22,7 +23,8 @@ public final class CallbackCalls implements IntListener {
 
     public static void verify(TestLib api) {
         verifyIndependentListeners(api);
-        try (MethodTest source = api.createMethodTest(1)) {
+        MethodTest source = api.createMethodTest(1);
+        try {
             CallbackCalls first = new CallbackCalls(source);
             CallbackCalls next = new CallbackCalls(source);
             source.listen(first);
@@ -33,13 +35,13 @@ public final class CallbackCalls implements IntListener {
             try {
                 source.notifyValue(16);
                 throw new RuntimeException("Synchronous callback failure did not reach the caller");
-            } catch (IllegalStateException expected) {
+            } catch (JParserException expected) {
                 if (source.value() != 16) throw new RuntimeException("Lost native update before synchronous callback failure");
             }
             try {
                 source.notifyFromWorker(17);
                 throw new RuntimeException("Callback failure did not reach the caller");
-            } catch (IllegalStateException expected) {
+            } catch (JParserException expected) {
                 if (source.value() != 17) throw new RuntimeException("Lost native update before callback failure");
             }
             source.listen(next);
@@ -49,14 +51,18 @@ public final class CallbackCalls implements IntListener {
             if (first.calls != 1 || first.last != -7 || next.calls != 2 || next.last != 34) {
                 throw new RuntimeException("Callback replacement, recovery or removal failed");
             }
+        } finally {
+            source.dispose();
         }
     }
 
     private static void verifyIndependentListeners(TestLib api) {
-        try (MethodTest first = api.createMethodTest(10)) {
+        MethodTest first = api.createMethodTest(10);
+        try {
             CallbackCalls firstListener = new CallbackCalls(first);
             first.listen(firstListener);
-            try (MethodTest second = api.createMethodTest(80)) {
+            MethodTest second = api.createMethodTest(80);
+            try {
                 CallbackCalls secondListener = new CallbackCalls(second);
                 second.listen(secondListener);
                 second.notifyFromWorker(81);
@@ -65,11 +71,15 @@ public final class CallbackCalls implements IntListener {
                         || secondListener.calls != 1 || secondListener.last != 81) {
                     throw new RuntimeException("Each native object must notify only its own listener");
                 }
+            } finally {
+                second.dispose();
             }
             first.notifyFromWorker(12);
             if (firstListener.calls != 2 || firstListener.last != 12) {
                 throw new RuntimeException("Closing the second object cleared the first listener");
             }
+        } finally {
+            first.dispose();
         }
     }
 }

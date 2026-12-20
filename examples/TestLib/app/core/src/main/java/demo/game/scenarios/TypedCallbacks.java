@@ -1,5 +1,6 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.CallbackTest;
 import demo.testlib.MethodTest;
 import demo.testlib.TestLib;
@@ -8,14 +9,22 @@ import java.nio.ByteBuffer;
 
 public final class TypedCallbacks {
     public static void verify(TestLib api) {
-        try (CallbackTest callbacks = api.createCallbackTest(); MethodTest value = api.createMethodTest(-27)) {
-            verifyScopedCalls(api, callbacks);
-            verifyScalars(callbacks);
-            verifyTransfers(callbacks);
-            verifyObjectScope(callbacks, value);
-            callbacks.setPointerCallback((token, offset) -> value.isToken(token) && offset == -11 ? token : 0L);
-            check(value.isToken(callbacks.callPointer(value.identityToken())), "opaque pointer callback");
-            verifyNestedAndFailedCalls(callbacks);
+        CallbackTest callbacks = api.createCallbackTest();
+        try {
+            MethodTest value = api.createMethodTest(-27);
+            try {
+                verifyScopedCalls(api, callbacks);
+                verifyScalars(callbacks);
+                verifyTransfers(callbacks);
+                verifyObjectScope(callbacks, value);
+                callbacks.setPointerCallback((token, offset) -> value.isToken(token) && offset == -11 ? token : 0L);
+                check(value.isToken(callbacks.callPointer(value.identityToken())), "opaque pointer callback");
+                verifyNestedAndFailedCalls(callbacks);
+            } finally {
+                value.dispose();
+            }
+        } finally {
+            callbacks.dispose();
         }
     }
 
@@ -29,7 +38,7 @@ public final class TypedCallbacks {
         try {
             api.evaluate(1, (left, right) -> { throw new IllegalArgumentException("expected"); }, value -> value);
             throw new RuntimeException("Scoped callback failure was lost");
-        } catch (IllegalStateException expected) {
+        } catch (JParserException expected) {
             check(api.evaluate(-2, (left, right) -> left - right, value -> !value) == 1, "scoped callback recovery");
         }
     }
@@ -88,13 +97,13 @@ public final class TypedCallbacks {
             try {
                 callbacks.setIntCallback(null);
                 throw new RuntimeException("Removed an outer callback while it was running");
-            } catch (IllegalStateException expected) {
+            } catch (JParserException expected) {
                 // Both registrations must remain usable after the nested call.
             }
             try {
                 callbacks.close();
                 throw new RuntimeException("Closed a callback owner inside its native invocation");
-            } catch (IllegalStateException expected) {
+            } catch (JParserException expected) {
                 check(callbacks.jParserAlive(), "callback owner after refused close");
             }
         });
@@ -104,7 +113,7 @@ public final class TypedCallbacks {
         try {
             callbacks.callInt(2, 9);
             throw new RuntimeException("Lost callback exception");
-        } catch (IllegalStateException expected) {
+        } catch (JParserException expected) {
             callbacks.setIntCallback((left, right) -> left - right);
         }
         check(callbacks.callInt(2, 9) == -7, "callback recovery");

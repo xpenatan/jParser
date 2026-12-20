@@ -8,7 +8,7 @@ public record GenerationSettings(Map<String, Call> calls, boolean logMethods, bo
         boolean downcallHelper, boolean nativeUtils, boolean trace, Boolean finalClasses,
         Map<String, Boolean> finalOverrides, Map<String, String> packages, Set<String> ownership,
         Map<String, Set<String>> ownedStrings,
-        Map<String, Set<String>> chars, Set<String> charResults) implements Serializable {
+        Map<String, Set<String>> chars, Set<String> charResults, Map<String, String> methodNames) implements Serializable {
     public GenerationSettings {
         calls = sorted(calls);
         finalOverrides = sorted(finalOverrides);
@@ -17,6 +17,7 @@ public record GenerationSettings(Map<String, Call> calls, boolean logMethods, bo
         ownedStrings = parameters(ownedStrings);
         chars = parameters(chars);
         charResults = sorted(charResults);
+        methodNames = methodNames == null ? Map.of() : sorted(methodNames);
     }
 
     private static <T> Map<String,T> sorted(Map<String,T> values) {

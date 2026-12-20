@@ -1,5 +1,6 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.TestLib;
 import java.nio.ByteBuffer;
 
@@ -50,7 +51,7 @@ public final class TransferCalls {
     private static void expectRejectedWrite(TestLib api, ByteBuffer buffer, String description) {
         try {
             api.fill(buffer);
-        } catch (IllegalArgumentException expected) {
+        } catch (JParserException expected) {
             return;
         }
         throw new RuntimeException("Native fill accepted a " + description);

@@ -1,16 +1,19 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.TestBase;
 import demo.testlib.TestDerived;
 import demo.testlib.TestLib;
 
 public final class InheritanceCalls {
     public static void verify(TestLib api) {
-        try (TestDerived other = api.createTestDerived(4)) {
+        TestDerived other = api.createTestDerived(4);
+        try {
             int bases = api.baseDestroyed();
             int children = api.derivedDestroyed();
             TestBase view;
-            try (TestDerived child = api.createTestDerived(7)) {
+            TestDerived child = api.createTestDerived(7);
+            try {
                 TestBase parent = child;
                 view = child.asBase();
                 long address = api.getPointer(parent);
@@ -19,7 +22,7 @@ public final class InheritanceCalls {
                 try {
                     child.jParserHandle("incompatible-backend");
                     throw new RuntimeException("accepted incompatible backend");
-                } catch (IllegalArgumentException expected) {}
+                } catch (JParserException expected) {}
                 child.add(3);
                 check(child.value() == 10 && view.value() == 10, "view did not track changes");
                 check(parent.score() == 20 && view.score() == 20 && api.readScore(view) == 20, "virtual dispatch");
@@ -32,14 +35,18 @@ public final class InheritanceCalls {
                 try {
                     child.add(1);
                     throw new RuntimeException("method on disposed child");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
                 try {
                     api.getPointer(view);
                     throw new RuntimeException("pointer from expired view");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
+            } finally {
+                child.dispose();
             }
             check(api.baseDestroyed() == bases + 1 && api.derivedDestroyed() == children + 1, "destructor counts");
             check(other.score() == 8, "independent instance lifetime");
+        } finally {
+            other.dispose();
         }
     }
 

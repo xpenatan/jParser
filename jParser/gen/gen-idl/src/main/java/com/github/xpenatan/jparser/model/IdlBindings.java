@@ -28,11 +28,13 @@ final class IdlBindings {
 
     private final IdlFile file;
     private final IdlTypeResolver types;
+    private final Map<String, String> methodNames;
     private final Map<String, String> prefixes = new HashMap<>();
     private final Map<String, Recipe.Callback> callbacks = new HashMap<>();
 
     IdlBindings(IdlFile file, LibraryDefinition library, Map<String, Recipe.Ref> references) {
         this.file = file;
+        methodNames = library.settings() == null ? Map.of() : library.settings().methodNames();
         types = new IdlTypeResolver(file, library, references);
         for (var declaration : file.declarations()) {
             if (declaration instanceof IdlClass owner) {
@@ -143,7 +145,7 @@ final class IdlBindings {
         var names = new HashSet<String>();
         for (var method : methods) {
             validateAttributes(method, Set.of("Const", "Ref", "Value", "Borrowed"), Set.of());
-            if (method.isStatic() || !names.add(method.name()))
+            if (method.isStatic() || !names.add(methodNames.getOrDefault(method.name(), method.name())))
                 throw types.error(method, "JSImplementation requires distinct virtual method names");
             var result = types.resolve(method.returnType(), method);
             if (result.kind() == NativeType.LISTENER
@@ -270,7 +272,12 @@ final class IdlBindings {
             member = new Recipe.Member(Recipe.MemberKind.FACTORY, callable.name());
             result = new Type(NativeType.VOID, null);
         }
-        String name = kind == Kind.CREATE ? "create" : javaName == null ? callable.name() : javaName;
+        String name = javaName == null ? callable.name() : javaName;
+        if (kind == Kind.CREATE) name = "create";
+        else if (methodNames.containsKey(name)) {
+            name = methodNames.get(name);
+            if (member == null) member = new Recipe.Member(Recipe.MemberKind.METHOD, callable.name());
+        }
         for (int n = required; n <= params.size(); n++) {
             output.add(new BindingDeclaration(owner.name(), name, kind, result.kind(), List.copyOf(params.subList(0, n)),
                     file.source(), callable.range().line(), result.ref(), status, member));

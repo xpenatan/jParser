@@ -26,7 +26,7 @@ public final class JNativeGenerator implements BindingGenerator {
 
                     public static void load(String library) {
                         switch (library) {
-                %s            default -> throw new IllegalArgumentException("Unknown jParser library: " + library);
+                %s            default -> throw new com.github.xpenatan.jparser.api.JParserException("Unknown jParser library: " + library);
                         }
                     }
 
@@ -58,7 +58,7 @@ public final class JNativeGenerator implements BindingGenerator {
                 .append("import com.github.xpenatan.jnative.interop.NativeInclude;\n\n@NativeInclude(\"").append(header)
                 .append("\")\npublic final class ").append(name).append(" {\n")
                 .append("    public static void ensureReady() {\n")
-                .append("        if (checkAbi() == 0) throw new IllegalStateException(\"").append(r.library()).append(" jNative ABI mismatch\");\n")
+                .append("        if (checkAbi() == 0) throw new com.github.xpenatan.jparser.api.JParserException(\"").append(r.library()).append(" jNative ABI mismatch\");\n")
                 .append("    }\n\n");
         String check = "return std::strcmp("+r.fingerprintSymbol()+"(), "+literal(r.abiFingerprint())+") == 0;";
         String verifySymbol = "jp_jnative_"+r.library()+"_check_abi";

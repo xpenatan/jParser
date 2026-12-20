@@ -74,7 +74,7 @@ public final class ByteTransfers {
             String slot = "__jpScoped" + p.name();
             source.append("    if (").append(p.name()).append(" != null) {\n")
                     .append("        ").append(slot).append(" = "+r.bindingClass()+".retainListener(").append(ListenerSupport.dispatch(p)).append(");\n")
-                    .append("        if (").append(slot).append(" == 0) throw new IllegalStateException(\"Native callback allocation failed\");\n    }\n");
+                    .append("        if (").append(slot).append(" == 0) throw new com.github.xpenatan.jparser.api.JParserException(\"Native callback allocation failed\");\n    }\n");
         }
         source.append(indent(call, 4)).append("} finally {\n");
         for (var p : scoped) {
@@ -103,19 +103,19 @@ public final class ByteTransfers {
                     if (width > 1) {
                         code.append("if (").append(p.name()).append(".position() % ").append(width)
                                 .append(" != 0 || ").append(p.name()).append(".remaining() % ").append(width)
-                                .append(" != 0) throw new IllegalArgumentException(\"Unaligned buffer: ").append(p.name()).append("\");\n");
+                                .append(" != 0) throw new com.github.xpenatan.jparser.api.JParserException(\"Unaligned buffer: ").append(p.name()).append("\");\n");
                     }
                 }
                 if (p.count() != null) {
                     code.append("if (").append(p.count()).append(" < 0 || ").append(p.count()).append(" > ").append(length)
-                            .append(") throw new IllegalArgumentException(\"Invalid element count: ").append(p.name()).append("\");\n");
+                            .append(") throw new com.github.xpenatan.jparser.api.JParserException(\"Invalid element count: ").append(p.name()).append("\");\n");
                 }
                 continue;
             }
             if (p.reference() == null || p.reference().isArray()) continue;
             String type = p.reference().cppType();
             String accessor = r.isBase(type) ? "jParserHandleAs" + type : "jParserHandle";
-            String value = p.reference().isEnum() ? p.name() + ".ordinal()" : p.name() + "." + accessor + "("+r.bindingClass()+".jParserTarget())";
+            String value = p.reference().isEnum() ? p.name() + ".getValue()" : p.name() + "." + accessor + "("+r.bindingClass()+".jParserTarget())";
             if (p.reference().nullable()) value = "(" + p.name() + " == null ? 0L : " + value + ")";
             arguments.set(arguments.indexOf(p.name()), value);
         }
@@ -125,7 +125,7 @@ public final class ByteTransfers {
                 if (p.minBytes() != 0) throw new IllegalArgumentException("MinBytes requires ByteBuffer");
             } else if (p.type()==NativeType.BUFFER && (p.reference() == null || !p.reference().inputOnly())) {
                 code.append("if (").append(p.name()).append(".isReadOnly() || ").append(p.name()).append(".remaining() < ").append(p.minBytes())
-                    .append(") throw new IllegalArgumentException(\"Invalid writable slice: ").append(p.name()).append("\");\n");
+                    .append(") throw new com.github.xpenatan.jparser.api.JParserException(\"Invalid writable slice: ").append(p.name()).append("\");\n");
             }
             code.append("long __jp").append(p.name()).append(" = 0;\n");
         }
@@ -146,16 +146,16 @@ public final class ByteTransfers {
             String space = owned ? "    " : "";
             if (owned) {
                 body.append("if ("+p.name()+" != null) {\n")
-                    .append("    if ("+p.name()+".indexOf(0) >= 0) throw new IllegalArgumentException(\"NUL in owned string\");\n");
+                    .append("    if ("+p.name()+".indexOf(0) >= 0) throw new com.github.xpenatan.jparser.api.JParserException(\"NUL in owned string\");\n");
             }
             body.append(space).append("__jp").append(p.name()).append(" = "+r.bindingClass()+".copyBytesIn(").append(bytes).append(");\n")
-                .append(space).append("if (__jp").append(p.name()).append(" == 0) throw new IllegalStateException(\"Native byte allocation failed\");\n");
+                .append(space).append("if (__jp").append(p.name()).append(" == 0) throw new com.github.xpenatan.jparser.api.JParserException(\"Native byte allocation failed\");\n");
             if (owned) body.append("}\n");
         }
         String call = ""+r.bindingClass()+"."+op.hook()+"("+String.join(", ",arguments)+")";
         if (op.kind()==Kind.CREATE) body.append("long __jpHandle = "+call+";\n");
         else if (op.status()) body.append("int __jpStatus = "+call+";\n");
-        else if (byteResult) body.append("__jpResult = "+call+";\nif (__jpResult == 0) throw new IllegalStateException(\"Native byte result failed\");\n");
+        else if (byteResult) body.append("__jpResult = "+call+";\nif (__jpResult == 0) throw new com.github.xpenatan.jparser.api.JParserException(\"Native byte result failed\");\n");
         else if (op.result()==NativeType.REFERENCE) body.append("long __jpValue = "+call+";\n");
         else if (op.result()==NativeType.VOID) body.append(call+";\n");
         else body.append(op.result().java+" __jpValue = "+call+";\n");
@@ -164,7 +164,7 @@ public final class ByteTransfers {
         if (op.status()) errors.add("__jpStatus != 0");
         if (!errors.isEmpty()) {
             String failed = String.join(" || ", errors);
-            body.append("if ("+failed+") throw new IllegalStateException(\""+op.owner()+"."+op.name()+" failed\");\n");
+            body.append("if ("+failed+") throw new com.github.xpenatan.jparser.api.JParserException(\""+op.owner()+"."+op.name()+" failed\");\n");
         }
         for (var p : input) if (p.type()==NativeType.BUFFER) {
             if (p.reference() != null && p.reference().inputOnly()) continue;
@@ -173,7 +173,7 @@ public final class ByteTransfers {
                 continue;
             }
             String bytes = "__jpBytes"+p.name();
-            body.append(bytes+" = "+r.bindingClass()+".copyBytesOut(__jp"+p.name()+");\nif ("+bytes+".length != "+p.name()+".remaining()) throw new IllegalStateException(\"Native slice changed length\");\n")
+            body.append(bytes+" = "+r.bindingClass()+".copyBytesOut(__jp"+p.name()+");\nif ("+bytes+".length != "+p.name()+".remaining()) throw new com.github.xpenatan.jparser.api.JParserException(\"Native slice changed length\");\n")
                 .append("for (int i = 0; i < "+bytes+".length; i++) "+p.name()+".put("+p.name()+".position()+i, "+bytes+"[i]);\n");
         }
         if (op.kind()==Kind.CREATE) body.append("return new "+owner+"(__jpHandle);\n");
@@ -182,7 +182,7 @@ public final class ByteTransfers {
         else if (op.result()==NativeType.STRING) body.append("return new String("+r.bindingClass()+".copyBytesOut(__jpResult), java.nio.charset.StandardCharsets.UTF_8);\n");
         else if (op.reference() != null && op.reference().isArray()) body.append("return JParserArrays.decode" + Recipe.title(op.reference().element().java) + "("+r.bindingClass()+".copyBytesOut(__jpResult));\n");
         else if (op.result()==NativeType.BUFFER) body.append("return java.nio.ByteBuffer.wrap("+r.bindingClass()+".copyBytesOut(__jpResult));\n");
-        else if (op.reference() != null && op.reference().isEnum()) body.append("return " + op.javaResult() + ".fromWire(__jpValue);\n");
+        else if (op.reference() != null && op.reference().isEnum()) body.append("return " + op.javaResult() + ".fromValue(__jpValue);\n");
         else if (op.result()!=NativeType.VOID) body.append("return __jpValue;\n");
         if (!cleanup) return body.toString();
         code.append("try {\n").append(indent(body.toString(),4)).append("} finally {\n");

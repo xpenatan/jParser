@@ -19,7 +19,7 @@ public final class WebGenerator implements BindingGenerator {
                 .append("    private static JSObject module;\n\n")
                 .append("    public static void ensureReady() { module(); }\n\n")
                 .append("    private static JSObject module() {\n        if (module == null) module = loadedModule();\n")
-                .append("        if (module == null) throw new IllegalStateException(\"Open the web module first\");\n        return module;\n    }\n\n")
+                .append("        if (module == null) throw new com.github.xpenatan.jparser.api.JParserException(\"Open the web module first\");\n        return module;\n    }\n\n")
                 .append("    public static void open(Consumer<").append(r.facade()).append("> ready, Consumer<String> error) {\n")
                 .append("        com.github.xpenatan.jparser.loader.JParserLibraryLoader.loadAsync(").append(literal(r.library()))
                 .append(", () -> ready.accept(new ").append(r.facade()).append("()), failure -> error.accept(failure.getMessage()));\n    }\n\n");

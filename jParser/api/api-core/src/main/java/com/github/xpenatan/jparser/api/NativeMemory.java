@@ -28,7 +28,7 @@ public abstract class NativeMemory {
         try {
             long address = access(command, owner, descriptor);
             long length = access(8, descriptor, 0);
-            if (length < 0) throw new IllegalStateException("Invalid native buffer extent");
+            if (length < 0) throw new JParserException("Invalid native buffer extent");
             return view(scope, address, length, writable);
         } finally {
             access(0, descriptor, 0);
@@ -36,16 +36,16 @@ public abstract class NativeMemory {
     }
 
     /** Common storage for owned helpers. Resizing and destruction always use the original allocator. */
-    public abstract static class Storage implements AutoCloseable, NativeLifetime {
+    public abstract static class Storage implements AutoCloseable {
         private final NativeMemory memory;
-        private final NativeBuffer.Scope scope = new NativeBuffer.Scope(this);
+        private final NativeBuffer.Scope scope = new NativeBuffer.Scope(null);
         private final int width;
         private long address;
         private int count;
         private boolean closed;
 
         protected Storage(NativeMemory memory, int width, int length) {
-            if (width != 1 && width != 4 && width != 8) throw new IllegalArgumentException("Unsupported element size");
+            if (width != 1 && width != 4 && width != 8) throw new JParserException("Unsupported element size");
             this.memory = memory;
             this.width = width;
             resizeStorage(length);
@@ -53,7 +53,7 @@ public abstract class NativeMemory {
 
         protected final synchronized void resizeStorage(int size) {
             checkOpen();
-            if (size < 0 || size > Integer.MAX_VALUE / width) throw new IllegalArgumentException("Invalid native size");
+            if (size < 0 || size > Integer.MAX_VALUE / width) throw new JParserException("Invalid native size");
             if (size == count) return;
             scope.invalidate();
             long next = memory.access(0, address, (long)size * width);
@@ -64,14 +64,14 @@ public abstract class NativeMemory {
         }
 
         private void checkOpen() {
-            if (closed) throw new IllegalStateException("Native storage is closed");
+            if (closed) throw new JParserException("Native storage is closed");
         }
 
         protected final synchronized int length() { checkOpen(); return count; }
 
         private long at(int index) {
             checkOpen();
-            if (index < 0 || index >= count) throw new IndexOutOfBoundsException("Native element");
+            if (index < 0 || index >= count) throw new JParserException("Native element");
             return address + (long)index * width;
         }
 
@@ -83,7 +83,7 @@ public abstract class NativeMemory {
             return memory.view(scope, address, (long)width * count, true);
         }
 
-        @Override public final boolean jParserAlive() { return !closed; }
+        public final boolean jParserAlive() { return !closed; }
 
         @Override public final synchronized void close() {
             if (closed) return;

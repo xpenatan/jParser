@@ -26,27 +26,21 @@ final class NativeHandleSource {
                 !Boolean.FALSE.equals(recipe.settings().finalClasses()));
         var source = new StringBuilder(JavaApiSource.apiPackage(recipe, platform, owner))
                 .append(base || !leafFinal ? "public class " : "public final class ").append(owner);
-        if (upcast != null) source.append(" extends ").append(upcast.member().name());
-        if (upcast == null) {
-            source.append(" implements com.github.xpenatan.jparser.api.NativeObject");
-            if (owned) source.append(", AutoCloseable");
-        } else if (owned) source.append(" implements AutoCloseable");
-        source.append(" {\n");
+        source.append(" extends ").append(upcast == null ? "com.github.xpenatan.jparser.api.NativeObject" : upcast.member().name()).append(" {\n");
         var listeners = methods.stream().filter(Operation::registersListener).toList();
         if (platform) {
-            appendHandle(source, recipe, owner, upcast, manual, !recipe.bufferProducers().isEmpty());
-            if (base || upcast != null) appendCleanup(source, recipe, listeners, upcast);
+            appendHandle(source, recipe, owner, upcast);
+            if (!listeners.isEmpty()) appendCleanup(source, recipe, listeners);
             for (var listener : listeners) source.append("    private long __jp").append(listener.hook()).append(";\n\n");
         } else {
-            source.append(base ? (recipe.splitPackages() ? "    protected " : "    ") : "    private ").append(owner).append("() {}\n")
-                    .append("    public boolean jParserAlive() { ").append(JavaApiSource.STUB.strip()).append(" }\n")
-                    .append("    public long jParserHandle(String target) { ").append(JavaApiSource.STUB.strip()).append(" }\n\n");
+            source.append(base ? (recipe.splitPackages() ? "    protected " : "    ") : "    private ").append(owner).append("() {}\n");
+            if (upcast == null) source.append("    protected String jParserTarget() { ").append(JavaApiSource.STUB.strip()).append(" }\n\n");
         }
         if (upcast == null && !recipe.bufferProducers().isEmpty()) {
             source.append("    public void native_invalidateBuffers() { ")
                     .append(platform ? "jParserBufferScope().invalidate();" : JavaApiSource.STUB.strip()).append(" }\n\n");
         }
-        if (manual) appendOwnership(source, owner, platform, !recipe.bufferProducers().isEmpty());
+        if (manual) appendOwnership(source, owner, platform);
         for (var method : methods) {
             if (!method.exposed()) {
                 continue;
@@ -55,141 +49,72 @@ final class NativeHandleSource {
                 String body = method.registersListener() ? ListenerSupport.setter(recipe, method) : ByteTransfers.publicBody(recipe, method, owner, ffm);
                 NativeMemorySource.overload(source, recipe, method, platform);
                 if (platform && method.block("JPARSER", "INVALIDATE_BUFFERS") != null)
-                    body = "var __scope = jParserBufferScope();\nsynchronized (__scope) {\n    if (!jParserAlive()) throw new IllegalStateException(\"Closed native handle\");\n"
+                    body = "var __scope = jParserBufferScope();\nsynchronized (__scope) {\n    jParserSelf();\n"
                             + "    __scope.invalidate();\n" + indent(body, 4) + "}\n";
                 source.append("    public ").append(method.javaResult()).append(" ").append(method.name()).append("(")
                         .append(params(method.parameters())).append(") {\n");
-                if (platform) source.append("        if (!jParserAlive()) throw new IllegalStateException(\"").append(owner).append(" is closed\");\n");
+                if (platform) source.append(upcast == null ? "        long self = jParserSelf();\n" : "        jParserSelf();\n");
                 source.append(indent(platform ? JavaApiSource.trace(recipe, method) + body : JavaApiSource.STUB, 8)).append("    }\n\n");
             } else if (method.kind() == Kind.DESTROY) {
-                if (platform) appendClose(source, recipe, method, listeners, base || upcast != null);
-                else source.append("    @Override\n    public void close() { ").append(JavaApiSource.STUB.strip()).append(" }\n");
+                if (platform) {
+                    source.append("    public void close() {\n        long handle = jParserTakeForClose();\n")
+                            .append("        if (handle != 0) ").append(recipe.bindingClass()).append(".").append(method.hook()).append("(handle);\n    }\n\n");
+                } else source.append("    public void close() { ").append(JavaApiSource.STUB.strip()).append(" }\n");
                 source.append("    public void dispose() { close(); }\n");
             }
         }
         write(directory.resolve(recipe.ownerPackage(owner).replace('.', '/')).resolve(owner + ".java"), source.append("}\n").toString());
     }
 
-    private static void appendHandle(StringBuilder source, Recipe recipe, String owner, Operation upcast, boolean manual, boolean buffers) {
-        boolean root = upcast == null;
-        source.append(root ? "    private long self;\n" : "    private final long self;\n");
-        if (root) source.append(manual ? "    private " : recipe.splitPackages() ? "    protected final " : "    final ").append(recipe.lifetimeName()).append(" parent;\n");
+    // Each derived layer retains its own address for calls on that C++ type.
+    private static void appendHandle(StringBuilder source, Recipe recipe, String owner, Operation upcast) {
         String access = recipe.splitPackages() ? "public " : "";
-        source.append("\n    ").append(access).append(owner).append("(long self) { this(self, null); }\n");
-        source.append("\n    ").append(access).append(owner)
-                .append("(long self, ").append(recipe.lifetimeName()).append(" parent) {\n");
-        if (root) {
-            source.append("        if (self == 0) throw new IllegalStateException(\"Native creation failed for ").append(owner)
-                    .append("\");\n        this.parent = parent;\n");
+        String address = "self";
+        String assign = "";
+        if (upcast != null) {
+            source.append("    private final long self;\n\n");
+            address = recipe.bindingClass() + "." + upcast.hook() + "(self)";
+            assign = " this.self = self;";
+        }
+        source.append("    ").append(access).append(owner).append("(long self) { super(").append(address).append(");").append(assign).append(" }\n\n")
+                .append("    ").append(access).append(owner).append("(long self, com.github.xpenatan.jparser.api.NativeObject parent) { super(")
+                .append(address).append(", parent);").append(assign).append(" }\n\n");
+        if (upcast == null) {
+            source.append("    protected final String jParserTarget() { return ").append(recipe.bindingClass()).append(".jParserTarget(); }\n\n");
         } else {
-            source.append("        super(").append(recipe.bindingClass()).append(".").append(upcast.hook()).append("(self), parent);\n");
+            source.append("    public long jParserHandle(String target) { jParserCheckTarget(target); return self; }\n\n");
         }
-        source.append("        this.self = self;\n    }\n\n");
-        if (root) {
-            if (manual) source.append("    private boolean responsible = true;\n    private long generation;\n");
-            if (buffers) source.append("""
-                        private com.github.xpenatan.jparser.api.NativeBuffer.Scope __jpBuffers;
-
-                        @Override public final synchronized com.github.xpenatan.jparser.api.NativeBuffer.Scope jParserBufferScope() {
-                            if (__jpBuffers == null && parent != null) __jpBuffers = parent.jParserBufferScope();
-                            if (__jpBuffers == null) __jpBuffers = new com.github.xpenatan.jparser.api.NativeBuffer.Scope(this);
-                            return __jpBuffers;
-                        }
-
-                    """);
-            source.append("    public boolean jParserAlive() { return self != 0 && (parent == null || parent.jParserAlive()); }\n\n")
-                    .append("    ").append(recipe.splitPackages() ? "protected " : "").append("final ")
-                    .append(buffers ? "synchronized " : "").append("void jParserInvalidate() {\n");
-            if (buffers) source.append("""
-                            if (__jpBuffers != null) {
-                                synchronized (__jpBuffers) {
-                                    __jpBuffers.invalidate();
-                                    self = 0;
-                                }
-                                __jpBuffers = null;
-                            } else self = 0;
-                    """);
-            else source.append("        self = 0;\n");
-            source.append(manual ? "        generation++;\n" : "").append("    }\n\n")
-                    .append("    ").append(recipe.splitPackages() ? "protected " : "").append("final void jParserCheckTarget(String target) {\n")
-                    .append("        if (!jParserAlive()) throw new IllegalStateException(\"Closed native handle\");\n")
-                    .append("        if (!").append(recipe.bindingClass()).append(".jParserTarget().equals(target)) throw new IllegalArgumentException(\"Incompatible native binding target\");\n    }\n\n");
-        }
-        source.append("    public long jParserHandle(String target) { jParserCheckTarget(target); return self; }\n\n");
         if (recipe.isBase(owner)) {
-            source.append("    ").append(access).append("final long jParserHandleAs").append(owner)
-                    .append("(String target) { jParserCheckTarget(target); return self; }\n\n");
+            source.append("    ").append(access).append("final long jParserHandleAs").append(owner).append("(String target) { ")
+                    .append(upcast == null ? "return super.jParserHandle(target);" : "jParserCheckTarget(target); return self;").append(" }\n\n");
         }
     }
 
-    private static void appendOwnership(StringBuilder source, String owner, boolean platform, boolean buffers) {
-        if (!platform) {
-            for (String signature : List.of("boolean native_hasOwnership()", "void native_releaseOwnership()",
-                    "void native_takeOwnership()", "void native_reset()", "void native_copy(" + owner + " other)"))
-                source.append("    public " + signature + " { " + JavaApiSource.STUB.strip() + " }\n");
-            return;
+    private static void appendOwnership(StringBuilder source, String owner, boolean platform) {
+        for (var method : List.of("boolean native_hasOwnership() { return jParserOwns(); }",
+                "void native_releaseOwnership() { jParserRelease(); }",
+                "void native_takeOwnership() { jParserTake(); }",
+                "void native_reset() { jParserReset(); }",
+                "void native_copy(" + owner + " other) { jParserCopy(other); }")) {
+            source.append("    public ").append(platform ? method : method.substring(0, method.indexOf('{')) + "{ " + JavaApiSource.STUB.strip() + " }").append("\n");
         }
-        source.append("""
-                    public boolean native_hasOwnership() { return self != 0 && parent == null && responsible; }
-                    public void native_releaseOwnership() {
-                        if (!native_hasOwnership()) throw new IllegalStateException("Not an owner");
-                        @RELEASE
-                        responsible = false;
-                    }
-                    public void native_takeOwnership() {
-                        if (!jParserAlive() || parent != null || responsible) throw new IllegalStateException("Cannot claim handle");
-                        responsible = true;
-                    }
-                    public void native_reset() {
-                        if (native_hasOwnership()) throw new IllegalStateException("Live owner");
-                        jParserInvalidate();
-                        parent = null;
-                    }
-                    public void native_copy(@TYPE other) {
-                        if (self != 0 || !other.jParserAlive()) throw new IllegalStateException("Invalid native copy");
-                        long token = other.generation;
-                        @ALIAS
-                        parent = () -> token == other.generation && other.jParserAlive();
-                        responsible = false;
-                        self = other.self;
-                    }
-                """.replace("@TYPE", owner)
-                .replace("@ALIAS", buffers ? "__jpBuffers = other.jParserBufferScope();" : "")
-                .replace("@RELEASE", buffers ? "native_invalidateBuffers();" : ""));
     }
 
-    // The root stores liveness. Every layer keeps the C++ address appropriate for its own calls.
-    private static void appendCleanup(StringBuilder source, Recipe recipe, List<Operation> listeners, Operation upcast) {
-        source.append("    ").append(recipe.splitPackages() ? "protected " : "").append("void jParserCheckListeners() {\n");
-        if (upcast != null) source.append("        super.jParserCheckListeners();\n");
+    private static void appendCleanup(StringBuilder source, Recipe recipe, List<Operation> listeners) {
+        source.append("    protected void jParserCheckListeners() {\n");
+        source.append("        super.jParserCheckListeners();\n");
         appendChecks(source, recipe, listeners);
-        source.append("    }\n\n    ").append(recipe.splitPackages() ? "protected " : "").append("void jParserDetachListeners() {\n");
+        source.append("    }\n\n    protected void jParserDetachListeners() {\n");
         appendDetach(source, listeners);
-        if (upcast != null) source.append("        super.jParserDetachListeners();\n");
+        source.append("        super.jParserDetachListeners();\n");
         source.append("    }\n\n");
-    }
-
-    private static void appendClose(StringBuilder source, Recipe recipe, Operation method, List<Operation> listeners, boolean hierarchy) {
-        source.append("    @Override\n    public void close() {\n")
-                .append("        if (!jParserAlive()) return;\n")
-                .append("        if (parent != null) { jParserInvalidate(); return; }\n")
-                .append("        long handle = self;\n");
-        if (hierarchy) {
-            source.append("        jParserCheckListeners();\n        jParserDetachListeners();\n");
-        } else {
-            if (listeners.size() > 1) appendChecks(source, recipe, listeners);
-            appendDetach(source, listeners);
-        }
-        if (recipe.settings() != null && recipe.settings().ownership().contains(method.owner()))
-            source.append("        if (!responsible) { jParserInvalidate(); return; }\n");
-        source.append("        jParserInvalidate();\n        ").append(recipe.bindingClass()).append(".").append(method.hook()).append("(handle);\n    }\n\n");
     }
 
     private static void appendChecks(StringBuilder source, Recipe recipe, List<Operation> listeners) {
         for (var listener : listeners) {
             String slot = "__jp" + listener.hook();
             source.append("        if (").append(slot).append(" != 0 && ").append(recipe.bindingClass()).append(".listenerCurrent(").append(slot)
-                    .append(") != 0) throw new IllegalStateException(\"Cannot close an active callback owner\");\n");
+                    .append(") != 0) throw new com.github.xpenatan.jparser.api.JParserException(\"Cannot close an active callback owner\");\n");
         }
     }
 

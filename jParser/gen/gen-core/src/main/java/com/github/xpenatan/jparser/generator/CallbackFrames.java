@@ -131,7 +131,7 @@ final class CallbackFrames {
     static void writeJava(Recipe r, Callback cb, Path directory, boolean platform) throws IOException {
         var declaration = new StringBuilder(packageLine(r)).append("public interface ").append(cb.name()).append(" {\n");
         for (var method : cb.methods()) {
-            declaration.append("    ").append(method.javaResult()).append(" ").append(method.name()).append("(")
+            declaration.append("    ").append(method.javaResult()).append(" ").append(r.callbackMethodName(method)).append("(")
                     .append(params(method.parameters())).append(");\n");
         }
         write(javaFile(directory, r, cb.name()), declaration.append("}\n").toString());
@@ -141,10 +141,6 @@ final class CallbackFrames {
         var source = new StringBuilder(JavaApiSource.apiPackage(r, true)).append(access).append("final class ").append(frame).append(" implements IntListener {\n")
                 .append("    private final ").append(cb.name()).append(" callback;\n\n")
                 .append("    ").append(access).append(frame).append("(").append(cb.name()).append(" callback) { this.callback = callback; }\n\n");
-        if (cb.methods().stream().anyMatch(CallbackFrames::borrows)) {
-            source.append("    private static final class Scope implements ").append(r.lifetimeName())
-                    .append(" {\n        boolean alive = true;\n        public boolean jParserAlive() { return alive; }\n    }\n\n");
-        }
         var dispatch = new StringBuilder("    @Override\n    public void accept(int signal) {\n        switch (signal) {\n");
         for (int i = 0; i < cb.methods().size(); ++i) {
             var method = cb.methods().get(i);
@@ -152,32 +148,35 @@ final class CallbackFrames {
             appendAccessors(source, r, cb.frame(method), prefix, method);
             dispatch.append("            case ").append(i).append(": ").append(prefix).append("call(); return;\n");
         }
-        dispatch.append("            default: throw new IllegalArgumentException(\"Unknown callback method\");\n        }\n    }\n");
+        dispatch.append("            default: throw new com.github.xpenatan.jparser.api.JParserException(\"Unknown callback method\");\n        }\n    }\n");
         write(javaFile(directory, r, frame), source.append(dispatch).append("}\n").toString());
-    }
-
-    private static boolean borrows(CallbackMethod method) {
-        return method.parameters().stream().anyMatch(p -> p.type() == NativeType.REFERENCE);
     }
 
     private static void appendAccessors(StringBuilder source, Recipe r, String frame, String prefix, CallbackMethod method) {
         var arguments = new ArrayList<String>();
+        var declarations = new StringBuilder();
+        var cleanup = new StringBuilder();
         for (var op : r.forOwner(frame)) {
             boolean reference = op.result() == NativeType.REFERENCE;
             String body = reference
-                    ? "long handle = " + r.bindingClass() + "." + op.hook() + "();\nreturn handle == 0 ? null : new " + op.javaResult() + "(handle, scope);\n"
+                    ? "long handle = " + r.bindingClass() + "." + op.hook() + "();\nreturn handle == 0 ? null : new " + op.javaResult() + "(handle, null);\n"
                     : ByteTransfers.publicBody(r, op, frame);
             if (method.result() == NativeType.REFERENCE && op.name().equals("setResult")) {
-                body = "if (value == null || value.parent != null) throw new IllegalStateException(\"Callback must provide an independently owned object\");\n" + body;
+                body = "if (value == null || value.jParserBorrowed()) throw new com.github.xpenatan.jparser.api.JParserException(\"Callback must provide an independently owned object\");\n" + body;
             }
             source.append("    private ").append(op.javaResult()).append(" ").append(prefix).append(op.name()).append("(")
-                    .append(reference ? "Scope scope" : params(op.parameters())).append(") {\n")
+                    .append(params(op.parameters())).append(") {\n")
                     .append(indent(body, 8)).append("    }\n\n");
-            if (op.parameters().isEmpty()) arguments.add(prefix + op.name() + (reference ? "(scope)" : "()"));
+            if (reference) {
+                String local = op.name();
+                declarations.append(op.javaResult()).append(" ").append(local).append(" = null;\n");
+                arguments.add(local + " = " + prefix + local + "()");
+                cleanup.append("    if (").append(local).append(" != null) ").append(local).append(".jParserExpireBorrow();\n");
+            } else if (op.parameters().isEmpty()) arguments.add(prefix + op.name() + "()");
         }
-        String call = "callback." + method.name() + "(" + String.join(", ", arguments) + ")";
+        String call = "callback." + r.callbackMethodName(method) + "(" + String.join(", ", arguments) + ")";
         String invocation = (method.result() == NativeType.VOID ? call : prefix + "setResult(" + call + ")") + ";\n";
-        if (borrows(method)) invocation = "Scope scope = new Scope();\ntry {\n" + indent(invocation, 4) + "} finally {\n    scope.alive = false;\n}\n";
+        if (!cleanup.isEmpty()) invocation = declarations + "try {\n" + indent(invocation, 4) + "} finally {\n" + cleanup + "}\n";
         source.append("    private void ").append(prefix).append("call() {\n").append(indent(invocation, 8)).append("    }\n\n");
     }
 

@@ -43,7 +43,7 @@ public final class JavaApiSource {
                     + "public interface IntListener {\n    void accept(int value);\n\n}\n");
         }
         if (platform && !recipe.arrayTypes().isEmpty()) PrimitiveArrays.writeJava(recipe, directory);
-        for (var enumeration : recipe.enumTypes()) EnumBindings.writeJava(recipe, enumeration, directory);
+        for (var enumeration : recipe.enumTypes()) EnumBindings.writeJava(recipe, enumeration, directory, platform);
         for (var callback : recipe.callbacks()) CallbackFrames.writeJava(recipe, callback, directory, platform);
         var methods = recipe.owners().stream().flatMap(owner -> recipe.forOwner(owner).stream()).filter(Operation::exposed).flatMap(op -> op.publicForms().stream()).toList();
         write(javaFile(directory, recipe, recipe.facade()), libraryFacade(recipe, methods, platform, ffm));
@@ -52,7 +52,7 @@ public final class JavaApiSource {
         }
     }
 
-    static final String STUB = "throw new UnsupportedOperationException(\"Compile-only jParser API\");\n";
+    static final String STUB = "throw new com.github.xpenatan.jparser.api.JParserException(\"Compile-only jParser API\");\n";
 
     static String apiPackage(Recipe recipe, boolean platform) {
         return apiPackage(recipe, platform, recipe.facade());

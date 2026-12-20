@@ -1,5 +1,6 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.CallbackClassImpl;
 import demo.testlib.CallbackClassManualImpl;
 import demo.testlib.CallbackDriver;
@@ -12,39 +13,49 @@ import demo.testlib.TestLib;
 
 public final class NamedCallbacks {
     public static void verify(TestLib api) {
-        try (TestDerived child = api.createTestDerived(10);
-             DefaultCallbackClass defaults = api.createDefaultCallbackClass()) {
-            Receiver first = new Receiver(api, child);
-            Receiver second = new Receiver(api, child);
-            check(api.dispatch(first, child) == 30, "three-method dispatch");
-            first.verifyCalls(3);
-            check(api.dispatchAll(first, child) == 30, "full dispatch");
-            first.verifyCalls(12);
-            check(api.dispatchManual(second, child) == 30, "manual dispatch");
-            second.verifyCalls(5);
-            check(defaults.addInt(6, 7) == 13, "native callback base method");
-            check(api.dispatchDefault() == 48, "native defaults");
-            check(api.dispatchPartial((a, b) -> a * b) == 218, "partial override");
-            verifyProvider(api, child);
-            verifyRetained(api, child, first, second);
-            verifyFailure(api);
+        TestDerived child = api.createTestDerived(10);
+        try {
+            DefaultCallbackClass defaults = api.createDefaultCallbackClass();
+            try {
+                Receiver first = new Receiver(api, child);
+                Receiver second = new Receiver(api, child);
+                check(api.dispatch(first, child) == 30, "three-method dispatch");
+                first.verifyCalls(3);
+                check(api.dispatchAll(first, child) == 30, "full dispatch");
+                first.verifyCalls(12);
+                check(api.dispatchManual(second, child) == 30, "manual dispatch");
+                second.verifyCalls(5);
+                check(defaults.addInt(6, 7) == 13, "native callback base method");
+                check(api.dispatchDefault() == 48, "native defaults");
+                check(api.dispatchPartial((a, b) -> a * b) == 218, "partial override");
+                verifyProvider(api, child);
+                verifyRetained(api, child, first, second);
+                verifyFailure(api);
+            } finally {
+                defaults.dispose();
+            }
+        } finally {
+            child.dispose();
         }
     }
 
     private static void verifyProvider(TestLib api, TestDerived child) {
-        // The enclosing try-with-resources keeps the original object alive throughout the native call.
+        // The caller owns the original object throughout the native call.
         check(api.dispatchProvider(request -> child, child) == 20, "provider identity and virtual call");
         try {
             api.dispatchProvider(request -> request, child);
             throw new RuntimeException("Temporary callback borrow escaped");
-        } catch (IllegalStateException expected) {}
-        try (TestDerived other = api.createTestDerived(10)) {
+        } catch (JParserException expected) {}
+        TestDerived other = api.createTestDerived(10);
+        try {
             check(api.dispatchProvider(request -> other, child) == -1, "provider pointer mismatch");
             other.dispose();
             try {
                 api.dispatchProvider(request -> other, child);
                 throw new RuntimeException("Closed provider object accepted");
-            } catch (IllegalStateException expected) {}
+            } catch (JParserException expected) {}
+        } finally {
+            other.dispose();
         }
         check(child.score() == 20, "borrowed provider result was released");
     }
@@ -57,13 +68,14 @@ public final class NamedCallbacks {
         try {
             api.dispatchException(callback, -1);
             throw new RuntimeException("Missing callback exception");
-        } catch (IllegalStateException expected) {}
+        } catch (JParserException expected) {}
         check(api.dispatchException(callback, 7) == 8, "callback exception recovery");
     }
 
     private static void verifyRetained(TestLib api, TestBase child, Receiver first, Receiver second) {
         int before = api.activeRegistrations();
-        try (CallbackDriver driver = api.createCallbackDriver()) {
+        CallbackDriver driver = api.createCallbackDriver();
+        try {
             driver.setPrimary(first);
             check(api.activeRegistrations() == before + 1, "registration");
             first.active = driver;
@@ -81,8 +93,10 @@ public final class NamedCallbacks {
             try {
                 driver.dispatchRetained(child);
                 throw new RuntimeException("Empty callback accepted");
-            } catch (IllegalStateException expected) {}
+            } catch (JParserException expected) {}
             driver.setPrimary(first);
+        } finally {
+            driver.dispose();
         }
         check(api.activeRegistrations() == before, "registration survived driver disposal");
     }
@@ -130,11 +144,11 @@ public final class NamedCallbacks {
                 try {
                     active.close();
                     throw new RuntimeException("Active callback owner closed");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
                 try {
                     active.setPrimary(null);
                     throw new RuntimeException("Unregistered active callback");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
             }
             return a + b;
         }

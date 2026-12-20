@@ -1,6 +1,8 @@
 package com.github.xpenatan.jparser.builder;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import com.github.xpenatan.jparser.api.NativeBuffer;
+import com.github.xpenatan.jparser.api.NativeObject;
 import com.github.xpenatan.jparser.api.NativeMemory;
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
 import java.nio.file.Files;
@@ -17,13 +19,69 @@ class SharedRuntimeTest {
     // A view needs no native allocation. Simulate independent heaps with equal numeric addresses.
     private static final class Memory extends NativeMemory {
         final int id;
-        final NativeBuffer.Scope scope = new NativeBuffer.Scope(() -> true);
+        final NativeBuffer.Scope scope = new NativeBuffer.Scope(null);
         Memory(int id) { this.id = id; }
         protected int domain() { return id; }
         protected long access(int op, long address, long value) {
             throw new AssertionError("Unexpected allocation or transfer");
         }
+        NativeBuffer viewOf(Handle owner) { return view(owner.jParserBufferScope(), 100, 4, true); }
         NativeBuffer range(long size) { return view(scope, 100, size, true); }
+    }
+
+    private static final class Handle extends NativeObject {
+        Handle(long address) { super(address); }
+        Handle(long address, Handle parent) { super(address, parent); }
+        protected String jParserTarget() { return "test"; }
+        long closeHandle() { return jParserTakeForClose(); }
+        void copy(Handle other) { jParserCopy(other); }
+        void reset() { jParserReset(); }
+        void release() { jParserRelease(); }
+    }
+
+    @Test void handlesExpireWithoutRevivingAliasesOrDeletingBorrowedObjects() {
+        assertThrows(JParserException.class, () -> new Handle(0));
+        var owner = new Handle(42);
+        assertThrows(JParserException.class, () -> owner.jParserHandle("wrong"));
+        var child = new Handle(43, owner);
+        assertEquals(0, child.closeHandle());
+        assertEquals(42, owner.jParserHandle("test"));
+        var callback = new Handle(44, null);
+        var view = new Handle(45, callback);
+        callback.jParserExpireBorrow();
+        assertFalse(view.jParserAlive());
+        assertThrows(JParserException.class, () -> view.jParserHandle("test"));
+        child.copy(owner);
+        var alias = new Handle(46, child);
+        child.reset();
+        child.copy(owner);
+        assertFalse(alias.jParserAlive());
+        assertEquals(42, owner.closeHandle());
+        assertEquals(0, owner.closeHandle());
+        assertFalse(child.jParserAlive());
+        var released = new Handle(47);
+        released.release();
+        assertEquals(0, released.closeHandle());
+    }
+
+    @Test void callbackExpiryAlsoRevokesEscapedLeases() {
+        var memory = new Memory(1);
+        var callback = new Handle(1, null);
+        var view = memory.viewOf(callback);
+        try (var lease = view.borrow(memory, false)) {
+            callback.jParserExpireBorrow();
+            assertFalse(callback.jParserAlive());
+            assertThrows(JParserException.class, view::byteSize);
+            assertThrows(JParserException.class, lease::address);
+            assertThrows(JParserException.class, lease::intSize);
+        }
+        var owner = new Handle(2);
+        try (var lease = memory.viewOf(owner).borrow(memory, false)) {
+            assertThrows(JParserException.class, owner::closeHandle);
+            assertTrue(owner.jParserAlive());
+            assertEquals(100, lease.address());
+        }
+        assertEquals(2, owner.closeHandle());
     }
 
     @Test void zeroCopySlicesPinTheProducerAndCheckTheActualMemory() {
@@ -33,23 +91,23 @@ class SharedRuntimeTest {
         var data = producer.range(32);
         var slice = data.slice(3, 20).slice(5, 4);
         assertEquals(0, data.slice(32, 0).byteSize());
-        assertThrows(IndexOutOfBoundsException.class, () -> data.slice(1, Long.MAX_VALUE));
-        assertThrows(IndexOutOfBoundsException.class, () -> data.slice(-1, 1));
-        assertThrows(IndexOutOfBoundsException.class, () -> data.slice(0, -1));
-        assertThrows(IllegalArgumentException.class, () -> slice.asReadOnly().slice(0, 1).borrow(peer, true));
-        assertThrows(IllegalArgumentException.class, () -> slice.borrow(foreign, false));
+        assertThrows(JParserException.class, () -> data.slice(1, Long.MAX_VALUE));
+        assertThrows(JParserException.class, () -> data.slice(-1, 1));
+        assertThrows(JParserException.class, () -> data.slice(0, -1));
+        assertThrows(JParserException.class, () -> slice.asReadOnly().slice(0, 1).borrow(peer, true));
+        assertThrows(JParserException.class, () -> slice.borrow(foreign, false));
         var lease = slice.borrow(peer, true);
         assertEquals(108, lease.address());
         assertEquals(4, lease.intSize());
-        assertThrows(IllegalStateException.class, producer.scope::invalidate);
+        assertThrows(JParserException.class, producer.scope::invalidate);
         lease.close();
         lease.close();
-        assertThrows(IllegalStateException.class, lease::address);
+        assertThrows(JParserException.class, lease::address);
         producer.scope.invalidate();
-        assertThrows(IllegalStateException.class, data::byteSize);
-        assertThrows(IllegalStateException.class, () -> slice.borrow(peer, true));
+        assertThrows(JParserException.class, data::byteSize);
+        assertThrows(JParserException.class, () -> slice.borrow(peer, true));
         try (var big = producer.range(1L << 32).borrow(peer, false)) {
-            assertThrows(IllegalArgumentException.class, big::intSize);
+            assertThrows(JParserException.class, big::intSize);
         }
     }
 
@@ -84,6 +142,9 @@ class SharedRuntimeTest {
         var generated = sdk.generate().toPath();
         var handle = Files.readString(root.resolve("jni/demo/mesh/Mesh.java"));
         var facade = Files.readString(root.resolve("jni/demo/mesh/MeshApi.java"));
+        assertTrue(handle.contains("extends com.github.xpenatan.jparser.api.NativeObject"));
+        assertFalse(handle.contains("AutoCloseable") || handle.contains("private long self"));
+        assertTrue(facade.contains("__lease.close()"));
         assertTrue(handle.contains("NativeBuffer getDataBuffer()"));
         assertTrue(handle.contains("long getData()"));
         assertTrue(facade.contains("owner.jParserHandleAsMesh("));

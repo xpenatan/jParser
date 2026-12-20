@@ -93,9 +93,9 @@ public final class ListenerSupport {
         String slot = "__jp"+op.hook();
         String param = op.parameters().get(0).name();
         String dispatch = dispatch(op.parameters().get(0));
-        return "if ("+slot+" != 0 && "+r.bindingClass()+".listenerCurrent("+slot+") != 0) throw new IllegalStateException(\"Cannot unregister the active callback\");\n"
+        return "if ("+slot+" != 0 && "+r.bindingClass()+".listenerCurrent("+slot+") != 0) throw new com.github.xpenatan.jparser.api.JParserException(\"Cannot unregister the active callback\");\n"
                 +"long next = "+param+" == null ? 0 : "+r.bindingClass()+".retainListener("+dispatch+");\n"
-                +"if ("+param+" != null && next == 0) throw new IllegalStateException(\"Native listener allocation failed\");\n"
+                +"if ("+param+" != null && next == 0) throw new com.github.xpenatan.jparser.api.JParserException(\"Native listener allocation failed\");\n"
                 +"try { "+r.bindingClass()+"."+op.hook()+"(self, next); } catch (RuntimeException | Error e) {\n"
                 +"    if (next != 0) "+r.bindingClass()+".releaseListener(next);\n    throw e;\n}\n"
                 +"long previous = "+slot+";\n"+slot+" = next;\nif (previous != 0) "+r.bindingClass()+".releaseListener(previous);\n";

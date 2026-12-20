@@ -1,5 +1,6 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import com.github.xpenatan.jparser.api.NativeBuffer;
 import demo.shared.corelib.CoreApi;
 import demo.shared.label.LabelApi;
@@ -11,7 +12,8 @@ public final class SharedBuffers {
 
     public static void verify(CoreApi core, WriterApi writers, ReaderApi reader, LabelApi labels) {
         NativeBuffer expired;
-        try (var state = core.create(0)) {
+        var state = core.create(0);
+        try {
             var all = state.dataBuffer();
             var slice = all.slice(4, 4);
             if (all.byteSize() != 8 || writers.stamp(slice) != state.data() + 4)
@@ -22,16 +24,16 @@ public final class SharedBuffers {
             try {
                 all.slice(5, 4);
                 throw new RuntimeException("Out-of-range slice");
-            } catch (IndexOutOfBoundsException expected) {}
+            } catch (JParserException expected) {}
             try {
                 writers.stamp(slice.asReadOnly());
                 throw new RuntimeException("Write through read-only view");
-            } catch (IllegalArgumentException expected) {}
+            } catch (JParserException expected) {}
             try (var lease = slice.borrow(core.memory(), false)) {
                 try {
                     state.resizeBytes(32);
                     throw new RuntimeException("Resize during native borrow");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
             }
             state.resizeBytes(32);
             expectExpired(reader, slice);
@@ -39,6 +41,8 @@ public final class SharedBuffers {
             state.native_invalidateBuffers();
             expectExpired(reader, frame);
             expired = state.dataBuffer();
+        } finally {
+            state.dispose();
         }
         expectExpired(reader, expired);
 
@@ -54,7 +58,7 @@ public final class SharedBuffers {
                 try {
                     labels.firstByte(slice);
                     throw new RuntimeException("Independent Wasm heap accepted a foreign address");
-                } catch (IllegalArgumentException expected) {}
+                } catch (JParserException expected) {}
             }
             bytes.resize(64);
             expectExpired(reader, slice);
@@ -65,6 +69,6 @@ public final class SharedBuffers {
         try {
             reader.firstByte(bytes);
             throw new RuntimeException("Stale buffer accepted");
-        } catch (IllegalStateException expected) {}
+        } catch (JParserException expected) {}
     }
 }

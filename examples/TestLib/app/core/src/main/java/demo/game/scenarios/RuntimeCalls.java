@@ -1,11 +1,13 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.TestLib;
 
 public final class RuntimeCalls {
     public static void verify(TestLib api) {
         int live = api.liveTextProbes();
-        try (var text = api.createTextProbe()) {
+        var text = api.createTextProbe();
+        try {
             if (!"hello".equals(text.echoText("hello"))) throw new IllegalStateException("String binding");
             for (char unit : new char[]{0, 0x7fff, 0x8000, 0xffff}) {
                 if (text.codeUnit(unit) != unit) throw new IllegalStateException("UTF-16 binding");
@@ -24,13 +26,14 @@ public final class RuntimeCalls {
             try {
                 api.stamp(view);
                 throw new RuntimeException("View survived resize");
-            } catch (IllegalStateException expected) {
+            } catch (JParserException expected) {
                 // Resizing can move the storage.
             }
             text.native_releaseOwnership();
             if (text.native_hasOwnership()) throw new IllegalStateException("Ownership release");
             text.native_takeOwnership();
-            try (var alias = api.createTextProbe()) {
+            var alias = api.createTextProbe();
+            try {
                 alias.close();
                 alias.native_copy(text);
                 if (alias.native_hasOwnership() || !"second".equals(alias.retained()))
@@ -40,18 +43,18 @@ public final class RuntimeCalls {
                 try {
                     borrowed.byteSize();
                     throw new RuntimeException("Alias survived owner resize");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
                 var reset = alias.dataBuffer();
                 try {
                     alias.native_takeOwnership();
                     throw new IllegalArgumentException("Alias claimed ownership");
-                } catch (IllegalStateException expected) {
+                } catch (JParserException expected) {
                     alias.native_reset();
                 }
                 try {
                     reset.byteSize();
                     throw new RuntimeException("View survived manual reset");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
                 if (alias.jParserAlive()) throw new IllegalStateException("Alias reset");
                 alias.native_copy(text);
                 var ownerView = alias.dataBuffer();
@@ -59,9 +62,13 @@ public final class RuntimeCalls {
                 try {
                     ownerView.byteSize();
                     throw new RuntimeException("Alias view survived owner disposal");
-                } catch (IllegalStateException expected) {}
+                } catch (JParserException expected) {}
                 if (alias.jParserAlive()) throw new IllegalStateException("Expired alias");
+            } finally {
+                alias.dispose();
             }
+        } finally {
+            text.dispose();
         }
         if (api.liveTextProbes() != live) throw new IllegalStateException("Native object leak");
         try (var count = api.memory().intValue(0);

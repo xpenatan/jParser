@@ -1,5 +1,6 @@
 package com.github.xpenatan.jparser.gradle
 
+import com.github.xpenatan.jparser.idl.IDLRenaming
 import com.github.xpenatan.jparser.model.LibraryDefinition
 import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.FfmBindingOptions
@@ -89,6 +90,7 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
         configureLibrary.add { ffm(configure) }
     }
 
+    fun idlRenaming(listener: IDLRenaming) { configureLibrary.add { idlRenaming(listener) } }
     fun generationDebugListener(enabled: Boolean) { configureLibrary.add { generationDebugListener(enabled) } }
     fun finalClass(value: Boolean) { configureLibrary.add { finalClass(value) } }
     fun finalClass(type: String, value: Boolean) { configureLibrary.add { finalClass(type, value) } }

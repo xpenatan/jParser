@@ -14,14 +14,22 @@ public final class SharedMemory {
         var test = new TestLib();
         var core = new CoreApi();
         var writer = new WriterApi();
-        try (var text = test.createTextProbe(); var state = core.create(0)) {
-            if (!(text instanceof NativeObject) || !(state instanceof NativeObject))
-                throw new AssertionError("Missing shared NativeObject");
-            NativeBuffer vertices = text.dataBuffer().slice(4, 4);
-            if (writer.stamp(vertices) != text.data() + 4 || text.readByte(4) != 89)
-                throw new AssertionError("SharedLib failed to write TestLib memory in place");
-            if (test.stamp(state.dataBuffer().slice(4, 4)) != state.data() + 4 || state.readByte(4) != 89)
-                throw new AssertionError("TestLib failed to write SharedLib memory in place");
+        var text = test.createTextProbe();
+        try {
+            var state = core.create(0);
+            try {
+                if (!(text instanceof NativeObject) || !(state instanceof NativeObject))
+                    throw new AssertionError("Missing shared NativeObject");
+                NativeBuffer vertices = text.dataBuffer().slice(4, 4);
+                if (writer.stamp(vertices) != text.data() + 4 || text.readByte(4) != 89)
+                    throw new AssertionError("SharedLib failed to write TestLib memory in place");
+                if (test.stamp(state.dataBuffer().slice(4, 4)) != state.data() + 4 || state.readByte(4) != 89)
+                    throw new AssertionError("TestLib failed to write SharedLib memory in place");
+            } finally {
+                state.dispose();
+            }
+        } finally {
+            text.dispose();
         }
         for (String type : new String[]{"NativeObject", "NativeBuffer", "helper/NativeFloatArray"}) {
             var resources = SharedMemory.class.getClassLoader().getResources("com/github/xpenatan/jparser/api/" + type + ".class");

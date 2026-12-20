@@ -1,5 +1,6 @@
 package demo.game;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.manual.MathLibrary;
 
 public final class Game {
@@ -13,7 +14,8 @@ public final class Game {
         try {
             math.scaled(Integer.MAX_VALUE);
             throw new RuntimeException("The custom C++ body accepted an overflowing result");
-        } catch (IllegalStateException expected) {
+        } catch (JParserException expected) {
+            if (!expected.getMessage().contains("ManualMath.scaled")) throw expected;
             if (math.scaled(-21) != -42) {
                 throw new IllegalStateException("The custom C++ body failed after an overflow");
             }

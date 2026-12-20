@@ -12,8 +12,7 @@ enum TestEnumLib {
 
 /* @jparser SubPackage="core.enums" */
 enum TestEnumWithinClass {
-    /* @jparser JavaName="e_val_renamed" */
-    "TestEnumClass::e_val"
+    "TestEnumClass::e_val" //[-RENAME=e_val_renamed]
 };
 
 enum TestEnumClassWithinClass {
@@ -184,8 +183,7 @@ interface SampleArray {
 interface MethodTest {
     void MethodTest();
     void MethodTest(long initial);
-    /* @jparser OwnedFactory */
-    static MethodTest fromText([Ref] NativeText text);
+    static MethodTest fromText([Ref] NativeText text); //[-NEW_OBJECT]
     /* @jparser Status */ void add(long delta);
     long value();
     void copyFrom(MethodTest other);
@@ -193,8 +191,7 @@ interface MethodTest {
     SampleArray samples();
     long requirePositive();
     [Const] DOMString describe([Const] DOMString text, long index);
-    /* @jparser JavaName="describe" */
-    [Const, BindTo="describe"] DOMString describeView(ValueView other, long index);
+    [Const, BindTo="describe"] DOMString describeView(ValueView other, long index); //[-RENAME=describe]
     double mixValues(boolean subtract, byte small, unsigned short medium, long long wide, float value, double scale);
     TestMode changeMode(TestMode mode);
     any identityToken();
@@ -238,8 +235,7 @@ interface ScalarMethods {
     static float single(float value);
     static double twice(double value);
     static long select(long value);
-    /* @jparser JavaName="select" */
-    [BindTo="select"] static double selectDouble(double value);
+    [BindTo="select"] static double selectDouble(double value); //[-RENAME=select]
     static double combine(byte small, short medium, long integer, long long wide, float fraction, double precision, boolean negate);
 };
 

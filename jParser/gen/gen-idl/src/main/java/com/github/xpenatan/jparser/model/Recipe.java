@@ -297,7 +297,6 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         return settings != null && !settings.packages().isEmpty();
     }
 
-    public String lifetimeName() { return "com.github.xpenatan.jparser.api.NativeLifetime"; }
     public String bindingPackage() {
         return obfuscateBindings ? "n.p" + RecipeIO.digest(javaPackage + "|" + library).substring(0, 16) : javaPackage + ".natives";
     }
@@ -337,17 +336,21 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         }).toList();
     }
 
+    public String callbackMethodName(CallbackMethod method) {
+        return settings == null ? method.name() : settings.methodNames().getOrDefault(method.name(), method.name());
+    }
+
     public String apiFingerprint() {
         String members = operations.stream().filter(Operation::exposed).flatMap(o -> o.publicForms().stream()).map(o -> o.kind()+":"+o.key()+":"+o.status())
                 .sorted().collect(Collectors.joining("\n"));
-        if (schema >= 8) members += "\nshared-memory-v1";
+        if (schema >= 8) members += "\nshared-memory-v1\nnative-object-v2";
         for (var op : operations) for (var block : op.blocks())
             if (block.target().equals("JPARSER")) members += "\n" + op.key() + block.body();
-        for (var type : enumerations) members += "\nenum:" + type.javaType() + type.enumNames();
+        for (var type : enumerations) members += "\nnative-enum-custom:" + type.javaType() + type.enumNames();
         for (var op : operations) if (op.member() != null && op.member().kind() == MemberKind.UPCAST) members += "\n" + op.owner() + " extends " + op.member().name();
         for (var callback : callbacks()) {
             for (var method : callback.methods()) {
-                members += "\n" + callback.javaName() + (schema < 7 ? "" : "." + method.name()) + method.descriptor();
+                members += "\n" + callback.javaName() + (schema < 7 ? "" : "." + callbackMethodName(method)) + method.descriptor();
             }
         }
         if (settings != null) {

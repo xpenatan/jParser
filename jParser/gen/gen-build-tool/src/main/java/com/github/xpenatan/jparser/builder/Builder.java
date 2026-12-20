@@ -1,5 +1,6 @@
 package com.github.xpenatan.jparser.builder;
 
+import com.github.xpenatan.jparser.idl.IDLRenaming;
 import com.github.xpenatan.jparser.api.NativePlatform;
 import com.github.xpenatan.jparser.builder.game.GameBuilder;
 import com.github.xpenatan.jparser.builder.tool.LibraryBackend;
@@ -132,6 +133,12 @@ public final class Builder {
         if (!sharing) throw new IllegalArgumentException("Use shared { ffm { ... } } for generation or ffm(name) for a build");
         if (policy.ffm == null) policy.ffm = new FfmBindingOptions();
         configure.accept(policy.ffm);
+        return this;
+    }
+
+    /** Receives IDL method names after explicit aliases and removal of overload suffixes. */
+    public Builder idlRenaming(IDLRenaming listener) {
+        policy.renaming = java.util.Objects.requireNonNull(listener);
         return this;
     }
 

@@ -27,6 +27,8 @@ public final class IdlParser {
     private static final Pattern TOKEN = Pattern.compile(
             "\\s+|//[^\\r\\n]*|/\\*[\\s\\S]*?\\*/|\"[^\"\\r\\n]*\"|[A-Za-z_][A-Za-z0-9_]*|[0-9]+|.");
     private static final Pattern IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Pattern RENAME = Pattern.compile("\\h*(?:,\\h*)?//\\h*\\[-RENAME=([A-Za-z_][A-Za-z_0-9]*)]");
+    private static final Pattern NEW_OBJECT = Pattern.compile("\\h*//\\h*\\[-NEW_OBJECT]");
     private static final String HINT = "/* @jparser ";
 
     private record Token(String text, int start, int end, int line, boolean hint) {}
@@ -140,13 +142,21 @@ public final class IdlParser {
             for (String part : spelling.split("::", -1)) {
                 if (!IDENTIFIER.matcher(part).matches()) throw error("Invalid enum member " + spelling);
             }
-            var value = new IdlEnumValue(spelling, range(token), javaName);
+            var value = new IdlEnumValue(spelling, range(token), trailingName(javaName));
             if (!names.add(value.name())) throw error("Duplicate enum member " + value.name());
             values.add(value);
         } while (take(",") && !peek("}"));
         expect("}");
         expect(";");
         return new IdlEnum(name, range(start), attributes, values);
+    }
+
+    private String trailingName(String existing) {
+        Token last = tokens.get(index - 1);
+        var match = RENAME.matcher(text).region(last.end(), text.length());
+        if (!match.lookingAt()) return existing;
+        if (existing != null) throw new IllegalArgumentException(source + ":" + last.line() + ": Duplicate Java name");
+        return match.group(1);
     }
 
     private IdlMember member(String owner) {
@@ -166,6 +176,13 @@ public final class IdlParser {
         String name = identifier();
         var parameters = parameters();
         expect(";");
+        String alias = trailingName(null);
+        if (alias != null) {
+            if (attributes.stream().anyMatch(a -> a.name().equals("JavaName"))) throw error("Duplicate Java name");
+            attributes.add(new IdlExtendedAttribute("JavaName", alias, true));
+        }
+        if (NEW_OBJECT.matcher(text).region(tokens.get(index - 1).end(), text.length()).lookingAt())
+            attributes.add(new IdlExtendedAttribute("OwnedFactory", null, true));
         if (result.name().equals("void") && !result.array() && !result.nullable() && name.equals(owner)) {
             if (isStatic) throw error("Invalid owned constructor on " + owner);
             return new IdlConstructor(name, range(start), attributes, parameters);

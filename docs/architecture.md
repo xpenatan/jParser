@@ -412,7 +412,7 @@ The [TestLib IDL](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) uses
 | [Named callbacks](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/NamedCallbacks.java) | Twelve virtual methods on a single implementation, five manual methods, native defaults and a partial override, retained registrations, borrowed provider results, exception delivery and recovery. |
 | [Typed callbacks](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/TypedCallbacks.java) and [listeners](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/CallbackCalls.java) | Scalar, enum, pointer, string, buffer and array results, nested dispatch, replacement, unregistration, worker delivery where available and expiry of borrowed arguments. |
 
-Use `Derived implements Base;` for ordinary inheritance. Use `[Prefix]` to qualify a C++ type, `[NoDelete]` for borrowed or static-only interfaces, and `[JSImplementation]` for native virtual callbacks. The generator keeps jParser-specific metadata in comments, including `/* @jparser JavaName="select" */` and `/* @jparser Scoped */`. The parser reports ambiguous overloads and unsupported callback ownership before native compilation.
+Use `Derived implements Base;` for ordinary inheritance. Use `[Prefix]` to qualify a C++ type, `[NoDelete]` for borrowed or static-only interfaces, and `[JSImplementation]` for native virtual callbacks. The generator keeps jParser-specific metadata in comments, including `//[-RENAME=select]` and `/* @jparser Scoped */`. The parser reports ambiguous overloads and unsupported callback ownership before native compilation.
 
 **Emscripten WebIDL compatibility.** The upstream Binder takes one input IDL and one output basename. The Builder reads the library’s IDL to generate Java and the native ABI. It appends the SDK transfer interfaces the library uses to a build copy at `build/generated/jparser/webidl/library.idl`. Web and web-static builds pass this single file to `webidl_binder.py` and compile the resulting C++ glue against the SDK and library headers. TeaVM uses the jParser adapter. Run `:verifyWebIdl` to execute the upstream JavaScript glue with TestLib’s native library in Node. [Binder integration check](../checks/src/main/webidl/check.cjs) · [Emscripten WebIDL Binder](https://emscripten.org/docs/porting/connecting_cpp_and_javascript/WebIDL-Binder.html)
 
@@ -445,7 +445,7 @@ interface ArrayCallbackImpl {
 };
 ```
 
-`NativeInts` exposes a C++ vector through its constructor, size, append and indexed read methods. jParser exposes it as `int[]` by default. A Java callback implements `int[] invoke(int[] values)`. A Binder JavaScript callback receives a borrowed native address, wraps it as `NativeInts`, and returns the address of a live result vector. TestLib copies that vector before the native call returns. Keep the result alive through the call and unregister a retained JS listener before destroying it. Java-only mapping hints belong in comments so Emscripten sees ordinary Binder declarations. Use distinct Binder names with `[BindTo]` when overloads have the same arity. A `JavaName` hint can keep those methods overloaded in Java. For a same-arity constructor such as `MethodTest.fromText`, expose a static C++ factory returning a freshly allocated object and mark it `/* @jparser OwnedFactory */`. Java keeps the corresponding `createMethodTest(String)` overload and the returned object owns its handle. [TestLib declarations](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) · [Native callback interfaces](../examples/TestLib/lib/builder/src/main/cpp/source/TestLib/include/testlib/CallbackInterfaces.hpp)
+`NativeInts` exposes a C++ vector through its constructor, size, append and indexed read methods. jParser exposes it as `int[]` by default. A Java callback implements `int[] invoke(int[] values)`. A Binder JavaScript callback receives a borrowed native address, wraps it as `NativeInts`, and returns the address of a live result vector. TestLib copies that vector before the native call returns. Keep the result alive through the call and unregister a retained JS listener before destroying it. Java-only mapping hints belong in comments so Emscripten sees ordinary Binder declarations. Use distinct Binder names with `[BindTo]` when overloads have the same arity. A trailing `//[-RENAME=select]` comment can keep those methods overloaded in Java. For a same-arity constructor such as `MethodTest.fromText`, expose a static C++ factory returning a freshly allocated object and end its declaration with `//[-NEW_OBJECT]`. Java keeps the corresponding `createMethodTest(String)` overload and the returned object owns its handle. [TestLib declarations](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) · [Native callback interfaces](../examples/TestLib/lib/builder/src/main/cpp/source/TestLib/include/testlib/CallbackInterfaces.hpp)
 
 A one-argument instance setter retains its callback until replacement, removal or close. Mark a parameter `/* @jparser Scoped */` when the native method uses it during that call. The generated adapter releases its registration on both success and failure. For example, `CallbackTest.evaluate` accepts two scoped callbacks and returns their computed result. During an upcall, the generated bridge keeps its typed C++ arguments in a frame for that invocation. Java reads the arguments and writes the result through generated ABI operations. A nested call gets a separate frame. Borrowed objects passed to Java expire when the callback returns. For an object-pointer array input, the native function receives a vector of borrowed pointers. For indexed access to objects owned by native storage, TestLib returns a borrowed element from `SampleValues.at`. jParser does not define ownership for callbacks that transfer a native object to the caller or accept another callback as an argument.
 
@@ -748,9 +748,12 @@ To have jParser build and package the native SDK, use `library.buildNative(Nativ
 The game code is the same across all four targets.
 
 ```java
-try (MethodTest value = api.createMethodTest(40)) {
+MethodTest value = api.createMethodTest(40);
+try {
     value.add(2);
     return value.value();
+} finally {
+    value.dispose();
 }
 ```
 
@@ -842,7 +845,7 @@ When an operation needs custom native code, put a heading immediately before its
 
 | Native heading | What happens during the build |
 |---|---|
-| `[-C;-NATIVE]` | The C compiler builds the authored body directly in the exported function in `abi/src/<library>_bindings.c`. The caller uses the C result directly. For a WebIDL `Status`-annotated method, Java throws `IllegalStateException` when the returned status is nonzero. |
+| `[-C;-NATIVE]` | The C compiler builds the authored body directly in the exported function in `abi/src/<library>_bindings.c`. The caller uses the C result directly. For a WebIDL `Status`-annotated method, Java throws `JParserException` when the returned status is nonzero. |
 | `[-CPP;-NATIVE]` | The body goes into the exported function in `abi/src/<library>.cpp`, with the configured upstream header in scope. The function uses C linkage and the facade handles C++ exceptions. |
 | `[-JS;-NATIVE]` | The web generator puts the body into a TeaVM `@JSBody`. `[MODULE]` refers to the loaded Emscripten module. This override is available to Java consumers of the generated adapter. |
 
@@ -952,7 +955,7 @@ The same Java adapters can load per-library binaries or one combined binary. The
 
 ## Shared native buffers
 
-A generated object implements `com.github.xpenatan.jparser.api.NativeObject`. Its handle identifies a particular C++ object. Only the producer can describe the data behind that object. A pointer to a vector and a pointer to its first element have different meanings.
+A generated object extends `com.github.xpenatan.jparser.api.NativeObject`. Its handle identifies a particular C++ object. Only the producer can describe the data behind that object. A pointer to a vector and a pointer to its first element have different meanings.
 
 ### Declaring a buffer
 
@@ -978,12 +981,15 @@ The producer comment belongs on a pointer-returning instance method or readable 
 In a consumer comment, specify the pointer and length parameter names. `ACCESS=read` accepts either kind of view. `ACCESS=write` requires a writable one. The overload replaces the pointer with a `NativeBuffer`, omits the length parameter and checks that its byte count fits the native argument. The original raw signature is still available. The adapter holds a lease while invoking it and releases the lease even if the call throws.
 
 ```java
-try (var state = core.create(0)) {
+var state = core.create(0);
+try {
     var bytes = state.dataBuffer();
     var part = bytes.slice(4, 4);
     writer.stamp(part);
     int value = reader.firstByte(part.asReadOnly());
     state.resizeBytes(32); // Both views have expired.
+} finally {
+    state.dispose();
 }
 ```
 

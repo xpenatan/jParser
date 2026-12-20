@@ -107,7 +107,7 @@ final class PrimitiveArrays {
                 case DOUBLE -> "Double.longBitsToDouble(bits)"; default -> "(" + name + ") bits"; };
             source.append("""
                         static byte[] encode(%1$s[] value) {
-                            if (value.length > Integer.MAX_VALUE / %2$d) throw new IllegalArgumentException("Array too large");
+                            if (value.length > Integer.MAX_VALUE / %2$d) throw new com.github.xpenatan.jparser.api.JParserException("Array too large");
                             byte[] bytes = new byte[value.length * %2$d];
                             for (int i = 0; i < value.length; i++) {
                                 long bits = %3$s;
@@ -117,7 +117,7 @@ final class PrimitiveArrays {
                         }
 
                         static void copy(byte[] bytes, %1$s[] value) {
-                            if (bytes.length %% %2$d != 0 || bytes.length / %2$d != value.length) throw new IllegalStateException("Invalid array length");
+                            if (bytes.length %% %2$d != 0 || bytes.length / %2$d != value.length) throw new com.github.xpenatan.jparser.api.JParserException("Invalid array length");
                             for (int i = 0; i < value.length; i++) {
                                 long bits = 0;
                                 for (int j = 0; j < %2$d; j++) bits |= (bytes[i * %2$d + j] & 255L) << (j * 8);

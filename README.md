@@ -166,7 +166,13 @@ library.shared(s -> s.ffm(f -> {
 
 Use `removeDirectBuffer(method, parameter)`, `removeCStringInput(method, parameter)` and `removeCStringReturn(method)` to clear individual rules. A new value for an existing setting replaces its previous value. A method body marked `[-FFM;-NATIVE]` overrides the shared C++ implementation for FFM.
 
+Use `idlRenaming { name -> name.replaceFirstChar { it.lowercaseChar() } }` inside `shared` to expose `SetUsage` as `setUsage`. The Gradle plugin forwards the listener to the Java Builder's `idlRenaming` method. The Builder applies a trailing alias such as `void Destroy(); //[-RENAME=destroyHandle]`, removes overload suffixes such as `__1`, then calls `getIDLMethodName`. Constructors and owned factories keep their creation names. Native calls keep their original names or their `BindTo` targets. Enum entries also accept a trailing alias, for example `"Mode_Read", //[-RENAME=Read]`.
+
 The outer `shared` scope also accepts `manualOwnership`, `ownedString`, `javaChar`, `javaCharReturn`, `subPackage`, `finalClass` and `generationDebugListener`. Each is opt-in. An owned string transfers a separate allocation to the native receiver, which must free it with `delete[]`. After releasing ownership of a wrapper, invalidate it with `native_reset()` before external deletion. See the matching [TestLib Gradle](examples/TestLib/lib/builder/build.gradle.kts) and [plain Java](examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) examples.
+
+## Native objects
+
+Generated wrappers extend `NativeObject`. For owned objects, call `dispose()` in a `finally` block. The plain `close()` alias remains available. Generated wrappers no longer implement `AutoCloseable`. Borrowed views expire with their parent or callback. Binding checks throw `com.github.xpenatan.jparser.api.JParserException`. Rebuild consumers and bindings together with the matching `api-core`.
 
 ## Sharing native buffers
 
@@ -174,12 +180,15 @@ The published `api-core` dependency supplies [NativeObject](jParser/api/api-core
 
 ```java
 // SharedLib. The writer receives the original pointer plus four bytes.
-try (var state = core.create(0)) {
+var state = core.create(0);
+try {
     NativeBuffer slice = state.dataBuffer().slice(4, 4);
     long received = writer.stamp(slice);
     if (received != state.data() + 4 || reader.firstByte(slice) != 89) {
         throw new IllegalStateException("Expected an in-place native write");
     }
+} finally {
+    state.dispose();
 }
 ```
 

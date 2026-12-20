@@ -1,5 +1,6 @@
 package demo.game.scenarios;
 
+import com.github.xpenatan.jparser.api.JParserException;
 import demo.testlib.FieldTest;
 import demo.testlib.SampleValue;
 import demo.testlib.TestLib;
@@ -9,11 +10,18 @@ public final class RawArrayCalls {
     public static void verify(TestLib api) {
         int[] inputs = {3, 5, 99};
         float[] outputs = {2.0f, -1.0f, 8.0f};
-        try (FieldTest fields = api.createFieldTest(7, inputs, outputs, 2);
-             SampleValue value = api.createSampleValue(8, 0)) {
-            check(fields.getInitial() == 8, "mixed constructor");
-            check(api.sumPointers(new SampleValue[]{value, null, value}, 3) == 16, "pointer to pointer array");
-            check(api.sumPointers(new SampleValue[0], 0) == 0, "empty object array");
+        FieldTest fields = api.createFieldTest(7, inputs, outputs, 2);
+        try {
+            SampleValue value = api.createSampleValue(8, 0);
+            try {
+                check(fields.getInitial() == 8, "mixed constructor");
+                check(api.sumPointers(new SampleValue[]{value, null, value}, 3) == 16, "pointer to pointer array");
+                check(api.sumPointers(new SampleValue[0], 0) == 0, "empty object array");
+            } finally {
+                value.dispose();
+            }
+        } finally {
+            fields.dispose();
         }
         api.mixArrays(inputs, outputs, 2);
         check(inputs[0] == 3 && inputs[1] == 5 && outputs[0] == 5.0f && outputs[1] == 4.0f && outputs[2] == 8.0f, "raw array prefix");
@@ -24,7 +32,7 @@ public final class RawArrayCalls {
             try {
                 api.mixArrays(inputs, new float[2], count);
                 throw new RuntimeException("Invalid raw array count accepted");
-            } catch (IllegalArgumentException expected) {}
+            } catch (JParserException expected) {}
         }
         verifyBuffers(api);
     }
@@ -66,7 +74,7 @@ public final class RawArrayCalls {
         try {
             api.updateInts(buffer, count, 0);
             throw new RuntimeException("Invalid raw buffer accepted");
-        } catch (IllegalArgumentException expected) {}
+        } catch (JParserException expected) {}
     }
 
     private static void check(boolean condition, String test) {

@@ -29,7 +29,7 @@ public final class FfmGenerator implements BindingGenerator {
                 .append("    private static final Linker linker = Linker.nativeLinker();\n")
                 .append("    static { checkAbi(); }\n\n    public static void ensureReady() {}\n\n")
                 .append(heading("JAVA","DOWNCALL",check)).append("    private static void checkAbi() {\n        try {\n").append(indent(check,12))
-                .append("        } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new IllegalStateException(e); }\n    }\n\n")
+                .append("        } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new com.github.xpenatan.jparser.api.JParserException(\"FFM ABI check failed\", e); }\n    }\n\n")
                 .append("    private static MethodHandle bind(String name, FunctionDescriptor signature").append(hasCritical ? ", Linker.Option... options" : "").append(") {\n")
                 .append("        return linker.downcallHandle(symbols.find(name).orElseThrow(() -> new UnsatisfiedLinkError(name)), signature").append(hasCritical ? ", options" : "").append(");\n    }\n\n");
         StringBuilder cpp = new StringBuilder("#include <").append(r.abiHeader()).append(">\n\n");
@@ -84,7 +84,7 @@ public final class FfmGenerator implements BindingGenerator {
                     boolean writable = input.reference() == null || !input.reference().inputOnly();
                     checks.append("if (").append(id).append(" == null || !").append(id).append(".isDirect()")
                           .append(writable ? " || " + id + ".isReadOnly()" : "").append(" || ")
-                          .append(id).append(".remaining() < ").append(input.minBytes()).append(") throw new IllegalArgumentException(")
+                          .append(id).append(".remaining() < ").append(input.minBytes()).append(") throw new com.github.xpenatan.jparser.api.JParserException(")
                           .append(literal(op.key() + " invalid direct buffer " + id)).append(");\n");
                     parameters.add("java.nio.ByteBuffer " + id);
                     layouts.add("ADDRESS");
@@ -94,7 +94,7 @@ public final class FfmGenerator implements BindingGenerator {
                 } else if (policy != null && policy.strings().contains(id)) {
                     parameters.add("String " + id);
                     layouts.add("ADDRESS");
-                    checks.append("if (" + id + " != null && " + id + ".indexOf(0) >= 0) throw new IllegalArgumentException(\"NUL in " + id + "\");\n");
+                    checks.append("if (" + id + " != null && " + id + ".indexOf(0) >= 0) throw new com.github.xpenatan.jparser.api.JParserException(\"NUL in " + id + "\");\n");
                     args.add("(MemorySegment) (" + id + " == null ? MemorySegment.NULL : __arena.allocateFrom(" + id + "))");
                 } else {
                     parameters.add(p.type().java + " " + id);
@@ -115,8 +115,8 @@ public final class FfmGenerator implements BindingGenerator {
                     .append(heading(custom == null ? "JAVA" : "CPP", custom == null ? "DOWNCALL" : "NATIVE",custom == null ? lookup + "\n" + body : custom.body()))
                     .append("    public static ").append(textResult ? "String" : type.java).append(" ").append(op.hook()).append("(")
                     .append(String.join(", ", parameters)).append(") {\n        try {\n").append(indent(body,12))
-                    .append(policy != null && policy.transfer() ? "        } catch (RuntimeException | Error error) { throw error;\n" : "")
-                    .append("        } catch (Throwable error) {\n            throw new IllegalStateException(").append(literal(symbol))
+                    .append("        } catch (RuntimeException | Error error) { throw error;\n")
+                    .append("        } catch (Throwable error) {\n            throw new com.github.xpenatan.jparser.api.JParserException(").append(literal(symbol))
                     .append(", error);\n        }\n    }\n\n");
         }
         write(bindingFile(root.resolve("java"),r),java.append("}\n").toString());

@@ -61,7 +61,8 @@ public final class LibraryReader {
         }
 
         var resolved = BufferBinding.annotate(file, CallbackOperations.expand(definition, OperationResolver.resolve(definition, declarations)));
-        var operations = definition.obfuscateBindings() ? obfuscate(definition.library(), resolved) : resolved;
+        var operations = withEnumGetters(definition, resolved, enumerations);
+        if (definition.obfuscateBindings()) operations = obfuscate(definition.library(), operations);
         for (var op : operations) {
             if (op.reference() != null && op.reference().byValue() && operations.stream().noneMatch(
                     candidate -> candidate.owner().equals(op.reference().cppType()) && candidate.kind() == Recipe.Kind.DESTROY)) {
@@ -77,6 +78,24 @@ public final class LibraryReader {
                 definition.webHost(), definition.webMain(), includes(definition.cHeader(), "C", bases.includes()),
                 includes(definition.header(), "CPP", bases.includes()), definition.obfuscateBindings(), prefixes, enumerations, definition.settings());
         return new Bindings(recipe, binderInput);
+    }
+
+    // Hidden operations share the normal exports, ABI fingerprint and backend adapters.
+    private static List<Recipe.Operation> withEnumGetters(LibraryDefinition definition, List<Recipe.Operation> resolved, List<Ref> enums) {
+        if (enums.isEmpty()) return resolved;
+        var operations = new java.util.ArrayList<>(resolved);
+        String prefix = "jp_" + definition.library() + "_v" + definition.abiMajor() + "_enum_";
+        for (var type : enums) {
+            for (int i = 0; i < type.enumValues().size(); i++) {
+                String constant = type.enumValues().get(i);
+                String name = "get_" + type.enumNames().get(i);
+                String source = "<enum " + type.cppType() + ">";
+                var body = new Recipe.Block("CPP", "NATIVE", "return static_cast<int32_t>(" + constant + ");", source, 0);
+                operations.add(new Recipe.Operation(type.cppType(), name, "", Recipe.Kind.STATIC, NativeType.INT,
+                        List.of(), prefix + type.cppType() + "_" + name, false, source, 0, List.of(body), false, false, null));
+            }
+        }
+        return List.copyOf(operations);
     }
 
     private static List<Recipe.Operation> obfuscate(String library, List<Recipe.Operation> operations) {

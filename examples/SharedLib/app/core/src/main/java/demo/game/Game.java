@@ -13,12 +13,20 @@ public final class Game {
     public static int play(CoreApi core, WriterApi writers, ReaderApi reader, LabelApi labels) {
         SharedBuffers.verify(core, writers, reader, labels);
         ExtensionContexts.verify(core, writers, reader);
-        try (State state = core.create(40); Label label = labels.create(7)) {
-            ExtensionContexts.write(core, writers, state, 42);
-            if (label.get() != 7) {
-                throw new IllegalStateException("Unrelated native handle changed");
+        State state = core.create(40);
+        try {
+            Label label = labels.create(7);
+            try {
+                ExtensionContexts.write(core, writers, state, 42);
+                if (label.get() != 7) {
+                    throw new IllegalStateException("Unrelated native handle changed");
+                }
+                return reader.read();
+            } finally {
+                label.dispose();
             }
-            return reader.read();
+        } finally {
+            state.dispose();
         }
     }
 

@@ -42,7 +42,8 @@ public final class TestLibBenchmarks {
         long start = System.nanoTime();
         var api = new TestLib();
         long loaded = System.nanoTime();
-        try (var object = api.createMethodTest(42)) {
+        var object = api.createMethodTest(42);
+        try {
             var view = object.view();
             if (view.read() != 42) throw new AssertionError("read");
             long ready = System.nanoTime();
@@ -57,17 +58,23 @@ public final class TestLibBenchmarks {
                     measure("critical_handle", CALLS, downcalls.read(view, true));
                 }
                 measure("value", CALLS, object::value);
-                try (var field = api.createSampleValue(1)) {
+                var field = api.createSampleValue(1);
+                try {
                     measure("set_get", CALLS, () -> { field.setNumber(5); return field.getNumber(); });
+                } finally {
+                    field.dispose();
                 }
             }
             if (selected("enum")) {
-                measure("enum", CALLS, () -> object.changeMode(TestMode.Reading).ordinal());
-                try (var value = api.createEnumTest(TestMode.Disabled)) {
+                measure("enum", CALLS, () -> object.changeMode(TestMode.Reading).getValue());
+                var value = api.createEnumTest(TestMode.Disabled);
+                try {
                     measure("enum_attribute", CALLS, () -> {
                         value.setMode(TestMode.Reading);
-                        return value.getMode().ordinal();
+                        return value.getMode().getValue();
                     });
+                } finally {
+                    value.dispose();
                 }
             }
             if (selected("fps") || scenario.equals("fps-interactive")) {
@@ -76,6 +83,8 @@ public final class TestLibBenchmarks {
                     if (!scenario.equals("fps-interactive") || System.console() == null) break;
                 } while ("y".equalsIgnoreCase(System.console().readLine("Another sample? [y/N] ")));
             }
+        } finally {
+            object.dispose();
         }
         if (selected("buffers")) {
             for (int size : new int[]{64, 4096, 65536}) {
@@ -85,23 +94,32 @@ public final class TestLibBenchmarks {
             }
         }
         if (selected("strings")) {
-            try (var text = api.createTextProbe()) {
+            var text = api.createTextProbe();
+            try {
                 String value = "test-α";
                 if (!value.equals(text.echoText(value)) || !value.equals(text.echoCopy(value)))
                     throw new AssertionError("UTF-8 round trip");
                 measure("echo", 500, () -> text.echoText(value).hashCode());
                 measure("echo_copy", 500, () -> text.echoCopy(value).hashCode());
+            } finally {
+                text.dispose();
             }
         }
         if (selected("callbacks")) {
-            try (var cb = api.createCallbackTest()) {
+            var cb = api.createCallbackTest();
+            try {
                 IntCallback sum = Integer::sum;
                 measure("registration", 100, () -> { cb.setIntCallback(sum); cb.setIntCallback(null); return 1; });
                 cb.setIntCallback(sum);
                 measure("invoke", 500, () -> cb.callInt(1, 2));
-                try (var child = api.createTestDerived(10)) {
+                var child = api.createTestDerived(10);
+                try {
                     measure("multi_method", 25, NamedCallbacks.benchmark(api, child));
+                } finally {
+                    child.dispose();
                 }
+            } finally {
+                cb.dispose();
             }
         }
         if (rows.isEmpty()) throw new IllegalArgumentException("Unknown benchmark " + scenario);

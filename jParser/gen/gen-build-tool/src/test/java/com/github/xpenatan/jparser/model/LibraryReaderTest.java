@@ -201,7 +201,7 @@ class LibraryReaderTest {
         String java = Files.readString(output.resolve("java/game/math/Maths.java"));
         assertFalse(c.contains("take_error"));
         assertFalse(java.contains("TakeError"));
-        assertTrue(java.contains("if (__jpStatus != 0) throw new IllegalStateException("));
+        assertTrue(java.contains("if (__jpStatus != 0) throw new com.github.xpenatan.jparser.api.JParserException("));
     }
 
     @Test

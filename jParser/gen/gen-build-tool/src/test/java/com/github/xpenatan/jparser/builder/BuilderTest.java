@@ -76,6 +76,53 @@ class BuilderTest {
                 .cpp("local", c -> c.web(o -> o.cmake("-DBUILD_SHARED_LIBS=OFF"))).web("local", w -> {});
     }
 
+    @Test
+    void renamesIdlMethodsWithoutChangingNativeNames() throws Exception {
+        var builder = counter();
+        Files.writeString(directory.resolve("src/main/cpp/counter.idl"), """
+                enum Mode {
+                    "MODE_ONE", //[-RENAME=One]
+                    "MODE_TWO"  //[-RENAME=Two]
+                };
+
+                interface Event {
+                };
+
+                [JSImplementation="Event"]
+                interface EventImpl {
+                    void OnValue(long value);
+                };
+
+                interface Counter {
+                    void Counter();
+                    void SetListener(Event callback);
+                    [BindTo="SetUsage"] void SetUsage__0(Mode mode);
+                    [BindTo="SetUsage"] void SetUsage__1(Mode mode, long count);
+                    long Read(); //[-RENAME=GetValue]
+                    static long Version();
+                };
+                """);
+        var seen = new ArrayList<String>();
+        builder.idlRenaming(name -> {
+            seen.add(name);
+            return Character.toLowerCase(name.charAt(0)) + name.substring(1);
+        });
+        Path output = builder.generate().toPath();
+        assertFalse(seen.contains("Counter"));
+        assertTrue(seen.containsAll(List.of("SetUsage", "GetValue", "Version", "OnValue")));
+        var recipe = RecipeIO.read(output.resolve("recipe/binding.json"));
+        assertEquals(List.of("One", "Two"), recipe.enumTypes().get(0).enumNames());
+        assertEquals(2, recipe.forOwner("Counter").stream().filter(o -> o.name().equals("setUsage")).count());
+        String cpp = Files.readString(output.resolve("abi/src/counter.cpp"));
+        assertTrue(cpp.contains("->SetUsage(") && cpp.contains("->Read()") && cpp.contains("Counter::Version()"));
+        String java = Files.readString(directory.resolve("core/src/main/java/demo/counter/Counter.java"));
+        assertTrue(java.contains("void setUsage(") && java.contains("int getValue()"));
+        String callback = Files.readString(directory.resolve("core/src/main/java/demo/counter/EventImpl.java"));
+        assertTrue(callback.contains("void onValue(int value)") && cpp.contains("void OnValue("));
+        builder.idlRenaming(name -> "class");
+        assertThrows(IllegalArgumentException.class, builder::definition);
+    }
+
     private Builder counter() throws Exception {
         return bindings(counterSources());
     }

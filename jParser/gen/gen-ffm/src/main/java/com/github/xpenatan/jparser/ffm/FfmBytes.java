@@ -34,7 +34,7 @@ final class FfmBytes {
 
     static void method(StringBuilder java,String signature,String body) {
         java.append(heading("JAVA","DOWNCALL",body)).append("    public static "+signature+" {\n        try {\n")
-                .append(indent(body,12)).append("        } catch (Throwable e) { throw new IllegalStateException(e); }\n    }\n\n");
+                .append(indent(body,12)).append("        } catch (RuntimeException | Error e) { throw e; } catch (Throwable e) { throw new com.github.xpenatan.jparser.api.JParserException(\"FFM byte transfer failed\", e); }\n    }\n\n");
     }
     private FfmBytes() {}
 }
