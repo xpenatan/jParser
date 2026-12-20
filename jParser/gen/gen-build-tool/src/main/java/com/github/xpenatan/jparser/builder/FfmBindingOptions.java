@@ -94,7 +94,7 @@ public final class FfmBindingOptions {
                 case READ_FIELD, WRITE_FIELD -> true;
                 default -> false;
             };
-            String reason = recipe.helper(op.owner()) ? "native storage" : exclusion(op, callback);
+            String reason = exclusion(op, callback);
             boolean critical = reason == null && (defaultCritical || accessors && field);
             String decision = reason != null ? reason : defaultCritical ? "defaultCritical"
                     : critical ? "accessor" : "default";

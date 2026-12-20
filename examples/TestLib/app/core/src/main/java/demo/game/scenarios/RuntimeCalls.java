@@ -1,9 +1,5 @@
 package demo.game.scenarios;
 
-import demo.testlib.NativeFloat3;
-import demo.testlib.NativeFloatArray;
-import demo.testlib.NativeInt;
-import demo.testlib.NativeString;
 import demo.testlib.TestLib;
 
 public final class RuntimeCalls {
@@ -21,6 +17,16 @@ public final class RuntimeCalls {
             text.retain(null);
             if (!"".equals(text.retained())) throw new IllegalStateException("Null string");
             text.retain("second");
+            var view = text.dataBuffer().slice(4, 4);
+            if (api.stamp(view) != text.data() + 4 || text.readByte(4) != 89)
+                throw new IllegalStateException("Native storage was copied");
+            text.resizeBytes(64);
+            try {
+                api.stamp(view);
+                throw new RuntimeException("View survived resize");
+            } catch (IllegalStateException expected) {
+                // Resizing can move the storage.
+            }
             text.native_releaseOwnership();
             if (text.native_hasOwnership()) throw new IllegalStateException("Ownership release");
             text.native_takeOwnership();
@@ -29,23 +35,40 @@ public final class RuntimeCalls {
                 alias.native_copy(text);
                 if (alias.native_hasOwnership() || !"second".equals(alias.retained()))
                     throw new IllegalStateException("Borrowed alias");
+                var borrowed = alias.dataBuffer();
+                text.resizeBytes(128);
+                try {
+                    borrowed.byteSize();
+                    throw new RuntimeException("Alias survived owner resize");
+                } catch (IllegalStateException expected) {}
+                var reset = alias.dataBuffer();
                 try {
                     alias.native_takeOwnership();
                     throw new IllegalArgumentException("Alias claimed ownership");
                 } catch (IllegalStateException expected) {
                     alias.native_reset();
                 }
+                try {
+                    reset.byteSize();
+                    throw new RuntimeException("View survived manual reset");
+                } catch (IllegalStateException expected) {}
                 if (alias.jParserAlive()) throw new IllegalStateException("Alias reset");
                 alias.native_copy(text);
+                var ownerView = alias.dataBuffer();
                 text.dispose();
+                try {
+                    ownerView.byteSize();
+                    throw new RuntimeException("Alias view survived owner disposal");
+                } catch (IllegalStateException expected) {}
                 if (alias.jParserAlive()) throw new IllegalStateException("Expired alias");
             }
         }
         if (api.liveTextProbes() != live) throw new IllegalStateException("Native object leak");
-        try (var count = new NativeInt(0);
-             var point = new NativeFloat3(1, 2, 3);
-             var array = new NativeFloatArray(0);
-             var name = new NativeString("mesh")) {
+        try (var count = api.memory().intValue(0);
+             var point = api.memory().float3(1, 2, 3);
+             var array = api.memory().floats(0);
+             var name = api.memory().string("mesh")) {
+            if (array.bytes().byteSize() != 0) throw new IllegalStateException("Empty buffer");
             array.copyTo(new float[0], 0, 0, 0);
             array.resize(3);
             name.set("mésĥ");

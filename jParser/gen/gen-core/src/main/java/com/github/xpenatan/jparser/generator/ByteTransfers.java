@@ -176,7 +176,7 @@ public final class ByteTransfers {
             body.append(bytes+" = "+r.bindingClass()+".copyBytesOut(__jp"+p.name()+");\nif ("+bytes+".length != "+p.name()+".remaining()) throw new IllegalStateException(\"Native slice changed length\");\n")
                 .append("for (int i = 0; i < "+bytes+".length; i++) "+p.name()+".put("+p.name()+".position()+i, "+bytes+"[i]);\n");
         }
-        if (op.kind()==Kind.CREATE) body.append(r.helper(owner) ? "return __jpHandle;\n" : "return new "+owner+"(__jpHandle);\n");
+        if (op.kind()==Kind.CREATE) body.append("return new "+owner+"(__jpHandle);\n");
         else if (op.result()==NativeType.REFERENCE) body.append("return " + (op.reference().nullable() ? "__jpValue == 0 ? null : " : "") + "new "+op.javaResult()+"(__jpValue" + (op.reference().byValue() ? "" : ",this") + ");\n");
         else if (cString) body.append("return __jpValue;\n");
         else if (op.result()==NativeType.STRING) body.append("return new String("+r.bindingClass()+".copyBytesOut(__jpResult), java.nio.charset.StandardCharsets.UTF_8);\n");

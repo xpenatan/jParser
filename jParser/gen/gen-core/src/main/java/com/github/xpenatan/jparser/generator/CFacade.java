@@ -31,12 +31,6 @@ final class CFacade {
             cpp.append("#include <").append(r.header()).append(">\n");
         }
         r.prefixes().forEach((name, prefix) -> cpp.append("using ").append(name).append(" = ").append(prefix).append(name).append(";\n"));
-        if (r.settings() != null && !r.settings().helpers().isEmpty()) {
-            var path = r.library() + "/helpers.hpp";
-            write(root.resolve("include").resolve(path), HelperSource.cpp(r));
-            cpp.append("#include <" + path + ">\n");
-            for (var helper : r.settings().helpers()) cpp.append("using jp_" + r.library() + "_helpers::" + helper + ";\n");
-        }
         c.append('\n');
         cpp.append("#include <cstdint>\n#include <exception>\n#include <iterator>\n#include <stdexcept>\n");
         if (r.settings() != null && !r.settings().ownedStrings().isEmpty()) {
@@ -66,13 +60,18 @@ final class CFacade {
         header.append(macro+" "+prototype(status,status.symbol())+";\n");
         cpp.append("namespace { thread_local int32_t jp_error = 0; }\n")
                 .append("extern \"C\" "+prototype(status,status.symbol())+" { int32_t code = jp_error; jp_error = 0; return code; }\n\n");
+        if (r.schema() >= 8) {
+            var memory = r.memoryOperation();
+            header.append(macro + " " + prototype(memory, memory.symbol()) + ";\n");
+            cpp.append(NativeMemorySource.cpp(r, prototype(memory, memory.symbol())));
+        }
         if (r.operations().stream().anyMatch(op -> op.block("FFM", "NATIVE") != null))
             cpp.append("void jp_" + r.library() + "_ffm_error(int code) { jp_error = code; }\n");
         if (r.usesBytes()) {
             header.append(ByteTransfers.header(r,macro));
             cpp.append(ByteTransfers.cpp(r));
         }
-        if (!r.arrayTypes().isEmpty()) cpp.append(PrimitiveArrays.nativeHelpers());
+        if (!r.arrayTypes().isEmpty()) cpp.append(PrimitiveArrays.arraySupport());
         for (var enumeration : r.enumTypes()) cpp.append(EnumBindings.nativeMapping(enumeration));
         if (r.usesListeners()) {
             header.append(ListenerSupport.header(r,macro));
@@ -124,6 +123,7 @@ final class CFacade {
         }
         var exports = new StringBuilder("EXPORTS\n    ").append(version).append("\n");
         exports.append("    ").append(status.symbol()).append("\n");
+        if (r.schema() >= 8) exports.append("    ").append(r.memoryOperation().symbol()).append("\n");
         if (r.usesBytes()) ByteTransfers.symbols(r).forEach(s -> exports.append("    ").append(s).append("\n"));
         if (r.usesListeners()) ListenerSupport.symbols(r).forEach(s -> exports.append("    ").append(s).append("\n"));
         var ffmExports = new StringBuilder(exports);

@@ -7,14 +7,13 @@ import java.util.*;
 public record GenerationSettings(Map<String, Call> calls, boolean logMethods, boolean symbolMap,
         boolean downcallHelper, boolean nativeUtils, boolean trace, Boolean finalClasses,
         Map<String, Boolean> finalOverrides, Map<String, String> packages, Set<String> ownership,
-        Set<String> helpers, Map<String, Set<String>> ownedStrings,
+        Map<String, Set<String>> ownedStrings,
         Map<String, Set<String>> chars, Set<String> charResults) implements Serializable {
     public GenerationSettings {
         calls = sorted(calls);
         finalOverrides = sorted(finalOverrides);
         packages = sorted(packages);
         ownership = sorted(ownership);
-        helpers = sorted(helpers);
         ownedStrings = parameters(ownedStrings);
         chars = parameters(chars);
         charResults = sorted(charResults);

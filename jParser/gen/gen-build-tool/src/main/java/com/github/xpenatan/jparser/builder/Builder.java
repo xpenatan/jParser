@@ -146,9 +146,6 @@ public final class Builder {
     /** Generate explicit ownership controls for this native class. Disabled by default. */
     public Builder manualOwnership(String type) { policy.ownership.add(type); return this; }
     public Builder removeManualOwnership(String type) { policy.ownership.remove(type); return this; }
-    /** Select native helper classes by name. No helpers are generated implicitly. */
-    public Builder nativeHelpers(String... types) { policy.helpers.addAll(List.of(types)); return this; }
-    public Builder removeNativeHelper(String type) { policy.helpers.remove(type); return this; }
     /** Transfer an independent new char[] copy. The receiver must delete[] it. Default is borrowed. */
     public Builder ownedString(String key, String parameter) { FfmBindingOptions.add(policy.owned, key, parameter); return this; }
     public Builder removeOwnedString(String key, String parameter) { FfmBindingOptions.remove(policy.owned, key, parameter); return this; }

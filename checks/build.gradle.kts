@@ -10,6 +10,8 @@ dependencies {
     sdkRuntime("com.github.xpenatan.jParser:gen-build-tool:${rootProject.version}")
     sdkRuntime(libs.jnative.core)
     nativeRuntime(libs.jnative.interop)
+    nativeRuntime("com.github.xpenatan.jParser:api-core:${rootProject.version}")
+    webRuntime("com.github.xpenatan.jParser:api-core:${rootProject.version}")
     jvmRuntime("com.github.xpenatan.jParser:jvm:${rootProject.version}")
     webRuntime(libs.teavm.jso)
     webRuntime("com.github.xpenatan.jParser:loader-web:${rootProject.version}")

@@ -97,8 +97,6 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     fun removeSubPackage(type: String) { configureLibrary.add { removeSubPackage(type) } }
     fun manualOwnership(type: String) { configureLibrary.add { manualOwnership(type) } }
     fun removeManualOwnership(type: String) { configureLibrary.add { removeManualOwnership(type) } }
-    fun nativeHelpers(vararg types: String) { configureLibrary.add { nativeHelpers(*types) } }
-    fun removeNativeHelper(type: String) { configureLibrary.add { removeNativeHelper(type) } }
     fun ownedString(key: String, parameter: String) { configureLibrary.add { ownedString(key, parameter) } }
     fun removeOwnedString(key: String, parameter: String) { configureLibrary.add { removeOwnedString(key, parameter) } }
     fun javaChar(key: String, parameter: String) { configureLibrary.add { javaChar(key, parameter) } }

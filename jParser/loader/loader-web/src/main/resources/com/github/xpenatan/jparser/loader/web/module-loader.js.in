@@ -36,6 +36,11 @@
             })
             .then(instance => {
                 if (instance.UTF8ToString(instance[entry.check]()) !== entry.abi) throw new Error(name + " web ABI mismatch");
+                // Side modules inherit their host's identity, even after the memory grows.
+                if (!instance.jpMemoryId) {
+                    global.jpNextMemoryId = (global.jpNextMemoryId || 0) + 1;
+                    instance.jpMemoryId = global.jpNextMemoryId;
+                }
                 readyModules[name] = instance;
                 return instance;
             })

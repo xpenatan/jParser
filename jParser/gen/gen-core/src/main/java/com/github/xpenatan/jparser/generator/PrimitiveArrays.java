@@ -8,7 +8,7 @@ import static com.github.xpenatan.jparser.generator.Sources.*;
 
 /** Primitive arrays use the existing owned byte-transfer ABI in little-endian element order. */
 final class PrimitiveArrays {
-    static String nativeHelpers() {
+    static String arraySupport() {
         return """
                 #include <cstring>
                 #include <type_traits>

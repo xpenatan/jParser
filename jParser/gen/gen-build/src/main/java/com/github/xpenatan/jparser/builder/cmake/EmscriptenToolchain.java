@@ -20,6 +20,7 @@ public final class EmscriptenToolchain {
         if (model.usesListeners()) ListenerSupport.symbols(model).forEach(symbol -> exports.add("_" + symbol));
         exports.add("_" + model.fingerprintSymbol());
         exports.add("_" + model.exceptionStatus().symbol());
+        if (model.schema() >= 8) exports.add("_" + model.memoryOperation().symbol());
         return List.copyOf(exports);
     }
 

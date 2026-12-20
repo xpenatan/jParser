@@ -279,7 +279,9 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                     val bytes = binary.readBytes()
                     val fingerprint = URLClassLoader(launcher.classpath.files.map { it.toURI().toURL() }.toTypedArray(), null).use { loader ->
                         val marker = loader.getResource("META-INF/jparser/libraries/$library.properties") ?: error("Missing $library binding")
-                        Properties().apply { marker.openStream().use(::load) }.getProperty("abi")
+                        // A long-lived Gradle daemon can retain an earlier build of the same binding JAR.
+                        val connection = marker.openConnection().apply { useCaches = false }
+                        Properties().apply { connection.getInputStream().use(::load) }.getProperty("abi")
                     }
                     val offset = bytes.toString(Charsets.ISO_8859_1).indexOf(fingerprint)
                     check(offset >= 0) { "Cannot find the SDK fingerprint in $binary" }

@@ -33,11 +33,15 @@ public final class RecipeIO {
         return fingerprint(Recipe.SCHEMA, abiMajor, operations, dependencies);
     }
 
-    private static String fingerprint(int schema, int abiMajor, java.util.List<Recipe.Operation> operations, java.util.List<Recipe.Dependency> dependencies) {
+    static String fingerprint(int schema, int abiMajor, java.util.List<Recipe.Operation> operations, java.util.List<Recipe.Dependency> dependencies) {
         var signatures = new java.util.TreeSet<String>();
         signatures.add("cdecl;int64-handles;fingerprint;thread-local-take-error-v1");
+        if (schema >= 8) signatures.add("native-memory-v1");
         dependencies.forEach(dep -> signatures.add("requires:"+dep.library()+":"+dep.abi()+":"+dep.linkage()));
+        int query = 0;
         for (var op : operations) {
+            var buffer = BufferBinding.of(op);
+            if (buffer != null && buffer.producer()) signatures.add("buffer:" + query++ + ":" + op.symbol() + ":" + buffer);
             String args = op.wireParameters().stream().map(p -> p.type().c).collect(Collectors.joining(","));
             String shape = "("+args+")->"+op.wireResult().c;
             if (op.exportsSymbol()) signatures.add(op.symbol()+shape+" "+op.kind()+" "+op.descriptor()+" status="+op.status());

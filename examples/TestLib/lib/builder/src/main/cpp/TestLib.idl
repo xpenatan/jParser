@@ -245,6 +245,10 @@ interface ScalarMethods {
 
 interface TextProbe {
     void TextProbe();
+    any data(); //[-BUFFER=write, -COUNT=byteCount, -ELEMENT=uint8_t]
+    long byteCount();
+    long readByte(long index);
+    void resizeBytes(long size); //[-INVALIDATE_BUFFERS]
     static long liveTextProbes();
     [Const] DOMString echoText([Const] DOMString text);
     [Const, BindTo="echoText"] DOMString echoCopy([Const] DOMString text);
@@ -254,6 +258,7 @@ interface TextProbe {
 };
 
 interface Transfers {
+    static any stamp(any data, long size); //[-BUFFER=data, -LENGTH=size, -ACCESS=write]
     [BindTo="paintBytes"] static void paintCopy(/* @jparser MinBytes=3 */ [Ref] NativeBytes data);
     static void paintBytes(/* @jparser MinBytes=3 */ [Ref] NativeBytes data);
     [Value] static NativeText surround([Ref] NativeText prefix, [Ref] NativeText text);

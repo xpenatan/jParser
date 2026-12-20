@@ -16,9 +16,11 @@ public final class CommonGenerator {
         JavaApiSource.writeApi(recipe, coreSources);
         new CFacade().generate(recipe, root.resolve("abi"));
         Path include = Files.createDirectories(root.resolve("abi/include/jparser"));
-        try (var header = CommonGenerator.class.getResourceAsStream("NativeTypes.hpp")) {
-            if (header == null) throw new IOException("Missing SDK resource NativeTypes.hpp");
-            Files.copy(header, include.resolve("NativeTypes.hpp"), StandardCopyOption.REPLACE_EXISTING);
+        for (String name : new String[]{"NativeTypes.hpp", "NativeMemory.hpp"}) {
+            try (var header = CommonGenerator.class.getResourceAsStream(name)) {
+                if (header == null) throw new IOException("Missing SDK resource " + name);
+                Files.copy(header, include.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+            }
         }
         RecipeIO.write(root.resolve("recipe/binding.json"), recipe);
     }

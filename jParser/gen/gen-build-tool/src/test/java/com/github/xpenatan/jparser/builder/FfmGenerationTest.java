@@ -148,8 +148,7 @@ class FfmGenerationTest {
                 """);
         target(sdk, "release");
         sdk.shared(s -> s.finalClass(false).finalClass("Counter", true).subPackage("Counter", "state")
-                .subPackage("Child", "objects").manualOwnership("Counter").generationDebugListener(true)
-                .nativeHelpers("NativeInt", "NativeLong", "NativeFloat3", "NativeString", "NativeIntArray"));
+                .subPackage("Child", "objects").manualOwnership("Counter").generationDebugListener(true));
         sdk.generate();
         for (String source : List.of("core", "ffm")) {
             assertTrue(Files.readString(root.resolve(source + "/demo/sample/state/Counter.java")).contains("final class Counter"));
@@ -222,7 +221,7 @@ class FfmGenerationTest {
         assertThrows(IllegalArgumentException.class, sdk::plan);
     }
 
-    @Test void helpersAndCharacterMappingsAreExplicit() throws Exception {
+    @Test void characterMappingsAreExplicit() throws Exception {
         var sdk = library("""
                 interface Text {
                     void Text();
@@ -234,16 +233,11 @@ class FfmGenerationTest {
         Path text = root.resolve("ffm/demo/sample/Text.java");
         assertTrue(Files.readString(text).contains("short echo(short unit)"));
         sdk.shared(s -> s.javaChar("Text.echo(S)S", "unit").javaCharReturn("Text.echo(S)S"));
-        for (String name : List.of("NativeInt", "NativeLong", "NativeFloat", "NativeDouble")) {
-            sdk.nativeHelpers(name, name + "2", name + "3", name + "4", name + "Array");
-        }
-        sdk.nativeHelpers("NativeBool", "NativeBoolArray", "NativeByte", "NativeByteArray", "NativeString");
         sdk.generate();
         assertTrue(Files.readString(text).contains("char echo(char unit)"));
         assertTrue(binding().contains("JAVA_CHAR"));
         compile(root.resolve("ffm"));
-        sdk.nativeHelpers("Text");
-        assertThrows(IllegalArgumentException.class, sdk::plan);
+        assertFalse(Files.exists(root.resolve("ffm/demo/sample/NativeInt.java")));
     }
 
     @Test void nativeOverrideOnlyAffectsFfm() throws Exception {

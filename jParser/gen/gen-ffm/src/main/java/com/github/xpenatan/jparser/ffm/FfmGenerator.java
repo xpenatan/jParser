@@ -34,6 +34,7 @@ public final class FfmGenerator implements BindingGenerator {
                 .append("        return linker.downcallHandle(symbols.find(name).orElseThrow(() -> new UnsatisfiedLinkError(name)), signature").append(hasCritical ? ", options" : "").append(");\n    }\n\n");
         StringBuilder cpp = new StringBuilder("#include <").append(r.abiHeader()).append(">\n\n");
         java.append("    public static String jParserTarget() { return \"FFM\"; }\n\n");
+        java.append("    public static int jParserMemory() { return 0; }\n\n");
         if (r.usesBytes()) FfmBytes.append(r,java);
         if (r.usesListeners()) FfmListeners.append(r,java);
         if (r.settings() != null) {

@@ -13,7 +13,7 @@ final class BindingPolicy {
     Boolean finalClasses;
     final Map<String,Boolean> overrides = new LinkedHashMap<>();
     final Map<String,String> packages = new LinkedHashMap<>();
-    final Set<String> ownership = new LinkedHashSet<>(), helpers = new LinkedHashSet<>(), results = new LinkedHashSet<>();
+    final Set<String> ownership = new LinkedHashSet<>(), results = new LinkedHashSet<>();
     final Map<String,Set<String>> owned = new LinkedHashMap<>(), chars = new LinkedHashMap<>();
 
     LibraryDefinition resolve(File directory, LibraryDefinition base, boolean selected) {
@@ -25,8 +25,9 @@ final class BindingPolicy {
             String idl = base.idl() == null ? "" : Files.readString(directory.toPath().resolve(base.idl()));
             boolean annotated = idl.contains("OWNED_STRING");
             if (opts == null && !annotated && !trace && finalClasses == null && overrides.isEmpty()
-                    && placement.isEmpty() && ownership.isEmpty() && helpers.isEmpty() && transfers.isEmpty()
-                    && chars.isEmpty() && results.isEmpty() && !idl.contains("SubPackage")) return base;
+                    && placement.isEmpty() && ownership.isEmpty() && transfers.isEmpty()
+                    && chars.isEmpty() && results.isEmpty() && !idl.contains("SubPackage")
+                    && !idl.contains("-BUFFER=") && !idl.contains("-INVALIDATE_BUFFERS")) return base;
             var file = base.idl() == null ? null : IdlParser.parse(base.idl(), idl);
             if (file != null) for (var type : file.classes()) {
                 if (type.has("SubPackage")) placement.putIfAbsent(type.name(), type.value("SubPackage"));
@@ -100,6 +101,6 @@ final class BindingPolicy {
                                         Map<String,String> placement, Map<String,Set<String>> transfers) {
         return new GenerationSettings(calls, opts != null && opts.log, opts != null && opts.map,
                 opts != null && opts.helper, opts != null && opts.utils, trace, finalClasses, overrides,
-                placement, ownership, helpers, transfers, chars, results);
+                placement, ownership, transfers, chars, results);
     }
 }

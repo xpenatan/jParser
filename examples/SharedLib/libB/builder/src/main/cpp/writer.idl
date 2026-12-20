@@ -3,6 +3,7 @@ interface State {
 };
 
 interface Writer {
+    static any stamp(any data, long size); //[-BUFFER=data, -LENGTH=size, -ACCESS=write]
     void Writer();
     long long write(State state, long number);
 };

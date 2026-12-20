@@ -188,6 +188,7 @@ public final class LibraryPlan {
     /** Maven coordinates required when compiling or publishing the generated API. */
     public List<String> apiDependencies(String toolVersion) {
         var result = new ArrayList<String>();
+        result.add("com.github.xpenatan.jParser:api-core:" + toolVersion);
         result.add("com.github.xpenatan.jParser:loader-core:" + toolVersion);
         for (var dependency : bindings.definition().dependencies()) result.add(dependency.api());
         return List.copyOf(result);
@@ -205,6 +206,7 @@ public final class LibraryPlan {
         var upstream = upstreamDependencies(backend.getDirectory());
         var api = new ArrayList<String>();
         String loader = backend == LibraryBackend.WEB ? "loader-web" : "loader-core";
+        api.add("com.github.xpenatan.jParser:api-core:" + toolVersion);
         api.add("com.github.xpenatan.jParser:" + loader + ":" + toolVersion);
         api.addAll(upstream);
         if (backend == LibraryBackend.CPP) api.add("com.github.xpenatan.jNative:jnative-interop:" + jnativeVersion);

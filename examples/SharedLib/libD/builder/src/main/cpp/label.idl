@@ -1,4 +1,5 @@
 interface Label {
+    static long firstByte(any data, long size); //[-BUFFER=data, -LENGTH=size, -ACCESS=read]
     void Label(long initial);
     long get();
 };

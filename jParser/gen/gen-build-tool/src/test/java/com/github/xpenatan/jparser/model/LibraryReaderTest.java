@@ -235,8 +235,11 @@ class LibraryReaderTest {
     void readsVersionOneRecipesWithBackendSpecificNativeBodies() throws Exception {
         var dir = fixture(root, "class MathOps { /*[-JS;-NATIVE] return x; */ static native int value(int x); }");
         var file = root.resolve("legacy.json");
-        RecipeIO.write(file, read(dir));
-        var legacy = Files.readString(file).replace("\"schema\": " + Recipe.SCHEMA, "\"schema\": 1")
+        var current = read(dir);
+        RecipeIO.write(file, current);
+        var legacy = Files.readString(file)
+                .replace(current.abiFingerprint(), RecipeIO.fingerprint(1, current.abiMajor(), current.operations(), current.dependencies()))
+                .replace("\"schema\": " + Recipe.SCHEMA, "\"schema\": 1")
                 .replace("\"target\": \"JS\"", "\"target\": \"TEAVM\"");
         Files.writeString(file, legacy);
         var recipe = RecipeIO.read(file);

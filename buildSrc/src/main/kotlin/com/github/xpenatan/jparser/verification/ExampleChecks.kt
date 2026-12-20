@@ -5,7 +5,9 @@ import com.github.xpenatan.jparser.gradle.JParserExtension
 import org.gradle.api.Project
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.kotlin.dsl.getByType
+import org.gradle.kotlin.dsl.named
 import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.register
 
 internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
@@ -19,7 +21,35 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
         args("install", "chromium")
     }
 
+    val bufferClasses = tasks.register<JavaCompile>("compileSharedBuffers") {
+        source(checks.inputs.resolve("interop"))
+        val test = project(":examples:TestLib:app:platform:desktop:jni")
+        val shared = project(":examples:SharedLib:app:platform:desktop:ffm")
+        classpath = files(test.tasks.named<JavaExec>("run").get().classpath, shared.tasks.named<JavaExec>("run").get().classpath)
+        destinationDirectory.set(checks.qa.resolve("interop/classes"))
+        options.release.set(25)
+    }
+
+    // Keep the two applications independent. The integration check alone loads both bindings.
+    fun exchange(test: String, shared: String) = tasks.register<JavaExec>("verifyBuffers${test.uppercase()}${shared.uppercase()}") {
+        group = "verification"
+        val testApp = project(":examples:TestLib:app:platform:desktop:$test")
+        val sharedApp = project(":examples:SharedLib:app:platform:desktop:$shared")
+        dependsOn(testApp.tasks.named("checkGame"), sharedApp.tasks.named("checkGame"))
+        classpath = files(bufferClasses, testApp.tasks.named<JavaExec>("run").get().classpath,
+            sharedApp.tasks.named<JavaExec>("run").get().classpath)
+        mainClass.set("demo.interop.SharedMemory")
+        jvmArgs("--enable-native-access=ALL-UNNAMED")
+        if (test == "jni") args("testlib", "corelib", "writer") else args("writer", "corelib", "testlib")
+    }
+    val exchanges = listOf(exchange("jni", "ffm"), exchange("ffm", "jni"))
+    tasks.register("verifySharedBuffers") {
+        group = "verification"
+        dependsOn(exchanges)
+    }
+
     tasks.register("verifyDesktopExamples") {
+        dependsOn(exchanges)
         group = "verification"
         description = "Run all three apps on JNI, FFM and statically and dynamically linked jNative executables."
         for (example in exampleGames) {
@@ -70,7 +100,7 @@ internal fun Project.registerExampleChecks(checks: VerificationBuilds) {
     }
 
     val verifyExamples = tasks.register("verifyExamples") {
-        dependsOn("verifyWebIdl")
+        dependsOn("verifyWebIdl", "verifySharedBuffers")
         group = "verification"
         description = "Runs every desktop and web example and checks the console output for success and failure."
         dependsOn(exampleGames.flatMap { exampleLaunchTasks(it.name) })

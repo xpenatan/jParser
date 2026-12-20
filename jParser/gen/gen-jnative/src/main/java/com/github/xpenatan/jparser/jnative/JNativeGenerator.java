@@ -67,6 +67,7 @@ public final class JNativeGenerator implements BindingGenerator {
         StringBuilder include = new StringBuilder("#pragma once\n#include <cstring>\n#include <").append(r.abiHeader()).append(">\n\n")
                 .append("extern \"C\" inline int32_t ").append(verifySymbol).append("(void) {\n").append(indent(check,4)).append("}\n\n");
         java.append("    public static String jParserTarget() { return \"JNATIVE\"; }\n\n");
+        java.append("    public static int jParserMemory() { return 0; }\n\n");
         if (r.usesBytes()) JNativeBytes.append(r,java,include);
         if (r.usesListeners()) JNativeListeners.append(r,java,include);
         for (var op : r.targetOperations()) {

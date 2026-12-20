@@ -112,6 +112,7 @@ public final class GameBuilder {
         BuildFiles.io(() -> {
             var urls = new ArrayList<URL>();
             for (var file : apiClasspath) urls.add(file.toURI().toURL());
+            urls.add(com.github.xpenatan.jparser.builder.LibraryArtifacts.sharedApi());
             try (var loader = new URLClassLoader(urls.toArray(URL[]::new), ClassLoader.getPlatformClassLoader())) {
                 ordered.forEach(model -> ApiClasses.verify(model, loader));
             }

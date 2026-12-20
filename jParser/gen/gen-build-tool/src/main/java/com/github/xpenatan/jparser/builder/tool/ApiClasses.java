@@ -1,6 +1,7 @@
 package com.github.xpenatan.jparser.builder.tool;
 
 import com.github.xpenatan.jparser.model.Recipe;
+import com.github.xpenatan.jparser.model.BufferBinding;
 import java.lang.invoke.MethodType;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -24,13 +25,26 @@ public final class ApiClasses {
 
     private void verifyMethods() {
         String prefix = model.javaPackage().replace('.', '/') + "/";
-        long owners = model.operations().stream().filter(op -> op.kind() == Recipe.Kind.CREATE && !model.helper(op.owner())).map(Recipe.Operation::owner).distinct().count();
+        if (model.schema() >= 8) check(model.facade(), "memory", "()Lcom/github/xpenatan/jparser/api/NativeMemory;");
+        long owners = model.operations().stream().filter(op -> op.kind() == Recipe.Kind.CREATE).map(Recipe.Operation::owner).distinct().count();
         for (var callback : model.callbacks()) {
             for (var method : callback.methods()) check(callback.name(), method.name(), method.descriptor());
         }
         for (var op : model.operations().stream().flatMap(method -> method.publicForms().stream()).toList()) {
-            if (!op.exposed() || op.kind() == Recipe.Kind.CREATE && model.helper(op.owner())) continue;
+            if (!op.exposed()) continue;
             String signature = op.descriptor().replace("LIntListener;", "L" + prefix + "IntListener;");
+            var buffer = BufferBinding.of(op);
+            if (buffer != null) {
+                String view = "Lcom/github/xpenatan/jparser/api/NativeBuffer;";
+                if (buffer.producer()) check(op.owner(), op.name() + "Buffer", "()" + view);
+                else {
+                    StringBuilder params = new StringBuilder("(");
+                    for (var p : op.parameters()) if (!p.name().equals(buffer.length()))
+                        params.append(p.name().equals(buffer.pointer()) ? view : p.descriptor());
+                    check(op.kind() == Recipe.Kind.STATIC ? model.facade() : op.owner(), op.name(),
+                            params + signature.substring(signature.indexOf(')')));
+                }
+            }
             switch (op.kind()) {
                 case CREATE -> check(model.facade(), owners > 1 ? "create" + op.owner() : "create",
                         signature.substring(0, signature.indexOf(')') + 1) + "L" + model.ownerPackage(op.owner()).replace('.', '/') + "/" + op.owner() + ";");

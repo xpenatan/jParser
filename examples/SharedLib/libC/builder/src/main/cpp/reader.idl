@@ -1,3 +1,4 @@
 interface Reader {
+    static long firstByte(any data, long size); //[-BUFFER=data, -LENGTH=size, -ACCESS=read]
     static long read();
 };

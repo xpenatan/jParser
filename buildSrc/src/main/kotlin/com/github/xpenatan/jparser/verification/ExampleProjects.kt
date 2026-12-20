@@ -53,6 +53,8 @@ internal fun Project.configureExampleProjects(checks: VerificationBuilds) {
                     .using(project(":jParser:gen:gen-build-tool"))
                 substitute(module("com.github.xpenatan.jParser:jvm:${rootProject.version}"))
                     .using(project(":jParser:runtime:core"))
+                substitute(module("com.github.xpenatan.jParser:api-core:${rootProject.version}"))
+                    .using(project(":jParser:api:api-core"))
                 substitute(module("com.github.xpenatan.jParser:loader-core:${rootProject.version}"))
                     .using(project(":jParser:loader:loader-core"))
                 substitute(module("com.github.xpenatan.jParser:loader-web:${rootProject.version}"))

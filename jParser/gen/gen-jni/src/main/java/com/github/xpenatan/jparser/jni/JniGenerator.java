@@ -24,6 +24,7 @@ public final class JniGenerator implements BindingGenerator {
                 .append("extern \"C\" JNIEXPORT jint JNICALL Java_").append(escape(r.bindingPackage().replace('.','/')+"/"+name))
                 .append("_checkAbi(JNIEnv*, jclass) {\n").append(indent(check,4)).append("}\n\n");
         java.append("    public static String jParserTarget() { return \"JNI\"; }\n\n");
+        java.append("    public static int jParserMemory() { return 0; }\n\n");
         if (r.usesBytes()) JniBytes.append(r,java,cpp,escape(r.bindingPackage().replace('.','/')+"/"+name));
         if (r.usesListeners()) JniListeners.append(r,java,cpp,escape(r.bindingPackage().replace('.','/')+"/"+name));
         for (var op : r.targetOperations()) {

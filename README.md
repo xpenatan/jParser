@@ -166,7 +166,35 @@ library.shared(s -> s.ffm(f -> {
 
 Use `removeDirectBuffer(method, parameter)`, `removeCStringInput(method, parameter)` and `removeCStringReturn(method)` to clear individual rules. A new value for an existing setting replaces its previous value. A method body marked `[-FFM;-NATIVE]` overrides the shared C++ implementation for FFM.
 
-The outer `shared` scope also accepts `nativeHelpers`, `manualOwnership`, `ownedString`, `javaChar`, `javaCharReturn`, `subPackage`, `finalClass` and `generationDebugListener`. Each is opt-in. An owned string transfers a separate allocation to the native receiver, which must free it with `delete[]`. After releasing ownership of a wrapper, invalidate it with `native_reset()` before external deletion. See the matching [TestLib Gradle](examples/TestLib/lib/builder/build.gradle.kts) and [plain Java](examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) examples.
+The outer `shared` scope also accepts `manualOwnership`, `ownedString`, `javaChar`, `javaCharReturn`, `subPackage`, `finalClass` and `generationDebugListener`. Each is opt-in. An owned string transfers a separate allocation to the native receiver, which must free it with `delete[]`. After releasing ownership of a wrapper, invalidate it with `native_reset()` before external deletion. See the matching [TestLib Gradle](examples/TestLib/lib/builder/build.gradle.kts) and [plain Java](examples/TestLib/lib/builder/src/main/java/demo/testlib/build/BuildLib.java) examples.
+
+## Sharing native buffers
+
+The published `api-core` dependency supplies [NativeObject](jParser/api/api-core/src/main/java/com/github/xpenatan/jparser/api/NativeObject.java), [NativeBuffer](jParser/api/api-core/src/main/java/com/github/xpenatan/jparser/api/NativeBuffer.java) and the [shared storage helpers](jParser/api/api-core/src/main/java/com/github/xpenatan/jparser/api/helper). The Builder includes it for each binding. No helper list or app plugin is required.
+
+```java
+// SharedLib. The writer receives the original pointer plus four bytes.
+try (var state = core.create(0)) {
+    NativeBuffer slice = state.dataBuffer().slice(4, 4);
+    long received = writer.stamp(slice);
+    if (received != state.data() + 4 || reader.firstByte(slice) != 89) {
+        throw new IllegalStateException("Expected an in-place native write");
+    }
+}
+```
+
+For an owned allocation, use the loaded library's `memory()` factory.
+
+```java
+try (var bytes = core.memory().bytes(8)) {
+    bytes.set(0, (byte)42);
+    int first = reader.firstByte(bytes.bytes());
+}
+```
+
+The callee borrows the bytes during the call. Keep the owner alive and invalidate views before external reallocation or a frame change. The runtime rejects stale views, writes to read-only buffers and access across different Wasm memories. Explicit `copyFrom` and `copyTo` still copy data. The buffer overload skips payload copies at the binding boundary. A consumer such as a GPU queue can still copy or upload the bytes internally.
+
+See the [WebIDL declarations and lifetime rules](docs/architecture.md#shared-native-buffers), [SharedLib scenario](examples/SharedLib/app/core/src/main/java/demo/game/scenarios/SharedBuffers.java) and [TestLib scenario](examples/TestLib/app/core/src/main/java/demo/game/scenarios/RuntimeCalls.java). Run `./gradlew :gradle-plugin:verifySharedBuffers` to check TestLib and SharedLib together with JNI and FFM in both directions.
 
 ## One app, multiple bindings
 

@@ -20,7 +20,7 @@ public final class SharedLibApp {
         } catch (Throwable error) {
             return fail(error);
         }
-        return verify();
+        return verify(false);
     }
 
     public static void runAsync() {
@@ -35,7 +35,7 @@ public final class SharedLibApp {
         synchronized void ready() {
             if (remaining > 0 && --remaining == 0) {
                 JParserLibraryLoader.loadAsync("corelib", () ->
-                        JParserLibraryLoader.loadAsync("label", SharedLibApp::verify, SharedLibApp::fail),
+                        JParserLibraryLoader.loadAsync("label", () -> verify(true), SharedLibApp::fail),
                         SharedLibApp::fail);
             }
         }
@@ -48,9 +48,13 @@ public final class SharedLibApp {
         }
     }
 
-    private static boolean verify() {
+    private static boolean verify(boolean separateWebHeap) {
         try {
-            int value = Game.play(new CoreApi(), new WriterApi(), new ReaderApi(), new LabelApi());
+            var core = new CoreApi();
+            var labels = new LabelApi();
+            if (core.memory().sharesMemoryWith(labels.memory()) == separateWebHeap)
+                throw new IllegalStateException("Unexpected native memory identity");
+            int value = Game.play(core, new WriterApi(), new ReaderApi(), labels);
             if (value != 42) throw new IllegalStateException("Expected shared state 42, got " + value);
             System.out.println("pass");
             return true;

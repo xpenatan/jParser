@@ -10,7 +10,12 @@
 class TextProbe {
     inline static std::atomic<int32_t> live{0};
     std::unique_ptr<char[]> owned;
+    std::vector<uint8_t> storage{1, 2, 3, 4, 5, 6, 7, 8};
 public:
+    void* data() { return storage.data(); }
+    int32_t byteCount() const { return static_cast<int32_t>(storage.size()); }
+    int32_t readByte(int32_t index) const { return storage.at(index); }
+    void resizeBytes(int32_t size) { storage.resize(size); }
     TextProbe() { ++live; }
     ~TextProbe() { --live; }
     static int32_t liveTextProbes() { return live.load(); }
@@ -21,6 +26,14 @@ public:
 };
 
 struct Transfers {
+    static void* stamp(void* data, int32_t size) {
+        if (size != 4 || !data) return nullptr;
+        auto* bytes = static_cast<uint8_t*>(data);
+        if (bytes[0] != 5 || bytes[3] != 8) return nullptr;
+        bytes[0] = 89;
+        return data;
+    }
+
     static void paintBytes(uint8_t* data, int32_t size) {
         if (size < 3) throw std::out_of_range("three bytes required");
         data[0] = 42;

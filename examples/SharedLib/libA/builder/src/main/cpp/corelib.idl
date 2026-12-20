@@ -1,5 +1,9 @@
 interface State {
     void State(long initial);
+    any data(); //[-BUFFER=write, -COUNT=byteCount, -ELEMENT=uint8_t]
+    long byteCount();
+    long readByte(long index);
+    void resizeBytes(long size); //[-INVALIDATE_BUFFERS]
     void set(long value);
     long get();
     void activate();

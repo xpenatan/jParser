@@ -16,7 +16,6 @@ jParser {
         facadeName.set("TestLib")
         idlFile.set(file("src/main/cpp/TestLib.idl")) // Default filename is testlib.idl.
         nativeHeader.set("testlib/TestLib.hpp")
-        nativeHelpers("NativeInt", "NativeFloat3", "NativeFloatArray", "NativeString")
         manualOwnership("TextProbe")
         javaChar("TextProbe.codeUnit(S)S", "value")
         javaCharReturn("TextProbe.codeUnit(S)S")

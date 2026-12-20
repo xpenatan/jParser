@@ -37,6 +37,21 @@ public final class LibraryArtifacts {
         this.webHost = webHost;
     }
 
+    /** The shared binding API lives in the SDK dependency, never in an individual library JAR. */
+    public static java.net.URL sharedApi() {
+        return com.github.xpenatan.jparser.api.NativeObject.class.getProtectionDomain().getCodeSource().getLocation();
+    }
+
+    private static List<File> withSharedApi(Collection<? extends File> classpath) {
+        try {
+            var files = new java.util.ArrayList<File>(classpath);
+            files.add(new File(sharedApi().toURI()));
+            return files;
+        } catch (java.net.URISyntaxException error) {
+            throw new IllegalStateException("Cannot resolve api-core", error);
+        }
+    }
+
     public File compileApi(File destination) { return compileApi(destination, List.of()); }
 
     public File compileApi(File destination, Collection<? extends File> classpath) {
@@ -44,7 +59,7 @@ public final class LibraryArtifacts {
     }
 
     public File compileApi(File destination, Collection<? extends File> classpath, Integer release) {
-        return JavaCompilation.compile(List.of(coreSources), classpath, destination, release);
+        return JavaCompilation.compile(List.of(coreSources), withSharedApi(classpath), destination, release);
     }
 
     public File compileAdapter(LibraryBackend target, File destination, Collection<? extends File> classpath) {
@@ -52,7 +67,7 @@ public final class LibraryArtifacts {
     }
 
     public File compileAdapter(LibraryBackend target, File destination, Collection<? extends File> classpath, Integer release) {
-        return JavaCompilation.compile(List.of(adapterSources.get(target)), classpath, destination, release);
+        return JavaCompilation.compile(List.of(adapterSources.get(target)), withSharedApi(classpath), destination, release);
     }
 
     private static List<ArchiveInput> classInputs(Collection<? extends File> classes) {

@@ -54,7 +54,7 @@ public record Recipe(int schema, String library, String javaPackage, String faca
                 webHost, webMain, cIncludes, cppIncludes, false);
     }
 
-    public static final int SCHEMA = 7;
+    public static final int SCHEMA = 8;
     static final java.util.regex.Pattern INCLUDE_OPERAND = java.util.regex.Pattern.compile("<[^>\\r\\n]+>|\"[^\"\\r\\n]+\"");
 
     public Recipe(int schema, String library, String javaPackage, String facade, int abiMajor, String header,
@@ -292,13 +292,12 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         return pkg == null ? javaPackage : javaPackage + "." + pkg;
     }
 
-    public boolean helper(String owner) { return settings != null && settings.helpers().contains(owner); }
 
     public boolean splitPackages() {
         return settings != null && !settings.packages().isEmpty();
     }
 
-    public String lifetimeName() { return prefix() + "Lifetime"; }
+    public String lifetimeName() { return "com.github.xpenatan.jparser.api.NativeLifetime"; }
     public String bindingPackage() {
         return obfuscateBindings ? "n.p" + RecipeIO.digest(javaPackage + "|" + library).substring(0, 16) : javaPackage + ".natives";
     }
@@ -318,14 +317,32 @@ public record Recipe(int schema, String library, String javaPackage, String faca
         return new Operation("JParser"+prefix(),"takeError","",Kind.STATIC,NativeType.INT,List.of(),
             "jp_"+library+"_v"+abiMajor+"_take_error",false,"<C facade>",1,List.of(),true,false,null);
     }
+    public Operation memoryOperation() {
+        return new Operation("JParser" + prefix(), "memory", "", Kind.STATIC, NativeType.LONG,
+                List.of(new Param("command", NativeType.INT), new Param("address", NativeType.LONG),
+                        new Param("value", NativeType.LONG)),
+                "jp_" + library + "_v" + abiMajor + "_memory_v1", false, "<native memory>", 1, List.of(), true, false, null);
+    }
+
     public List<Operation> targetOperations() {
         var all = new java.util.ArrayList<>(operations);
         all.add(exceptionStatus());
+        if (schema >= 8) all.add(memoryOperation());
         return List.copyOf(all);
     }
+    public List<Operation> bufferProducers() {
+        return operations.stream().filter(op -> {
+            var binding = BufferBinding.of(op);
+            return binding != null && binding.producer();
+        }).toList();
+    }
+
     public String apiFingerprint() {
         String members = operations.stream().filter(Operation::exposed).flatMap(o -> o.publicForms().stream()).map(o -> o.kind()+":"+o.key()+":"+o.status())
                 .sorted().collect(Collectors.joining("\n"));
+        if (schema >= 8) members += "\nshared-memory-v1";
+        for (var op : operations) for (var block : op.blocks())
+            if (block.target().equals("JPARSER")) members += "\n" + op.key() + block.body();
         for (var type : enumerations) members += "\nenum:" + type.javaType() + type.enumNames();
         for (var op : operations) if (op.member() != null && op.member().kind() == MemberKind.UPCAST) members += "\n" + op.owner() + " extends " + op.member().name();
         for (var callback : callbacks()) {

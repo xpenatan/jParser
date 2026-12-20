@@ -950,6 +950,62 @@ The native build links the extension to the core SDK. Shared builds load the cor
 
 The same Java adapters can load per-library binaries or one combined binary. The game selects the form through the Java Builder. [Java bindings and native distribution](native-packaging.md)
 
+## Shared native buffers
+
+A generated object implements `com.github.xpenatan.jparser.api.NativeObject`. Its handle identifies a particular C++ object. Only the producer can describe the data behind that object. A pointer to a vector and a pointer to its first element have different meanings.
+
+### Declaring a buffer
+
+```webidl
+interface State {
+    void State(long initial);
+    any data(); //[-BUFFER=write, -COUNT=byteCount, -ELEMENT=uint8_t]
+    long byteCount();
+    void resizeBytes(long size); //[-INVALIDATE_BUFFERS]
+};
+
+interface Writer {
+    static any stamp(any data, long size); //[-BUFFER=data, -LENGTH=size, -ACCESS=write]
+};
+
+interface Reader {
+    static long firstByte(any data, long size); //[-BUFFER=data, -LENGTH=size, -ACCESS=read]
+};
+```
+
+The producer comment belongs on a pointer-returning instance method or readable attribute. Specify `read` or `write`, the parameterless count method and the C++ element type. The native query reads the data pointer and calculates the byte extent using `sizeof` and checked multiplication in the same call. For `readonly attribute any Data`, use the generated `getDataBuffer()`. For `any data()`, use `dataBuffer()`. The raw pointer getters remain available. An unannotated `any` or `VoidPtr` stays a raw pointer.
+
+In a consumer comment, specify the pointer and length parameter names. `ACCESS=read` accepts either kind of view. `ACCESS=write` requires a writable one. The overload replaces the pointer with a `NativeBuffer`, omits the length parameter and checks that its byte count fits the native argument. The original raw signature is still available. The adapter holds a lease while invoking it and releases the lease even if the call throws.
+
+```java
+try (var state = core.create(0)) {
+    var bytes = state.dataBuffer();
+    var part = bytes.slice(4, 4);
+    writer.stamp(part);
+    int value = reader.firstByte(part.asReadOnly());
+    state.resizeBytes(32); // Both views have expired.
+}
+```
+
+All offsets and lengths use bytes. `slice` and `asReadOnly` share storage. `close()`, manual reset, or a marked mutation invalidates the affected views. Call `native_invalidateBuffers()` before an external change such as starting the next frame. A live lease prevents invalidation. If external code frees or replaces the storage without notifying the binding, Java cannot detect the change. Pass a view only to synchronous code that respects its range. A deferred consumer must keep the storage pinned until completion or take a copy.
+
+### Shared allocation and memory identity
+
+```java
+try (var p = core.memory().float3(1, 2, 3);
+     var values = core.memory().floats(3);
+     var text = core.memory().string("mesh")) {
+    values.set(0, p.x());
+    values.set(1, p.y());
+    values.set(2, p.z());
+    NativeBuffer xyz = values.bytes();
+}
+```
+
+`api-core` owns the Java helper types. The factory selects the allocator used for growth and disposal, even across different DLLs. Arrays zero-initialize new elements. Strings store UTF-8 followed by a zero byte. The shared native memory implementation uses the binding's versioned C bridge. The Java SDK and plugin expose `api-core` transitively. There is no copy of the helper classes in a binding JAR.
+
+JNI and FFM in the same process can exchange buffers. jNative libraries in a single executable can do the same. The Emscripten loader assigns each main module a memory identity and propagates it to side modules. A separate instance such as SharedLib's label library cannot use a foreign Wasm offset. Call `a.memory().sharesMemoryWith(b.memory())` to check compatibility. The browser binding passes offsets directly without caching typed-array views across memory growth.
+
 ## Ownership and compatibility
 
 The public API tracks owned and borrowed native handles. Closing an owner invalidates its borrowed views. jParser transfers UTF-8 with an explicit byte count. A native C-string signature reads through the first zero byte. A writable buffer uses its current position and remaining bytes. TestLib declares `/* @jparser MinBytes=3 */` on `Transfers.fill`. Its game checks that the binding rejects read-only and undersized buffers. [TestLib WebIDL](../examples/TestLib/lib/builder/src/main/cpp/TestLib.idl) · [Buffer scenarios](../examples/TestLib/app/core/src/main/java/demo/game/scenarios/TransferCalls.java)
