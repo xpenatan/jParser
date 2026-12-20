@@ -197,7 +197,9 @@ For interactive TeaVM runs, start `:examples:TestLib:app:platform:web:js:run` or
 
 ### Android
 
-Use Android SDK 36 with platform tools, an NDK installation and Ninja on PATH. Set `ANDROID_NDK_HOME` to the exact NDK directory containing `build/cmake/android.toolchain.cmake`. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` and select a running device with `ANDROID_SERIAL` when more than one is connected. Match `androidAbi` to the device. The default is `x86_64`.
+Use Android SDK 36 with platform tools, an NDK installation, Ninja and CMake 3.24 or newer on PATH. The jNative apps load the SDK headers and libraries through [CMAKE_PROJECT_TOP_LEVEL_INCLUDES](https://cmake.org/cmake/help/latest/variable/CMAKE_PROJECT_TOP_LEVEL_INCLUDES.html). If you use Ninja from the Android SDK, keep the newer CMake first on PATH.
+
+Set `ANDROID_NDK_HOME` to the exact NDK directory containing `build/cmake/android.toolchain.cmake`. Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` and select a running device with `ANDROID_SERIAL` when more than one is connected. Match `androidAbi` to the device. The default is `x86_64`.
 
 ```sh
 ./gradlew jni_android_release cpp_android_release_static :buildAndroidExamples -PandroidAbi=arm64-v8a
