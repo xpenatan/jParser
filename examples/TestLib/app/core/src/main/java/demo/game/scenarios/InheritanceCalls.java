@@ -11,16 +11,15 @@ public final class InheritanceCalls {
         try {
             int bases = api.baseDestroyed();
             int children = api.derivedDestroyed();
-            TestBase view;
             TestDerived child = api.createTestDerived(7);
             try {
                 TestBase parent = child;
-                view = child.asBase();
+                TestBase view = child.asBase();
                 long address = api.getPointer(parent);
                 check(address != 0 && address == api.getPointer(view), "base pointer identity");
                 check(address != api.getPointer(other) && api.getPointer(null) == 0, "independent and null pointers");
                 try {
-                    child.jParserHandle("incompatible-backend");
+                    child.native_getAddressLong("incompatible-backend");
                     throw new RuntimeException("accepted incompatible backend");
                 } catch (JParserException expected) {}
                 child.add(3);
@@ -29,16 +28,17 @@ public final class InheritanceCalls {
                 check(child.offset(1) == 11 && child.offset(1, 2) == 13, "inherited overload");
                 check(api.sumScores(new TestBase[]{view, null, other, child}) == 48, "base pointer array");
                 check(api.sumScores(new TestBase[0]) == 0, "empty base pointer array");
+                check(!view.native_hasOwnership() && child.native_hasOwnership(), "base reference ownership");
                 child.dispose();
                 child.dispose();
-                check(!child.jParserAlive() && !view.jParserAlive(), "borrowed view survived disposal");
+                check(child.isDisposed(), "derived wrapper still live");
                 try {
                     child.add(1);
                     throw new RuntimeException("method on disposed child");
                 } catch (JParserException expected) {}
                 try {
-                    api.getPointer(view);
-                    throw new RuntimeException("pointer from expired view");
+                    api.getPointer(child);
+                    throw new RuntimeException("pointer from disposed wrapper");
                 } catch (JParserException expected) {}
             } finally {
                 child.dispose();

@@ -18,12 +18,12 @@ final class NativeMemorySource {
         int index = 0;
         for (var op : recipe.bufferProducers()) {
             int command = 16 + index++;
-            String accessor = recipe.isBase(op.owner()) ? "jParserHandleAs" + op.owner() : "jParserHandle";
+            String accessor = recipe.isBase(op.owner()) ? "native_getAddressAs" + op.owner() : "native_getAddressLong";
             queries.append("        public " + BUFFER + " view" + command + "(" + op.owner() + " owner) {\n"
-                    + "            var scope = owner.jParserBufferScope();\n"
+                    + "            var scope = com.github.xpenatan.jparser.api.NativeBuffer.Scope.of(owner);\n"
                     + "            synchronized (scope) {\n"
                     + "                return query(scope, " + command + ", owner." + accessor + "(" + recipe.bindingClass()
-                    + ".jParserTarget()), " + BufferBinding.of(op).write() + ");\n"
+                    + ".native_target()), " + BufferBinding.of(op).write() + ");\n"
                     + "            }\n        }\n");
         }
         return """

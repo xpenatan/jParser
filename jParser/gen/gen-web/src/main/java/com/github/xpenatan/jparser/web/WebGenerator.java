@@ -26,7 +26,7 @@ public final class WebGenerator implements BindingGenerator {
         String lookup = "return (globalThis.jpReadyModules && globalThis.jpReadyModules[" + literal(r.library()) + "]) || null;";
         java.append(heading("JS", "NATIVE", lookup)).append("    @JSBody(script = ")
                 .append(literal(lookup)).append(")\n    private static native JSObject loadedModule();\n\n");
-        java.append("    public static String jParserTarget() { return \"TEAVM\"; }\n\n");
+        java.append("    public static String native_target() { return \"TEAVM\"; }\n\n");
         String memory = "return module.jpMemoryId;";
         java.append("    public static int jParserMemory() { return memoryId(module()); }\n")
                 .append(heading("JS", "NATIVE", memory))

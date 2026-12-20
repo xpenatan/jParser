@@ -73,6 +73,8 @@ public final class NativeBuffer {
 
     /** The producer invalidates all outstanding views before storage changes. */
     public static final class Scope {
+        public static Scope of(NativeObject owner) { return owner.native_bufferScope(); }
+
         private final NativeObject owner;
         private long generation;
         private int active;
@@ -80,7 +82,7 @@ public final class NativeBuffer {
         public Scope(NativeObject owner) { this.owner = owner; }
 
         private synchronized void check(long token) {
-            if (generation != token || (owner != null && !owner.jParserAlive())) throw new JParserException("Expired native buffer");
+            if (generation != token || (owner != null && owner.isDisposed())) throw new JParserException("Expired native buffer");
         }
 
         synchronized NativeBuffer view(int domain, long address, long length, boolean writable) {

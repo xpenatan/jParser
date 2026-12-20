@@ -1,61 +1,47 @@
 package com.github.xpenatan.jparser.api;
 
-/** Shared lifetime for generated wrappers. The address identifies the object, not its data. */
+/** A native address and its ownership. Keep referenced native storage alive for every use. */
 public abstract class NativeObject {
-    private long self;
-    private NativeObject parent;
-    private long generation;
-    private long parentGeneration;
-    private boolean borrowed;
-    private boolean released;
+    private static final byte OWNED = 0, REFERENCE = 1, RELEASED = 2;
+
+    private long native_address;
+    private byte ownership;
     private NativeBuffer.Scope buffers;
 
-    /** Only compile-time API stubs use this constructor. */
     protected NativeObject() {
         throw new JParserException("Compile-only jParser API");
     }
 
-    protected NativeObject(long self) {
-        if (self == 0) throw new JParserException("Native creation failed");
-        this.self = self;
+    protected NativeObject(long address, boolean ownsMemory) {
+        if (address == 0) throw new JParserException("Native creation failed");
+        native_address = address;
+        ownership = ownsMemory ? OWNED : REFERENCE;
     }
 
-    /** A borrow with no parent is valid only for the current callback. */
-    protected NativeObject(long self, NativeObject parent) {
-        this(self);
-        borrowed = true;
-        this.parent = parent;
-        if (parent != null) parentGeneration = parent.generation;
+    /** Only reports whether this wrapper has been cleared. */
+    public final boolean isDisposed() {
+        return native_address == 0;
     }
 
-    public final boolean jParserAlive() {
-        return self != 0 && (parent == null || (parentGeneration == parent.generation && parent.jParserAlive()));
+    public final boolean native_hasOwnership() {
+        return ownership == OWNED && native_address != 0;
     }
 
-    public final boolean jParserBorrowed() {
-        return borrowed;
+    public long native_getAddressLong() {
+        if (isDisposed()) throw new JParserException("Closed native handle");
+        return native_address;
     }
 
-    protected final long jParserSelf() {
-        if (!jParserAlive()) throw new JParserException("Closed native handle");
-        return self;
+    protected abstract String native_target();
+
+    public final long native_getAddressLong(String target) {
+        if (!native_target().equals(target)) throw new JParserException("Incompatible native binding target");
+        return native_getAddressLong();
     }
 
-    protected abstract String jParserTarget();
-
-    protected final void jParserCheckTarget(String target) {
-        jParserSelf();
-        if (!jParserTarget().equals(target)) throw new JParserException("Incompatible native binding target");
-    }
-
-    public long jParserHandle(String target) {
-        jParserCheckTarget(target);
-        return self;
-    }
-
-    public final synchronized NativeBuffer.Scope jParserBufferScope() {
-        jParserSelf();
-        if (buffers == null) buffers = parent == null ? new NativeBuffer.Scope(this) : parent.jParserBufferScope();
+    protected final synchronized NativeBuffer.Scope native_bufferScope() {
+        native_getAddressLong();
+        if (buffers == null) buffers = new NativeBuffer.Scope(this);
         return buffers;
     }
 
@@ -64,60 +50,51 @@ public abstract class NativeObject {
             synchronized (buffers) {
                 if (callbackEnded) buffers.expireCallback();
                 else buffers.invalidate();
-                self = 0;
+                native_address = 0;
             }
             buffers = null;
-        } else self = 0;
-        generation++;
-        parent = null;
+        } else native_address = 0;
     }
 
-    /** Called by generated dispatch code, including when a callback throws. */
-    public final void jParserExpireBorrow() {
-        if (borrowed && parent == null && self != 0) invalidate(true);
+    /** Generated callback dispatch always ends the argument's lifetime in finally. */
+    public static void native_endCallback(NativeObject argument) {
+        if (argument != null && argument.ownership == REFERENCE) argument.invalidate(true);
     }
 
-    protected void jParserCheckListeners() {}
-    protected void jParserDetachListeners() {}
+    protected void checkListeners() {}
+    protected void detachListeners() {}
+    protected void deleteNative(long address) {}
 
-    /** Return the address for the generated destructor, or zero when no deletion is due. */
-    protected final long jParserTakeForClose() {
-        if (!jParserAlive()) return 0;
-        long address = 0;
-        if (!borrowed) {
-            jParserCheckListeners();
-            jParserDetachListeners();
-            if (!released) address = jParserHandle(jParserTarget());
+    protected void dispose() {
+        if (isDisposed()) return;
+        if (ownership != REFERENCE) {
+            checkListeners();
+            detachListeners();
         }
+        long address = native_hasOwnership() ? native_getAddressLong() : 0;
         invalidate(false);
-        return address;
+        if (address != 0) deleteNative(address);
     }
 
-    protected final boolean jParserOwns() {
-        return self != 0 && !borrowed && !released;
-    }
-
-    protected final void jParserRelease() {
-        if (!jParserOwns()) throw new JParserException("Not an owner");
+    protected void native_releaseOwnership() {
+        if (!native_hasOwnership()) throw new JParserException("Not an owner");
         if (buffers != null) buffers.invalidate();
-        released = true;
+        ownership = RELEASED;
     }
 
-    protected final void jParserTake() {
-        if (!jParserAlive() || borrowed || !released) throw new JParserException("Cannot claim handle");
-        released = false;
+    protected void native_takeOwnership() {
+        if (isDisposed() || ownership != RELEASED) throw new JParserException("Cannot claim handle");
+        ownership = OWNED;
     }
 
-    protected final void jParserReset() {
-        if (jParserOwns()) throw new JParserException("Live owner");
+    protected void native_reset() {
+        if (native_hasOwnership()) throw new JParserException("Live owner");
         invalidate(false);
     }
 
-    protected final void jParserCopy(NativeObject other) {
-        if (self != 0 || other == null || !other.jParserAlive()) throw new JParserException("Invalid native copy");
-        self = other.jParserHandle(jParserTarget());
-        parent = other;
-        parentGeneration = other.generation;
-        borrowed = true;
+    protected final void native_copy(NativeObject other) {
+        if (native_address != 0 || other == null) throw new JParserException("Invalid native copy");
+        native_address = other.native_getAddressLong(native_target());
+        ownership = REFERENCE;
     }
 }

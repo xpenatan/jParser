@@ -43,8 +43,9 @@ public final class FieldCalls {
                     try {
                         fields.mutate(42);
                         check(fields.getEnabled() && view.getNumber() == 42 && fields.constPointer().getNumber() == 42, "native field mutation");
+                        check(!view.native_hasOwnership() && !link.native_hasOwnership(), "field references");
                         fields.dispose();
-                        check(copy.getNumber() == 19 && !view.jParserAlive() && !link.jParserAlive(), "independent copy and borrow lifetime");
+                        check(copy.native_hasOwnership() && copy.getNumber() == 19, "independent copy");
                     } finally {
                         copy.dispose();
                     }
@@ -104,16 +105,15 @@ public final class FieldCalls {
     }
 
     private static void verifyNativeArray(TestLib api) {
-        SampleValue view;
         ValueArray values = api.createValueArray();
         try {
-            view = values.pointerAt(1);
+            SampleValue view = values.pointerAt(1);
+            check(!view.native_hasOwnership(), "array element ownership");
             view.setNumber(93);
             check(values.at(1).getNumber() == 93, "inherited reference and pointer operators");
         } finally {
             values.dispose();
         }
-        check(!view.jParserAlive(), "array element survived container");
     }
 
     private static void check(boolean condition, String test) {

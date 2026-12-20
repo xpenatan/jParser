@@ -159,10 +159,10 @@ final class CallbackFrames {
         for (var op : r.forOwner(frame)) {
             boolean reference = op.result() == NativeType.REFERENCE;
             String body = reference
-                    ? "long handle = " + r.bindingClass() + "." + op.hook() + "();\nreturn handle == 0 ? null : new " + op.javaResult() + "(handle, null);\n"
+                    ? "long handle = " + r.bindingClass() + "." + op.hook() + "();\nreturn handle == 0 ? null : new " + op.javaResult() + "(handle, false);\n"
                     : ByteTransfers.publicBody(r, op, frame);
             if (method.result() == NativeType.REFERENCE && op.name().equals("setResult")) {
-                body = "if (value == null || value.jParserBorrowed()) throw new com.github.xpenatan.jparser.api.JParserException(\"Callback must provide an independently owned object\");\n" + body;
+                body = "if (value == null || !value.native_hasOwnership()) throw new com.github.xpenatan.jparser.api.JParserException(\"Callback must provide an independently owned object\");\n" + body;
             }
             source.append("    private ").append(op.javaResult()).append(" ").append(prefix).append(op.name()).append("(")
                     .append(params(op.parameters())).append(") {\n")
@@ -171,7 +171,7 @@ final class CallbackFrames {
                 String local = op.name();
                 declarations.append(op.javaResult()).append(" ").append(local).append(" = null;\n");
                 arguments.add(local + " = " + prefix + local + "()");
-                cleanup.append("    if (").append(local).append(" != null) ").append(local).append(".jParserExpireBorrow();\n");
+                cleanup.append("    com.github.xpenatan.jparser.api.NativeObject.native_endCallback(").append(local).append(");\n");
             } else if (op.parameters().isEmpty()) arguments.add(prefix + op.name() + "()");
         }
         String call = "callback." + r.callbackMethodName(method) + "(" + String.join(", ", arguments) + ")";

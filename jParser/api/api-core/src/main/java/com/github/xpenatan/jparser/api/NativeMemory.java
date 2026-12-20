@@ -83,7 +83,7 @@ public abstract class NativeMemory {
             return memory.view(scope, address, (long)width * count, true);
         }
 
-        public final boolean jParserAlive() { return !closed; }
+        public final boolean isDisposed() { return closed; }
 
         @Override public final synchronized void close() {
             if (closed) return;

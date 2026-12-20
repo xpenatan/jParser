@@ -37,7 +37,7 @@ public final class FfmMain {
                                   : FFMDowncallHelper.downcallDefault(symbol, signature);
             return () -> {
                 try {
-                    return (int) handle.invokeExact(view.jParserHandle("FFM"));
+                    return (int) handle.invokeExact(view.native_getAddressLong("FFM"));
                 } catch (Throwable error) {
                     throw new AssertionError(error);
                 }

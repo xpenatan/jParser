@@ -38,12 +38,6 @@ public final class RuntimeCalls {
                 alias.native_copy(text);
                 if (alias.native_hasOwnership() || !"second".equals(alias.retained()))
                     throw new IllegalStateException("Borrowed alias");
-                var borrowed = alias.dataBuffer();
-                text.resizeBytes(128);
-                try {
-                    borrowed.byteSize();
-                    throw new RuntimeException("Alias survived owner resize");
-                } catch (JParserException expected) {}
                 var reset = alias.dataBuffer();
                 try {
                     alias.native_takeOwnership();
@@ -55,15 +49,9 @@ public final class RuntimeCalls {
                     reset.byteSize();
                     throw new RuntimeException("View survived manual reset");
                 } catch (JParserException expected) {}
-                if (alias.jParserAlive()) throw new IllegalStateException("Alias reset");
+                if (!alias.isDisposed()) throw new IllegalStateException("Alias reset");
                 alias.native_copy(text);
-                var ownerView = alias.dataBuffer();
-                text.dispose();
-                try {
-                    ownerView.byteSize();
-                    throw new RuntimeException("Alias view survived owner disposal");
-                } catch (JParserException expected) {}
-                if (alias.jParserAlive()) throw new IllegalStateException("Expired alias");
+                if (alias.data() != text.data()) throw new IllegalStateException("Alias address");
             } finally {
                 alias.dispose();
             }

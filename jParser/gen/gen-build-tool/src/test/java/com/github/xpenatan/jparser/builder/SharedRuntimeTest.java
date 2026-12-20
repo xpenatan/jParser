@@ -25,40 +25,44 @@ class SharedRuntimeTest {
         protected long access(int op, long address, long value) {
             throw new AssertionError("Unexpected allocation or transfer");
         }
-        NativeBuffer viewOf(Handle owner) { return view(owner.jParserBufferScope(), 100, 4, true); }
+        NativeBuffer viewOf(Handle owner) { return view(NativeBuffer.Scope.of(owner), 100, 4, true); }
         NativeBuffer range(long size) { return view(scope, 100, size, true); }
     }
 
     private static final class Handle extends NativeObject {
-        Handle(long address) { super(address); }
-        Handle(long address, Handle parent) { super(address, parent); }
-        protected String jParserTarget() { return "test"; }
-        long closeHandle() { return jParserTakeForClose(); }
-        void copy(Handle other) { jParserCopy(other); }
-        void reset() { jParserReset(); }
-        void release() { jParserRelease(); }
+        Handle(long address) { super(address, true); }
+        Handle(long address, boolean ownsMemory) { super(address, ownsMemory); }
+        protected String native_target() { return "test"; }
+        long deleted;
+        protected void deleteNative(long address) { deleted = address; }
+        long closeHandle() { deleted = 0; dispose(); return deleted; }
+        void copy(Handle other) { native_copy(other); }
+        void reset() { native_reset(); }
+        void release() { native_releaseOwnership(); }
     }
 
-    @Test void handlesExpireWithoutRevivingAliasesOrDeletingBorrowedObjects() {
+    @Test void onlyOwnedAddressesAreDeletedAndAliasesAreManagedIndependently() {
         assertThrows(JParserException.class, () -> new Handle(0));
         var owner = new Handle(42);
-        assertThrows(JParserException.class, () -> owner.jParserHandle("wrong"));
-        var child = new Handle(43, owner);
+        assertThrows(JParserException.class, () -> owner.native_getAddressLong("wrong"));
+        var child = new Handle(43, false);
+        assertTrue(owner.native_hasOwnership());
+        assertFalse(child.native_hasOwnership());
+        assertEquals(43, child.native_getAddressLong());
         assertEquals(0, child.closeHandle());
-        assertEquals(42, owner.jParserHandle("test"));
-        var callback = new Handle(44, null);
-        var view = new Handle(45, callback);
-        callback.jParserExpireBorrow();
-        assertFalse(view.jParserAlive());
-        assertThrows(JParserException.class, () -> view.jParserHandle("test"));
+        assertTrue(child.isDisposed());
+        assertEquals(42, owner.native_getAddressLong("test"));
         child.copy(owner);
-        var alias = new Handle(46, child);
+        assertFalse(child.native_hasOwnership());
+        assertEquals(42, child.native_getAddressLong());
         child.reset();
+        assertTrue(child.isDisposed());
         child.copy(owner);
-        assertFalse(alias.jParserAlive());
         assertEquals(42, owner.closeHandle());
         assertEquals(0, owner.closeHandle());
-        assertFalse(child.jParserAlive());
+        assertFalse(child.isDisposed());
+        assertEquals(0, child.closeHandle());
+        assertTrue(child.isDisposed());
         var released = new Handle(47);
         released.release();
         assertEquals(0, released.closeHandle());
@@ -66,11 +70,12 @@ class SharedRuntimeTest {
 
     @Test void callbackExpiryAlsoRevokesEscapedLeases() {
         var memory = new Memory(1);
-        var callback = new Handle(1, null);
+        var callback = new Handle(1, false);
         var view = memory.viewOf(callback);
         try (var lease = view.borrow(memory, false)) {
-            callback.jParserExpireBorrow();
-            assertFalse(callback.jParserAlive());
+            NativeObject.native_endCallback(callback);
+            assertTrue(callback.isDisposed());
+            assertThrows(JParserException.class, () -> callback.native_getAddressLong("test"));
             assertThrows(JParserException.class, view::byteSize);
             assertThrows(JParserException.class, lease::address);
             assertThrows(JParserException.class, lease::intSize);
@@ -78,7 +83,7 @@ class SharedRuntimeTest {
         var owner = new Handle(2);
         try (var lease = memory.viewOf(owner).borrow(memory, false)) {
             assertThrows(JParserException.class, owner::closeHandle);
-            assertTrue(owner.jParserAlive());
+            assertFalse(owner.isDisposed());
             assertEquals(100, lease.address());
         }
         assertEquals(2, owner.closeHandle());
@@ -147,7 +152,7 @@ class SharedRuntimeTest {
         assertTrue(facade.contains("__lease.close()"));
         assertTrue(handle.contains("NativeBuffer getDataBuffer()"));
         assertTrue(handle.contains("long getData()"));
-        assertTrue(facade.contains("owner.jParserHandleAsMesh("));
+        assertTrue(facade.contains("owner.native_getAddressAsMesh("));
         assertTrue(facade.contains("upload(long bytes, int count)"));
         assertTrue(facade.contains("upload(com.github.xpenatan.jparser.api.NativeBuffer bytes)"));
         assertTrue(facade.contains("upload(__lease.address(), __lease.intSize())"));

@@ -124,7 +124,7 @@ public final class NamedCallbacks {
 
         void verifyCalls(int count) {
             check(calls == count, "callback count");
-            check(captured == null || !captured.jParserAlive(), "escaped callback borrow");
+            check(captured == null || captured.isDisposed(), "escaped callback borrow");
             calls = 0;
         }
 
@@ -134,7 +134,7 @@ public final class NamedCallbacks {
         }
 
         @Override public boolean onBoolCallback(boolean value) {
-            check(++calls == 2 && !value && !captured.jParserAlive(), "boolean callback");
+            check(++calls == 2 && !value && captured.isDisposed(), "boolean callback");
             return !value;
         }
 

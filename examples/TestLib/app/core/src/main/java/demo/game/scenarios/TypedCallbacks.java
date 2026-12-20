@@ -87,7 +87,7 @@ public final class TypedCallbacks {
             return view.read();
         });
         check(callbacks.callObject(source.view()) == -27, "borrowed object passed to a callback");
-        check(!captured[0].jParserAlive() && source.view().read() == -27, "callback borrow lifetime");
+        check(captured[0].isDisposed() && source.view().read() == -27, "callback borrow lifetime");
     }
 
     private static void verifyNestedAndFailedCalls(CallbackTest callbacks) {
@@ -104,7 +104,7 @@ public final class TypedCallbacks {
                 callbacks.close();
                 throw new RuntimeException("Closed a callback owner inside its native invocation");
             } catch (JParserException expected) {
-                check(callbacks.jParserAlive(), "callback owner after refused close");
+                check(!callbacks.isDisposed(), "callback owner after refused close");
             }
         });
         callbacks.setIntCallback((left, right) -> { callbacks.callSignal(); return left + right; });

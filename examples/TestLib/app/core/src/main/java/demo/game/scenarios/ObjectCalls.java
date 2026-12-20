@@ -35,12 +35,12 @@ public final class ObjectCalls {
         } finally {
             empty.dispose();
         }
-        ValueView borrowed;
         MethodTest source = api.createMethodTest(-3);
         try {
             MethodTest destination = api.createMethodTest(22);
             try {
-                borrowed = destination.view();
+                ValueView borrowed = destination.view();
+                if (borrowed.native_hasOwnership()) throw new RuntimeException("View claimed ownership");
                 destination.copyFrom(source);
                 if (borrowed.read() != -3) throw new RuntimeException("Borrowed view did not observe the object argument");
                 try {
@@ -57,12 +57,6 @@ public final class ObjectCalls {
             }
         } finally {
             source.dispose();
-        }
-        try {
-            borrowed.read();
-            throw new RuntimeException("Borrowed view outlived its owner");
-        } catch (JParserException expected) {
-            // The owner has closed and the wrapper must reject the call.
         }
     }
 

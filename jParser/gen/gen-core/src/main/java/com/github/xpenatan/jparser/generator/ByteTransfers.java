@@ -114,8 +114,8 @@ public final class ByteTransfers {
             }
             if (p.reference() == null || p.reference().isArray()) continue;
             String type = p.reference().cppType();
-            String accessor = r.isBase(type) ? "jParserHandleAs" + type : "jParserHandle";
-            String value = p.reference().isEnum() ? p.name() + ".getValue()" : p.name() + "." + accessor + "("+r.bindingClass()+".jParserTarget())";
+            String accessor = r.isBase(type) ? "native_getAddressAs" + type : "native_getAddressLong";
+            String value = p.reference().isEnum() ? p.name() + ".getValue()" : p.name() + "." + accessor + "("+r.bindingClass()+".native_target())";
             if (p.reference().nullable()) value = "(" + p.name() + " == null ? 0L : " + value + ")";
             arguments.set(arguments.indexOf(p.name()), value);
         }
@@ -135,7 +135,7 @@ public final class ByteTransfers {
         for (var p : input) {
             String bytes = p.name()+".getBytes(java.nio.charset.StandardCharsets.UTF_8)";
             if (p.reference() != null && p.reference().isArray()) {
-                bytes = "JParserArrays.encode(" + p.name() + (p.reference().isObjectArray() ? ", "+r.bindingClass()+".jParserTarget()" : "") + ")";
+                bytes = "JParserArrays.encode(" + p.name() + (p.reference().isObjectArray() ? ", "+r.bindingClass()+".native_target()" : "") + ")";
             } else if (p.type()==NativeType.BUFFER) {
                 bytes = "__jpBytes"+p.name();
                 body.append("byte[] ").append(bytes).append(" = new byte[").append(p.name()).append(".remaining()];\n")
@@ -176,8 +176,8 @@ public final class ByteTransfers {
             body.append(bytes+" = "+r.bindingClass()+".copyBytesOut(__jp"+p.name()+");\nif ("+bytes+".length != "+p.name()+".remaining()) throw new com.github.xpenatan.jparser.api.JParserException(\"Native slice changed length\");\n")
                 .append("for (int i = 0; i < "+bytes+".length; i++) "+p.name()+".put("+p.name()+".position()+i, "+bytes+"[i]);\n");
         }
-        if (op.kind()==Kind.CREATE) body.append("return new "+owner+"(__jpHandle);\n");
-        else if (op.result()==NativeType.REFERENCE) body.append("return " + (op.reference().nullable() ? "__jpValue == 0 ? null : " : "") + "new "+op.javaResult()+"(__jpValue" + (op.reference().byValue() ? "" : ",this") + ");\n");
+        if (op.kind()==Kind.CREATE) body.append("return new "+owner+"(__jpHandle, true);\n");
+        else if (op.result()==NativeType.REFERENCE) body.append("return " + (op.reference().nullable() ? "__jpValue == 0 ? null : " : "") + "new "+op.javaResult()+"(__jpValue, " + op.reference().byValue() + ");\n");
         else if (cString) body.append("return __jpValue;\n");
         else if (op.result()==NativeType.STRING) body.append("return new String("+r.bindingClass()+".copyBytesOut(__jpResult), java.nio.charset.StandardCharsets.UTF_8);\n");
         else if (op.reference() != null && op.reference().isArray()) body.append("return JParserArrays.decode" + Recipe.title(op.reference().element().java) + "("+r.bindingClass()+".copyBytesOut(__jpResult));\n");

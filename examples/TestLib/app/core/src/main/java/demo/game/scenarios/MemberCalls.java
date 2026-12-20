@@ -7,7 +7,6 @@ import demo.testlib.TestLib;
 public final class MemberCalls {
     public static void verify(TestLib api) {
         int before = api.liveSamples();
-        SampleValue borrowed;
         double previousScale = api.getScale();
         try {
             SampleValues values = api.createSampleValues();
@@ -25,7 +24,8 @@ public final class MemberCalls {
                         verifyArithmetic(left, right);
                         check(api.liveSamples() == baseline, "owned arithmetic results were not released");
                         values.store(1, left);
-                        borrowed = values.at(1);
+                        SampleValue borrowed = values.at(1);
+                        check(!borrowed.native_hasOwnership(), "array element ownership");
                         left.setNumber(80);
                         check(borrowed.getNumber() == 17 && api.readBoth(left, borrowed) == 63, "copy and const reference");
                         SampleValue sum = borrowed.plus(right);
@@ -50,7 +50,6 @@ public final class MemberCalls {
             api.setScale(previousScale);
         }
         check(api.liveSamples() == before, "sample values leaked");
-        check(!borrowed.jParserAlive(), "object array element outlived its owner");
     }
 
     private static void verifyArithmetic(SampleValue left, SampleValue right) {
