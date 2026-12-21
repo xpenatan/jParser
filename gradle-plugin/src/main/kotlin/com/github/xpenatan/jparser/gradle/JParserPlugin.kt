@@ -275,12 +275,20 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             }
         }
         val payloads = plan.payloads(backend)
+        // Keep publication archives separate from the last desktop build installed for local runs.
+        val hostBuilds = payloads.filter { it.platform() == platform }.map { it.blockName() }
+        val localJar = if (localDesktop && hostBuilds.toSet() == setOf("debug", "release")) {
+            owner.layout.buildDirectory.file("libs/$artifact-$version-$platform.jar").get().asFile.also {
+                owner.configurations.getByName("runtimeElements").outgoing.artifact(it)
+            }
+        } else null
         fun registerArchive(payload: LibraryPlan.Payload, elements: Configuration,
                             taskName: String, classifier: String, archive: LibraryArchive) {
             val producer = tasks.named(payload.producerTask())
             val host = payload.platform() == platform
             if (owner != builder && taskName in owner.tasks.names) {
                 val declared = owner.tasks.named<Jar>(taskName) {
+                    if (localJar != null && host) destinationDirectory.set(owner.layout.buildDirectory.dir("classifiers"))
                     dependsOn(producer)
                     manifest.attributes(archive.manifestAttributes)
                 }
@@ -289,6 +297,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             }
             // Keep the SDK layout for standalone builders and undeclared targets.
             val nativeJar = owner.tasks.register<Jar>(taskName) {
+                if (localJar != null && host) destinationDirectory.set(owner.layout.buildDirectory.dir("classifiers"))
                 dependsOn(producer)
                 archiveBaseName.set(artifact)
                 archiveVersion.set(version)
@@ -296,7 +305,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                 includeArchive(archive)
             }
             elements.outgoing.artifact(nativeJar)
-            if (localDesktop && host && payload.classifier() == payload.baseClassifier()) {
+            if (localJar == null && localDesktop && host && payload.classifier() == payload.baseClassifier()) {
                 jar.configure { mustRunAfter(nativeJar) }
                 owner.configurations.getByName("runtimeElements").outgoing.artifact(owner.providers.provider { nativeJar.get().archiveFile.get().asFile })
             }
@@ -348,7 +357,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                 configureVariant(elements, Usage.JAVA_RUNTIME, desktop, if (desktop) requirements + runtime else upstream)
             } else publishNativeVariant(classifier, elements)
         }
-        registerBindingBuilds(plan.tasks().filter { it.backend() == backend }, apiJar, jar, variants, projects)
+        registerBindingBuilds(plan.tasks().filter { it.backend() == backend }, apiJar, jar, variants, projects, localJar)
         extensions.getByType<PublishingExtension>().publications.create<MavenPublication>(target) {
             groupId = publicationGroup
             artifactId = artifact

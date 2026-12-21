@@ -83,7 +83,14 @@ jobs:
       - *java
       - *verifySdk
       - *jniDebug
+      - name: Launch Windows JNI apps after the debug build
+        run: >-
+          ./gradlew --max-workers=2 --stacktrace
+          :examples:TestLib:app:platform:desktop:jni:run
+          :examples:ManualLib:app:platform:desktop:jni:run
+          :examples:SharedLib:app:platform:desktop:jni:run
       - *jniRelease
+      - *jniDebug # Switch back with up-to-date debug archives.
       - *desktopExamples
       - name: Install Android SDK and NDK
         shell: pwsh

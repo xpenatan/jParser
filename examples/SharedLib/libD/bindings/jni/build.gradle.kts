@@ -17,23 +17,15 @@ val desktop = when (System.getProperty("os.name").substringBefore(' ')) {
 val host = desktop.first
 val binary = desktop.second
 
-val selected = providers.gradleProperty("jniVariant").getOrElse("release")
 val androidAbis = listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
 
 for (variant in listOf("debug", "release")) {
     val block = if (variant == "release") "jni" else "jni_$variant"
     val suffix = if (variant == "release") "" else "-$variant"
-    val desktopJar = tasks.register<Jar>("${block}_desktop_jar") {
+    tasks.register<Jar>("${block}_desktop_jar") {
         archiveBaseName.set("label-jni")
         archiveClassifier.set(host + suffix)
         from(provider { builder.tasks.getByName("jni_${variant}_compile_shared").outputs.files.singleFile.resolve(binary) })
-    }
-
-    if (variant == selected) {
-        tasks.jar { mustRunAfter(desktopJar) }
-        configurations.runtimeElements {
-            outgoing.artifact(providers.provider { desktopJar.get().archiveFile.get().asFile })
-        }
     }
 
     for (abi in androidAbis) {

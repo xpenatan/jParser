@@ -111,15 +111,16 @@ jni("release") {
 }
 ```
 
-The name labels tasks and normally adds a classifier suffix. Each example marks release with `primaryArtifact()` to publish the base classifier used by the app. The `cmake` line selects the build type. Both builds share the same Java binding. Run the following commands from the checkout root to build both variants of every example library, then test each one in TestLib.
+The name labels tasks and normally adds a classifier suffix. The examples use `primaryArtifact()` to publish release under the base classifier. The `cmake` line selects the build type. Both builds share the same Java binding and replace the same local native JAR.
 
 ```sh
-./gradlew jni_windows_x64_debug jni_windows_x64_release
-./gradlew :examples:TestLib:app:platform:desktop:jni:run -PjniVariant=debug
-./gradlew :examples:TestLib:app:platform:desktop:jni:run -PjniVariant=release
+./gradlew jni_windows_x64_debug
+./gradlew :examples:TestLib:app:platform:desktop:jni:run
+./gradlew jni_windows_x64_release
+./gradlew :examples:TestLib:app:platform:desktop:jni:run
 ```
 
-Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. Each launch uses the native JAR from the matching builder task. Omit `-PjniVariant` to use the release classifier selected by the examples.
+Replace `TestLib` with `ManualLib` or `SharedLib` to run those examples. The app always uses the last successful desktop build. Running the debug builder again switches back to debug even when Gradle reuses a cached JAR.
 
 See [native build settings](docs/architecture.md#native-build-settings) for platform overrides and the Java Builder API.
 
@@ -273,11 +274,12 @@ Generated Java goes into `src/main/java` in `lib/core` and the selected `lib/bin
 
 ### TestLib FFM variants and measurements
 
-The debug and release native classifiers use the same Java binding. Build each classifier once before launching it. The default TestLib project dependency selects release.
+TestLib FFM follows the same rule. Build the desired native library, then launch the app.
 
 ```sh
-./gradlew :examples:TestLib:lib:builder:ffm_windows_x64_debug :examples:TestLib:lib:builder:ffm_windows_x64_release :examples:TestLib:lib:builder:jni_windows_x64_release
-./gradlew :examples:TestLib:app:platform:desktop:ffm:run -PffmVariant=debug
+./gradlew :examples:TestLib:lib:builder:ffm_windows_x64_debug
+./gradlew :examples:TestLib:app:platform:desktop:ffm:run
+./gradlew :examples:TestLib:lib:builder:ffm_windows_x64_release :examples:TestLib:lib:builder:jni_windows_x64_release
 ./gradlew :examples:TestLib:app:platform:desktop:ffm:run
 ./gradlew :examples:TestLib:app:platform:desktop:ffm:run --args="--benchmark all"
 ./gradlew :examples:TestLib:app:platform:desktop:jni:run --args="--benchmark all"
@@ -307,7 +309,7 @@ Set `ANDROID_NDK_HOME` to the exact NDK directory containing `build/cmake/androi
 ./gradlew jni_android_release cpp_android_release_static :verifyAndroidExamples -PandroidAbi=x86_64
 ```
 
-The Android JNI apps also accept `-PjniVariant=debug` or `-PjniVariant=release`. For example, `./gradlew :examples:TestLib:app:platform:android:jni:checkGame -PandroidAbi=x86_64 -PjniVariant=release` runs the Release native library in a debug APK.
+The Android JNI apps accept `-PjniVariant=debug` or `-PjniVariant=release`. For example, `./gradlew :examples:TestLib:app:platform:android:jni:checkGame -PandroidAbi=x86_64 -PjniVariant=release` runs the Release native library in a debug APK.
 
 The build checks the ELF architecture inside every JNI debug APK and statically linked C++ executable. Each ABI gets an Android product flavor such as `arm64_v8a`. Find its APK in `app/platform/android/jni/build/outputs/apk/<flavor>/debug` and its executable in `app/platform/android/cpp/build/<abi>/dist`. Verification installs the APKs, checks the current launch in logcat and runs the C++ programs through adb. The other selectable ABIs are `x86` and `armeabi-v7a`.
 
@@ -331,7 +333,7 @@ A successful app prints `pass` after its checks finish. A failure reports `fail`
 | Task | What it checks |
 | --- | --- |
 | `:verifyExamples` | Desktop and browser launchers, Binder, classifiers and expected failure paths |
-| `:gradle-plugin:verifyJniExamples -PjniVariant=debug` | Check each selected native JAR and CMake configuration, then run all three desktop JNI apps. Use `-PjniVariant=release` for Release. |
+| `:gradle-plugin:verifyJniExamples -PjniVariant=debug` | Build debug, check each installed JAR and CMake configuration, then run all three desktop JNI apps. Use `-PjniVariant=release` for Release. |
 | `:verifyWebIdl` | Emscripten WebIDL Binder generation and compilation, then direct Node assertions |
 | `:gradle-plugin:verifyTargetSelection` | Build JNI, FFM, `web` and `cpp.web` individually and check cleanup when switching targets |
 | `:gradle-plugin:verifyStandaloneBuilder` | Run standalone apps and compare Java and Gradle plans, sources and native archives |

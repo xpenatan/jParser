@@ -154,8 +154,13 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                     val runtime = classpath.files
                     for (builder in sample.subprojects.filter { it.name == "builder" }) {
                         val jarTask = if (jniVariant == "release") "jni_desktop_jar" else "jni_${jniVariant}_desktop_jar"
-                        val jar = builder.parent!!.project("bindings:jni").tasks.named<Jar>(jarTask).get().archiveFile.get().asFile
-                        check(jar in runtime) { "Missing ${jar.name} from ${sample.name} runtime" }
+                        val binding = builder.parent!!.project("bindings:jni")
+                        val jar = binding.tasks.named<Jar>(jarTask).get().archiveFile.get().asFile
+                        val name = binding.tasks.named<Jar>("jni_desktop_jar").get().archiveFileName.get()
+                        val local = binding.layout.buildDirectory.file("libs/$name").get().asFile
+                        check(local in runtime && Files.mismatch(local.toPath(), jar.toPath()) == -1L) {
+                            "${sample.name} should run with ${jar.name} installed as $name"
+                        }
                         val folder = if (jniVariant == "release") "jni-shared" else "jni_$jniVariant/shared"
                         val sdk = builder.layout.buildDirectory.file("jParser/$folder/sdk.properties").get().asFile
                         val configuration = Properties().apply { sdk.inputStream().use(::load) }.getProperty("configuration")

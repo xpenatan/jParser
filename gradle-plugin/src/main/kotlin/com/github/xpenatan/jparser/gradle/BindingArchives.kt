@@ -1,7 +1,9 @@
 package com.github.xpenatan.jparser.gradle
 
+import com.github.xpenatan.jparser.builder.Builder
 import com.github.xpenatan.jparser.builder.LibraryArchive
 import com.github.xpenatan.jparser.builder.LibraryTask
+import java.io.File
 import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
@@ -30,7 +32,8 @@ internal fun Project.registerBindingBuilds(
     api: TaskProvider<Jar>,
     binding: TaskProvider<Jar>,
     variants: Map<String, Configuration>,
-    projects: Map<String, TaskProvider<GenerateCMake>>
+    projects: Map<String, TaskProvider<GenerateCMake>>,
+    localJar: File?
 ) {
     val androidAbi = providers.gradleProperty("androidAbi")
     val iosTarget = providers.gradleProperty("iosTarget")
@@ -41,7 +44,13 @@ internal fun Project.registerBindingBuilds(
             description = "Generates and compiles the ${build.name()} binding and packages its libraries."
             val required = build.requests().first().build().hostRequirement()
             if (required == null) {
-                dependsOn(api, binding, inputs.map { variants.getValue(it.classifier(build.backend())).outgoing.artifacts })
+                val archives = inputs.map { variants.getValue(it.classifier(build.backend())).outgoing.artifacts }
+                dependsOn(api, binding, archives)
+                if (localJar != null && inputs.singleOrNull()?.platform() == Builder.hostPlatform()) {
+                    // This lifecycle task runs even when the requested classifier is up to date.
+                    val source = archives.single().first().file
+                    doLast { source.copyTo(localJar, overwrite = true) }
+                }
             } else {
                 val message = "${build.name()} requires $required on the build host."
                 description += " $message"
