@@ -148,7 +148,7 @@ class FfmGenerationTest {
                 """);
         target(sdk, "release");
         sdk.shared(s -> s.finalClass(false).finalClass("Counter", true).subPackage("Counter", "state")
-                .subPackage("Child", "objects").manualOwnership("Counter").generationDebugListener(true));
+                .subPackage("Child", "objects").generationDebugListener(true));
         sdk.generate();
         for (String source : List.of("core", "ffm")) {
             assertTrue(Files.readString(root.resolve(source + "/demo/sample/state/Counter.java")).contains("final class Counter"));
@@ -221,21 +221,21 @@ class FfmGenerationTest {
         assertThrows(IllegalArgumentException.class, sdk::plan);
     }
 
-    @Test void characterMappingsAreExplicit() throws Exception {
+    @Test void signedAndUnsignedShortsUseJavaShort() throws Exception {
         var sdk = library("""
                 interface Text {
                     void Text();
-                    unsigned short echo(unsigned short unit);
+                    short signedValue(short value);
+                    unsigned short unsignedValue(unsigned short value);
                 };
                 """);
         target(sdk, "release");
         sdk.generate();
-        Path text = root.resolve("ffm/demo/sample/Text.java");
-        assertTrue(Files.readString(text).contains("short echo(short unit)"));
-        sdk.shared(s -> s.javaChar("Text.echo(S)S", "unit").javaCharReturn("Text.echo(S)S"));
-        sdk.generate();
-        assertTrue(Files.readString(text).contains("char echo(char unit)"));
-        assertTrue(binding().contains("JAVA_CHAR"));
+        var source = Files.readString(root.resolve("ffm/demo/sample/Text.java"));
+        assertTrue(source.contains("short signedValue(short value)"));
+        assertTrue(source.contains("short unsignedValue(short value)"));
+        assertTrue(binding().contains("JAVA_SHORT"));
+        assertFalse(binding().contains("JAVA_CHAR"));
         compile(root.resolve("ffm"));
         assertFalse(Files.exists(root.resolve("ffm/demo/sample/NativeInt.java")));
     }

@@ -76,25 +76,33 @@ public abstract class NativeObject {
         if (address != 0) deleteNative(address);
     }
 
-    protected void native_releaseOwnership() {
+    public final void native_releaseOwnership() {
         if (!native_hasOwnership()) throw new JParserException("Not an owner");
         if (buffers != null) buffers.invalidate();
         ownership = RELEASED;
     }
 
-    protected void native_takeOwnership() {
+    public final void native_takeOwnership() {
         if (isDisposed() || ownership != RELEASED) throw new JParserException("Cannot claim handle");
         ownership = OWNED;
     }
 
-    protected void native_reset() {
+    public final void native_reset() {
         if (native_hasOwnership()) throw new JParserException("Live owner");
-        invalidate(false);
+        dispose();
     }
 
-    protected final void native_copy(NativeObject other) {
-        if (native_address != 0 || other == null) throw new JParserException("Invalid native copy");
-        native_address = other.native_getAddressLong(native_target());
+    /** Reuse a cleared wrapper as a non-owning reference to the same native type. */
+    public final void native_copy(NativeObject other) {
+        if (!isDisposed() || other == null || getClass() != other.getClass())
+            throw new JParserException("Invalid native copy");
+        other.native_getAddressLong(native_target());
+        copyNativeAddress(other);
         ownership = REFERENCE;
+    }
+
+    // C++ subclasses also copy their adjusted addresses.
+    protected void copyNativeAddress(NativeObject other) {
+        native_address = other.native_address;
     }
 }

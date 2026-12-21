@@ -353,10 +353,7 @@ public record Recipe(int schema, String library, String javaPackage, String faca
                 members += "\n" + callback.javaName() + (schema < 7 ? "" : "." + callbackMethodName(method)) + method.descriptor();
             }
         }
-        if (settings != null) {
-            if (splitPackages()) members += "\npackages:" + settings.packages();
-            if (!settings.ownership().isEmpty()) members += "\nownership:" + settings.ownership();
-        }
+        if (splitPackages()) members += "\npackages:" + settings.packages();
         return RecipeIO.digest(javaPackage+"."+facade+"\n"+members);
     }
     public Operation upcast(String owner) {

@@ -40,14 +40,8 @@ final class OperationResolver {
         var resolver = new OperationResolver(definition, methods);
         var operations = new ArrayList<Operation>();
         var publicKeys = new HashSet<String>();
-        var remaining = new HashSet<String>();
-        if (definition.settings() != null) {
-            remaining.addAll(definition.settings().chars().keySet());
-            remaining.addAll(definition.settings().charResults());
-        }
         for (var method : methods) {
             var op = resolver.resolveMethod(method);
-            if (remaining.remove(op.key())) op = mapChars(op, definition.settings());
             operations.add(op);
             if (!op.exposed()) continue;
             for (var form : op.publicForms()) {
@@ -58,30 +52,10 @@ final class OperationResolver {
                         + ": Ambiguous Java signature " + key + ". Use a distinct JavaName.");
             }
         }
-        if (!remaining.isEmpty()) throw new IllegalArgumentException("Unknown char mapping " + remaining);
         if (!resolver.symbolOverrides.isEmpty() || !resolver.nativeNames.isEmpty()) {
             throw new IllegalArgumentException("Unknown binding method: " + resolver.symbolOverrides.keySet() + " " + resolver.nativeNames.keySet());
         }
         return List.copyOf(operations);
-    }
-
-    private static Operation mapChars(Operation op, GenerationSettings settings) {
-        var names = new HashSet<>(settings.chars().getOrDefault(op.key(), java.util.Set.of()));
-        var params = new ArrayList<Recipe.Param>();
-        for (var p : op.parameters()) {
-            if (!names.remove(p.name())) params.add(p);
-            else if (p.type() == NativeType.SHORT) params.add(new Recipe.Param(p.name(), NativeType.CHAR));
-            else throw new IllegalArgumentException(op.key() + " expected a short parameter " + p.name());
-        }
-        if (!names.isEmpty()) throw new IllegalArgumentException(op.key() + " unknown char parameters " + names);
-        var result = op.result();
-        if (settings.charResults().contains(op.key())) {
-            if (result != NativeType.SHORT) throw new IllegalArgumentException(op.key() + " expected a short result");
-            result = NativeType.CHAR;
-        }
-        return new Operation(op.owner(), op.name(), op.nativeName(), op.kind(), result, List.copyOf(params),
-                op.symbol(), op.status(), op.source(), op.line(), op.blocks(), op.external(), op.exposed(),
-                op.reference(), op.hookSuffix(), op.member(), op.bindingName());
     }
 
     private Operation resolveMethod(BindingDeclarations.Method method) {

@@ -21,7 +21,6 @@ final class NativeHandleSource {
         if (!base && !owned && methods.stream().noneMatch(op -> op.kind() == Kind.INSTANCE)) {
             return;
         }
-        boolean manual = recipe.settings() != null && recipe.settings().ownership().contains(owner);
         boolean leafFinal = recipe.settings() == null || recipe.settings().finalOverrides().getOrDefault(owner,
                 !Boolean.FALSE.equals(recipe.settings().finalClasses()));
         var source = new StringBuilder(JavaApiSource.apiPackage(recipe, platform, owner))
@@ -40,7 +39,6 @@ final class NativeHandleSource {
             source.append("    public void native_invalidateBuffers() { ")
                     .append(platform ? "native_bufferScope().invalidate();" : JavaApiSource.STUB.strip()).append(" }\n\n");
         }
-        if (manual) appendOwnership(source, owner, platform);
         for (var method : methods) {
             if (!method.exposed()) {
                 continue;
@@ -73,7 +71,7 @@ final class NativeHandleSource {
         String address = "self";
         String assign = "";
         if (upcast != null) {
-            source.append("    private final long self;\n\n");
+            source.append("    private long self;\n\n");
             address = recipe.bindingClass() + "." + upcast.hook() + "(self)";
             assign = " this.self = self;";
         }
@@ -83,19 +81,12 @@ final class NativeHandleSource {
             source.append("    protected final String native_target() { return ").append(recipe.bindingClass()).append(".native_target(); }\n\n");
         } else {
             source.append("    @Override public long native_getAddressLong() { super.native_getAddressLong(); return self; }\n\n");
+            source.append("    @Override protected void copyNativeAddress(com.github.xpenatan.jparser.api.NativeObject other) {\n")
+                    .append("        super.copyNativeAddress(other);\n        self = ((").append(owner).append(") other).self;\n    }\n\n");
         }
         if (recipe.isBase(owner)) {
             source.append("    ").append(access).append("final long native_getAddressAs").append(owner).append("(String target) { ")
                     .append(upcast == null ? "native_getAddressLong(target); return super.native_getAddressLong();" : "native_getAddressLong(target); return self;").append(" }\n\n");
-        }
-    }
-
-    private static void appendOwnership(StringBuilder source, String owner, boolean platform) {
-        for (var method : List.of("void native_releaseOwnership() { super.native_releaseOwnership(); }",
-                "void native_takeOwnership() { super.native_takeOwnership(); }",
-                "void native_reset() { super.native_reset(); }",
-                "void native_copy(" + owner + " other) { super.native_copy(other); }")) {
-            source.append("    public ").append(platform ? method : method.substring(0, method.indexOf('{')) + "{ " + JavaApiSource.STUB.strip() + " }").append("\n");
         }
     }
 

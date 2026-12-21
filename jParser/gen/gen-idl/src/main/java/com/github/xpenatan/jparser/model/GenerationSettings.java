@@ -6,17 +6,13 @@ import java.util.*;
 /** Immutable generation inputs. No closures or compiler settings cross the task boundary. */
 public record GenerationSettings(Map<String, Call> calls, boolean logMethods, boolean symbolMap,
         boolean downcallHelper, boolean nativeUtils, boolean trace, Boolean finalClasses,
-        Map<String, Boolean> finalOverrides, Map<String, String> packages, Set<String> ownership,
-        Map<String, Set<String>> ownedStrings,
-        Map<String, Set<String>> chars, Set<String> charResults, Map<String, String> methodNames) implements Serializable {
+        Map<String, Boolean> finalOverrides, Map<String, String> packages,
+        Map<String, Set<String>> ownedStrings, Map<String, String> methodNames) implements Serializable {
     public GenerationSettings {
         calls = sorted(calls);
         finalOverrides = sorted(finalOverrides);
         packages = sorted(packages);
-        ownership = sorted(ownership);
         ownedStrings = parameters(ownedStrings);
-        chars = parameters(chars);
-        charResults = sorted(charResults);
         methodNames = methodNames == null ? Map.of() : sorted(methodNames);
     }
 

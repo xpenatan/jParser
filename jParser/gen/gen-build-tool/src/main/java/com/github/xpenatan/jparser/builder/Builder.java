@@ -150,17 +150,9 @@ public final class Builder {
     public Builder removeFinalClass(String type) { policy.overrides.remove(type); return this; }
     public Builder subPackage(String type, String path) { policy.packages.put(type, path); return this; }
     public Builder removeSubPackage(String type) { policy.packages.remove(type); return this; }
-    /** Generate explicit ownership controls for this native class. Disabled by default. */
-    public Builder manualOwnership(String type) { policy.ownership.add(type); return this; }
-    public Builder removeManualOwnership(String type) { policy.ownership.remove(type); return this; }
     /** Transfer an independent new char[] copy. The receiver must delete[] it. Default is borrowed. */
     public Builder ownedString(String key, String parameter) { FfmBindingOptions.add(policy.owned, key, parameter); return this; }
     public Builder removeOwnedString(String key, String parameter) { FfmBindingOptions.remove(policy.owned, key, parameter); return this; }
-    /** Map one unsigned 16-bit code unit. Uses the original descriptor before mapping. */
-    public Builder javaChar(String key, String parameter) { FfmBindingOptions.add(policy.chars, key, parameter); return this; }
-    public Builder removeJavaChar(String key, String parameter) { FfmBindingOptions.remove(policy.chars, key, parameter); return this; }
-    public Builder javaCharReturn(String key) { policy.results.add(key); return this; }
-    public Builder removeJavaCharReturn(String key) { policy.results.remove(key); return this; }
     /** Shared windows options. Does not select this platform. */
     public Builder windows(Consumer<NativeBuildOptions> configure) {
         targets().platform("windows", configure);

@@ -40,6 +40,14 @@ public final class InheritanceCalls {
                     api.getPointer(child);
                     throw new RuntimeException("pointer from disposed wrapper");
                 } catch (JParserException expected) {}
+                try {
+                    child.native_copy(other.asBase());
+                    throw new RuntimeException("accepted an incompatible native type");
+                } catch (JParserException expected) {}
+                child.native_copy(other);
+                check(!child.native_hasOwnership() && child.native_getAddressLong() == other.native_getAddressLong()
+                        && api.getPointer(child) == api.getPointer(other), "copied derived and base addresses");
+                child.native_reset();
             } finally {
                 child.dispose();
             }

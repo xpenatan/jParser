@@ -9,8 +9,8 @@ public final class RuntimeCalls {
         var text = api.createTextProbe();
         try {
             if (!"hello".equals(text.echoText("hello"))) throw new IllegalStateException("String binding");
-            for (char unit : new char[]{0, 0x7fff, 0x8000, 0xffff}) {
-                if (text.codeUnit(unit) != unit) throw new IllegalStateException("UTF-16 binding");
+            for (short unit : new short[]{0, 32767, -32768, -1}) {
+                if (text.codeUnit(unit) != unit) throw new IllegalStateException("Unsigned short round trip");
             }
             text.retain("first");
             if (!"first".equals(text.retained())) throw new IllegalStateException("Retained string");

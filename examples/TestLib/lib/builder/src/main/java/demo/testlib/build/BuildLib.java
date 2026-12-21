@@ -38,9 +38,6 @@ public final class BuildLib {
 
         library.shared(s -> {
             // Builder defaults to ABI 1, CMake 3.20 (C and CXX) and C++17.
-            s.manualOwnership("TextProbe");
-            s.javaChar("TextProbe.codeUnit(S)S", "value");
-            s.javaCharReturn("TextProbe.codeUnit(S)S");
             // All FFM calls are ordinary by default. Both builds use the same selection.
             s.ffm(f -> {
                 f.criticalMethodListener(method -> method.key().equals("ValueView.read()I")

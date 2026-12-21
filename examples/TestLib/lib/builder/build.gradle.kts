@@ -16,9 +16,6 @@ jParser {
         facadeName.set("TestLib")
         idlFile.set(file("src/main/cpp/TestLib.idl")) // Default filename is testlib.idl.
         nativeHeader.set("testlib/TestLib.hpp")
-        manualOwnership("TextProbe")
-        javaChar("TextProbe.codeUnit(S)S", "value")
-        javaCharReturn("TextProbe.codeUnit(S)S")
         // All FFM calls are ordinary by default. Both builds use the same selection.
         ffm {
             criticalMethodListener { method ->

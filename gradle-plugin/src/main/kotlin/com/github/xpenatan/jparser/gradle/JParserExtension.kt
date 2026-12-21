@@ -97,14 +97,8 @@ abstract class JParserExtension @Inject constructor(private val builder: Project
     fun removeFinalClass(type: String) { configureLibrary.add { removeFinalClass(type) } }
     fun subPackage(type: String, path: String) { configureLibrary.add { subPackage(type, path) } }
     fun removeSubPackage(type: String) { configureLibrary.add { removeSubPackage(type) } }
-    fun manualOwnership(type: String) { configureLibrary.add { manualOwnership(type) } }
-    fun removeManualOwnership(type: String) { configureLibrary.add { removeManualOwnership(type) } }
     fun ownedString(key: String, parameter: String) { configureLibrary.add { ownedString(key, parameter) } }
     fun removeOwnedString(key: String, parameter: String) { configureLibrary.add { removeOwnedString(key, parameter) } }
-    fun javaChar(key: String, parameter: String) { configureLibrary.add { javaChar(key, parameter) } }
-    fun removeJavaChar(key: String, parameter: String) { configureLibrary.add { removeJavaChar(key, parameter) } }
-    fun javaCharReturn(key: String) { configureLibrary.add { javaCharReturn(key) } }
-    fun removeJavaCharReturn(key: String) { configureLibrary.add { removeJavaCharReturn(key) } }
 
 
     fun windows(configure: @JParserDsl NativeBuildOptions.() -> Unit) { configureLibrary.add { windows(configure) } }

@@ -36,9 +36,6 @@ class SharedRuntimeTest {
         long deleted;
         protected void deleteNative(long address) { deleted = address; }
         long closeHandle() { deleted = 0; dispose(); return deleted; }
-        void copy(Handle other) { native_copy(other); }
-        void reset() { native_reset(); }
-        void release() { native_releaseOwnership(); }
     }
 
     @Test void onlyOwnedAddressesAreDeletedAndAliasesAreManagedIndependently() {
@@ -52,19 +49,23 @@ class SharedRuntimeTest {
         assertEquals(0, child.closeHandle());
         assertTrue(child.isDisposed());
         assertEquals(42, owner.native_getAddressLong("test"));
-        child.copy(owner);
+        child.native_copy(owner);
         assertFalse(child.native_hasOwnership());
         assertEquals(42, child.native_getAddressLong());
-        child.reset();
+        child.native_reset();
         assertTrue(child.isDisposed());
-        child.copy(owner);
+        child.native_copy(owner);
         assertEquals(42, owner.closeHandle());
         assertEquals(0, owner.closeHandle());
         assertFalse(child.isDisposed());
         assertEquals(0, child.closeHandle());
         assertTrue(child.isDisposed());
         var released = new Handle(47);
-        released.release();
+        released.native_releaseOwnership();
+        assertFalse(released.native_hasOwnership());
+        released.native_takeOwnership();
+        assertTrue(released.native_hasOwnership());
+        released.native_releaseOwnership();
         assertEquals(0, released.closeHandle());
     }
 

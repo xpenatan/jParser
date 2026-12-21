@@ -15,8 +15,7 @@ final class BindingPolicy {
     Boolean finalClasses;
     final Map<String,Boolean> overrides = new LinkedHashMap<>();
     final Map<String,String> packages = new LinkedHashMap<>();
-    final Set<String> ownership = new LinkedHashSet<>(), results = new LinkedHashSet<>();
-    final Map<String,Set<String>> owned = new LinkedHashMap<>(), chars = new LinkedHashMap<>();
+    final Map<String,Set<String>> owned = new LinkedHashMap<>();
 
     LibraryDefinition resolve(File directory, LibraryDefinition base, boolean selected) {
         var opts = selected ? ffm : null;
@@ -27,8 +26,7 @@ final class BindingPolicy {
             String idl = base.idl() == null ? "" : Files.readString(directory.toPath().resolve(base.idl()));
             boolean annotated = idl.contains("OWNED_STRING");
             if (renaming == null && opts == null && !annotated && !trace && finalClasses == null && overrides.isEmpty()
-                    && placement.isEmpty() && ownership.isEmpty() && transfers.isEmpty()
-                    && chars.isEmpty() && results.isEmpty() && !idl.contains("SubPackage")
+                    && placement.isEmpty() && transfers.isEmpty() && !idl.contains("SubPackage")
                     && !idl.contains("-BUFFER=") && !idl.contains("-INVALIDATE_BUFFERS")) return base;
             var file = base.idl() == null ? null : IdlParser.parse(base.idl(), idl);
             var methodNames = new TreeMap<String,String>();
@@ -73,12 +71,6 @@ final class BindingPolicy {
                 if (!classes.contains(type) || overrides.get(type) && model.isBase(type))
                     throw new IllegalArgumentException("Invalid finalClass override for " + type);
             }
-            for (var type : ownership) {
-                if (model.isBase(type) || model.upcast(type) != null
-                        || model.forOwner(type).stream().anyMatch(Recipe.Operation::registersListener)
-                        || model.forOwner(type).stream().noneMatch(o -> o.kind() == Recipe.Kind.DESTROY))
-                    throw new IllegalArgumentException("manualOwnership requires an independently disposable class: " + type);
-            }
             model.enumTypes().forEach(t -> classes.add(t.cppType()));
             for (var name : placement.keySet()) if (!classes.contains(name))
                 throw new IllegalArgumentException("Unknown subPackage type " + name);
@@ -112,6 +104,6 @@ final class BindingPolicy {
                                         Map<String,String> methodNames) {
         return new GenerationSettings(calls, opts != null && opts.log, opts != null && opts.map,
                 opts != null && opts.helper, opts != null && opts.utils, trace, finalClasses, overrides,
-                placement, ownership, transfers, chars, results, methodNames);
+                placement, transfers, methodNames);
     }
 }
