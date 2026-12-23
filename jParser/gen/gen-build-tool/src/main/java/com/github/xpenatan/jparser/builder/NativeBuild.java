@@ -69,6 +69,20 @@ public final class NativeBuild implements Serializable {
         this.features = Collections.unmodifiableMap(new LinkedHashMap<>(features));
     }
 
+    boolean webSide() {
+        return hasWebFlag("SIDE_MODULE");
+    }
+
+    boolean webMain() {
+        return hasWebFlag("MAIN_MODULE");
+    }
+
+    private boolean hasWebFlag(String name) {
+        String option = "-s" + name;
+        return variant == NativeVariant.WEB && flags.stream().anyMatch(flag -> flag.kind() == NativeFlag.Kind.LINK
+                && (flag.value().equals(option) || flag.value().equals(option + "=1") || flag.value().equals(option + "=2")));
+    }
+
     String describe() {
         return platform + " " + variant + " bridges=" + backends.stream().sorted().toList()
                 + " project=" + projectHeader + " target=" + cmakeTarget + " source=" + sourcePath + " additional=" + additionalSources
@@ -169,7 +183,8 @@ public final class NativeBuild implements Serializable {
             }
             settings.put("JP_SOURCE_SELECTION", selection);
             boolean web = variant.isWeb();
-            if (web) settings.putAll(EmscriptenToolchain.settings(model));
+            if (web) settings.putAll(EmscriptenToolchain.settings(model, webSide()));
+            if (webMain()) settings.put("JP_WEB_MAIN", "ON");
             if (platform.startsWith("android-")) settings.put("JP_PLATFORM", "Android");
             if (platform.startsWith("ios-")) settings.put("JP_PLATFORM", "iOS");
             if (web) settings.put("JP_PLATFORM", "Emscripten");
@@ -181,10 +196,16 @@ public final class NativeBuild implements Serializable {
 
     private String compilerOptions(String webExports) {
         var options = new StringBuilder();
+        boolean main = webMain();
+        String methods = "-sEXPORTED_RUNTIME_METHODS=";
+        if (main && flags.stream().noneMatch(flag -> flag.value().startsWith(methods))) {
+            options.append("add_link_options(").append(methods).append(runtimeMethods("")).append(")\n");
+        }
         for (var flag : flags) {
             String value = flag.value();
             if (webExports != null && flag.kind() == NativeFlag.Kind.LINK) {
                 value = value.replace("@JP_WEB_EXPORTS@", webExports);
+                if (main && value.startsWith(methods)) value = methods + runtimeMethods(value.substring(methods.length()));
             }
             String command = switch (flag.kind()) {
                 case C -> "list(APPEND jp_c_flags ";
@@ -194,6 +215,19 @@ public final class NativeBuild implements Serializable {
             options.append(command).append(CMakeProject.literal(value.replace(";", "\\;"))).append(")\n");
         }
         return options.toString();
+    }
+
+    private static String runtimeMethods(String configured) {
+        String names = configured;
+        boolean quoted = names.startsWith("[") && names.endsWith("]");
+        if (quoted) names = names.substring(1, names.length() - 1);
+        for (String name : List.of("HEAP8", "wasmExports", "loadDynamicLibrary", "loadWebAssemblyModule", "preloadedWasm")) {
+            if (!names.contains(name)) {
+                if (!names.isBlank()) names += ",";
+                names += quoted ? "\"" + name + "\"" : name;
+            }
+        }
+        return quoted ? "[" + names + "]" : names;
     }
 
     private static String path(File file) {

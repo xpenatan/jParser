@@ -26,7 +26,7 @@ val wasm = bindings.incoming.artifactView {
     attributes {
         attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
         attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
-        attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "wasm")
+        attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "wasm-standalone")
     }
 }.files
 val assets = layout.buildDirectory.dir("web-assets")

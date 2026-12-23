@@ -20,22 +20,31 @@ public final class SharedLibApp {
         } catch (Throwable error) {
             return fail(error);
         }
-        return verify(false);
+        return verify(true, null);
     }
 
     public static void runAsync() {
-        var extensions = new ExtensionLoads();
+        runAsync(null);
+    }
+
+    public static void runAsync(Runnable platformCheck) {
+        var extensions = new ExtensionLoads(platformCheck);
         JParserLibraryLoader.loadAsync("writer", extensions::ready, extensions::failed);
         JParserLibraryLoader.loadAsync("reader", extensions::ready, extensions::failed);
     }
 
     private static final class ExtensionLoads {
         private int remaining = 2;
+        private final Runnable platformCheck;
+
+        ExtensionLoads(Runnable platformCheck) {
+            this.platformCheck = platformCheck;
+        }
 
         synchronized void ready() {
             if (remaining > 0 && --remaining == 0) {
                 JParserLibraryLoader.loadAsync("corelib", () ->
-                        JParserLibraryLoader.loadAsync("label", () -> verify(true), SharedLibApp::fail),
+                        JParserLibraryLoader.loadAsync("label", () -> verify(false, platformCheck), SharedLibApp::fail),
                         SharedLibApp::fail);
             }
         }
@@ -48,12 +57,13 @@ public final class SharedLibApp {
         }
     }
 
-    private static boolean verify(boolean separateWebHeap) {
+    private static boolean verify(boolean requireSharedHeap, Runnable platformCheck) {
         try {
             var core = new CoreApi();
             var labels = new LabelApi();
-            if (core.memory().sharesMemoryWith(labels.memory()) == separateWebHeap)
+            if (requireSharedHeap && !core.memory().sharesMemoryWith(labels.memory()))
                 throw new IllegalStateException("Unexpected native memory identity");
+            if (platformCheck != null) platformCheck.run();
             int value = Game.play(core, new WriterApi(), new ReaderApi(), labels);
             if (value != 42) throw new IllegalStateException("Expected shared state 42, got " + value);
             System.out.println("pass");

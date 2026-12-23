@@ -82,10 +82,10 @@ public final class StandaloneAdapters {
                 }
                 File installed = library.buildNative(NativeVariant.WEB);
                 File runtime = artifacts.nativePackage(backend, NativeVariant.WEB, installed)
-                        .write(new File(output, "testlib-web-0.1.0-wasm.jar"));
+                        .write(new File(output, "testlib-web-0.1.0-wasm-standalone.jar"));
                 try (JarFile archive = new JarFile(runtime)) {
                     String marker = archive.getManifest().getMainAttributes().getValue("JParser-Classifier");
-                    if (!"testlib-web:wasm".equals(marker)
+                    if (!"testlib-web:wasm-standalone".equals(marker)
                             || !archive.stream().filter(e -> !e.isDirectory()).map(e -> e.getName())
                             .filter(name -> !name.equals(JarFile.MANIFEST_NAME)).sorted().toList().equals(List.of("testlib.js", "testlib.wasm"))) {
                         throw new AssertionError("Incorrect native payload in " + runtime);

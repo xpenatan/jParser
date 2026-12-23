@@ -283,7 +283,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             }
         } else null
         fun registerArchive(payload: LibraryPlan.Payload, elements: Configuration,
-                            taskName: String, classifier: String, archive: LibraryArchive) {
+                            taskName: String, classifier: String, archive: LibraryArchive): TaskProvider<Jar> {
             val producer = tasks.named(payload.producerTask())
             val host = payload.platform() == platform
             if (owner != builder && taskName in owner.tasks.names) {
@@ -293,13 +293,13 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                     manifest.attributes(archive.manifestAttributes)
                 }
                 elements.outgoing.artifact(declared)
-                return
+                return declared
             }
             // Keep the SDK layout for standalone builders and undeclared targets.
             val nativeJar = owner.tasks.register<Jar>(taskName) {
                 if (localJar != null && host) destinationDirectory.set(owner.layout.buildDirectory.dir("classifiers"))
                 dependsOn(producer)
-                archiveBaseName.set(artifact)
+                archiveBaseName.convention(artifact)
                 archiveVersion.set(version)
                 archiveClassifier.set(classifier)
                 includeArchive(archive)
@@ -309,6 +309,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                 jar.configure { mustRunAfter(nativeJar) }
                 owner.configurations.getByName("runtimeElements").outgoing.artifact(owner.providers.provider { nativeJar.get().archiveFile.get().asFile })
             }
+            return nativeJar
         }
         fun publishNativeVariant(classifier: String, elements: Configuration) {
             val sharedTarget = if (backend == LibraryBackend.CPP) "$platform-shared" else platform
@@ -341,7 +342,7 @@ private fun Project.configureLibrary(binding: JParserExtension) {
             }
             // A builder can supply an imported or custom variant in place of a default archive.
             if (classifier in variants) continue
-            val primary = payload.classifier() == payload.baseClassifier()
+            val primary = plan.requests().first { it.producerTask() == payload.producerTask() }.primary()
             val block = if (primary) target else blockPrefix(target, payload.blockName())
             val suffix = if (payload.optional()) payload.baseClassifier().taskSuffix() else payload.name().taskSuffix()
             val taskName = "${block}_${suffix}_jar"
@@ -350,7 +351,11 @@ private fun Project.configureLibrary(binding: JParserExtension) {
                 attributes.attribute(bindingTarget, classifier)
             }.get()
             variants[classifier] = elements
-            registerArchive(payload, elements, taskName, classifier, payload.archive())
+            val nativeJar = registerArchive(payload, elements, taskName, classifier, payload.archive())
+            if (backend == LibraryBackend.WEB) {
+                val runtime = if (owner == builder) target + "RuntimeElements" else "runtimeElements"
+                owner.exposeWebClassifier(runtime, classifier, nativeJar)
+            }
         }
         for ((classifier, elements) in variants) {
             if (classifier in optional) {

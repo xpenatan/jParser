@@ -296,6 +296,15 @@ Activate the Emscripten SDK before starting Gradle. The examples use `EMSDK` for
 ./gradlew :examples:TestLib:app:platform:web:cpp:checkGame
 ```
 
+The [SharedLib browser example](examples/SharedLib/app/platform/web/js/build.gradle.kts) uses one Java adapter for two native builds. `wasm-standalone` keeps label isolated and `wasm-shared` lets it borrow the core heap. Both use `label.wasm` and the existing `main.js`. See [native packaging](docs/native-packaging.md) for the host contract.
+
+In both configurations the [SharedLib Wasm GC launcher](examples/SharedLib/app/platform/web/wasm/src/main/java/demo/game/wasm/WasmMain.java) runs TeaVM and Emscripten on the same linear memory. Its browser checks pass a positioned direct `ByteBuffer` slice to the native writer and reader, grow memory and verify the same offset again. The JavaScript launcher checks native library sharing separately.
+
+```shell
+./gradlew :examples:SharedLib:app:platform:web:js:checkGame :examples:SharedLib:app:platform:web:js:checkSharedGame
+./gradlew :examples:SharedLib:app:platform:web:wasm:checkGame :examples:SharedLib:app:platform:web:wasm:checkSharedGame
+```
+
 For interactive TeaVM runs, start `:examples:TestLib:app:platform:web:js:run` or `:examples:TestLib:app:platform:web:wasm:run` and open [localhost:8000](http://127.0.0.1:8000/). Both load the same native Wasm library and use [the app's browser entry point](examples/TestLib/app/core/src/main/resources). The browser checks exercise the Java app, a separate direct JavaScript call, and a missing-library failure. The C++ browser check serves the threaded executable with cross-origin isolation.
 
 ### Android

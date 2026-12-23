@@ -128,8 +128,10 @@ public final class LibraryBindings {
                 abi=%s
                 dependencies=%s
                 apiFingerprint=%s
+                webHost=%s
+                webMain=%s
                 """.formatted(reference.library(), facade, reference.group(), reference.version(), publication.apiArtifact(), reference.recipeArtifact(),
-                recipe.abiFingerprint(), dependencies, recipe.apiFingerprint()));
+                recipe.abiFingerprint(), dependencies, recipe.apiFingerprint(), recipe.webHost(), recipe.webMain()));
         Path keepRules = resources.resolve("META-INF/proguard/jparser-" + recipe.library() + ".pro");
         Files.createDirectories(keepRules.getParent());
         Files.writeString(keepRules, "-keep,allowoptimization class " + facade + " { public <init>(); }\n");

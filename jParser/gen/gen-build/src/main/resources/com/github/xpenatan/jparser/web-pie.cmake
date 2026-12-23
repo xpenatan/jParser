@@ -1,0 +1,22 @@
+# wasm-ld --pie conflicts with em++'s fixed table and memory options. Replay
+# only the final link with the same object files, system archives and JS imports.
+cmake_minimum_required(VERSION 3.20)
+file(ARCHIVE_EXTRACT INPUT jp-link.tar DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+file(STRINGS jp-link/response.txt args ENCODING UTF-8)
+if(NOT "--export-table" IN_LIST args OR NOT "--import-memory" IN_LIST args)
+    message(FATAL_ERROR "Unsupported Emscripten main module link options")
+endif()
+# Respect -sSTACK_SIZE after em++ has normalized size suffixes and defaults.
+string(REGEX MATCH "-z stack-size=([0-9]+)" stack "${args}")
+if(NOT stack)
+    message(FATAL_ERROR "Missing Emscripten stack size")
+endif()
+set(JP_STACK_SIZE "${CMAKE_MATCH_1}")
+list(FILTER args EXCLUDE REGEX "^(-o |--(export-table|growable-table|table-base|global-base|max-memory|initial-memory|initial-heap)|-z stack-size|--export (__heap_base|__stack_pointer)$)")
+list(APPEND args "--pie" "--import-table")
+list(JOIN args "\n" response)
+file(WRITE jp-link/pie.rsp "${response}\n")
+execute_process(COMMAND "${LD}" @pie.rsp -o "${OUT}" WORKING_DIRECTORY jp-link COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${CMAKE_CURRENT_LIST_DIR}/web-pie.js" loader)
+string(CONFIGURE "${loader}" glue @ONLY)
+file(APPEND "${JS}" "\n${glue}\n")

@@ -62,7 +62,7 @@ public enum LibraryBackend {
     /** Classifier of a native payload attached to this binding's Maven publication. */
     public String nativeClassifier(NativeVariant variant, String platform) {
         if (this == WEB) {
-            if (variant == NativeVariant.WEB) return "wasm";
+            if (variant == NativeVariant.WEB) return "wasm-standalone";
         } else if (this == CPP && variant.isWebSdk()) {
             return variant.getClassifier();
         } else if (this == CPP && !variant.isWeb()) {

@@ -12,6 +12,7 @@ import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
 import org.gradle.api.Project
+import org.gradle.api.attributes.Usage
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.JavaExec
 import org.gradle.api.tasks.TaskProvider
@@ -56,6 +57,33 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
         externalTask(project, "verifyPublishedCombinedDesktop$adapter", publishedGame, ":platform:desktop:$backend:run",
             isolatedGame, builder + "${backend}_stage", builder + "cpp_stage_static").also { it.configure { args("-Pcombined") } }
     }
+    val classifierCheck = tasks.register("verifySharedWebClassifiers") {
+        group = "verification"
+        description = "Checks ordinary classifier requests against the local SharedLib web binding."
+        val binding = project(":examples:SharedLib:libD:bindings:web")
+        val id = "example.shared:label-web"
+        val version = binding.version
+        fun runtime(classifier: String? = null) = configurations.detachedConfiguration().apply {
+            isTransitive = false
+            attributes.attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+            dependencies.add(project.dependencies.create("$id:$version"))
+            if (classifier != null) dependencies.add(project.dependencies.create("$id:$version:$classifier"))
+            resolutionStrategy.dependencySubstitution {
+                substitute(module(id)).using(project(binding.path))
+            }
+        }
+        val bindings = runtime()
+        val standalone = runtime("wasm-standalone")
+        val shared = runtime("wasm-shared")
+        inputs.files(bindings, standalone, shared)
+        doLast {
+            val base = "label-web-$version"
+            check(bindings.singleFile.name == "$base.jar")
+            check(standalone.files.map { it.name }.toSet() == setOf("$base.jar", "$base-wasm-standalone.jar"))
+            check(shared.files.map { it.name }.toSet() == setOf("$base.jar", "$base-wasm-shared.jar"))
+        }
+    }
+
     val publishedSharedWebGame = qa.resolve("published/shared-web")
     val publishedSharedWebInputs = gameWorkspace("preparePublishedSharedWeb", publishedSharedWebGame,
         platforms = listOf("web/js", "web/wasm"), sample = "shared")
@@ -71,7 +99,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
     }
     tasks.register("verifyPublishedNativePackaging") {
         group = "verification"
-        dependsOn(publishedSharedBrowsers, publishedCombined, publishedJni, publishedFfm, publishedJs, publishedWasm, publishedCppWeb, "verifyDesktopJniProjectDependency")
+        dependsOn(classifierCheck, publishedSharedBrowsers, publishedCombined, publishedJni, publishedFfm, publishedJs, publishedWasm, publishedCppWeb, "verifyDesktopJniProjectDependency")
         dependsOn(":examples:TestLib:lib:builder:cpp_web_stage_static", ":examples:TestLib:lib:builder:cpp_stage")
         doLast {
             val platform = com.github.xpenatan.jparser.builder.Builder.hostPlatform()
@@ -120,7 +148,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
             val webBinding = builder.project(":examples:TestLib:lib:bindings:web")
             check("web_js_jar" !in webBinding.tasks.names)
             val jar = webBinding.tasks.named<Jar>("web_wasm_jar").get().archiveFile.get().asFile
-            val staged = repo.resolve("testlib-web/$version/testlib-web-$version-wasm.jar")
+            val staged = repo.resolve("testlib-web/$version/testlib-web-$version-wasm-standalone.jar")
             check(Files.mismatch(jar.toPath(), staged.toPath()) == -1L)
             val web = payload(jar)
             val archive = entries("testlib-native-$platform-static")
@@ -250,7 +278,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                     from(project(":builder").layout.buildDirectory.dir("browser/web_wasm/lib")) { include("manual.js", "manual.wasm") }
                 }
                 configurations.consumable("wasmNatives") {
-                    attributes.attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "wasm")
+                    attributes.attribute(Attribute.of("com.github.xpenatan.jparser.target", String::class.java), "wasm-standalone")
                     outgoing.artifact(wasmJar)
                 }
             """.trimIndent())
@@ -279,7 +307,7 @@ internal fun Project.registerConsumerChecks(builds: VerificationBuilds): Unit = 
                 .asJsonObject.getAsJsonArray("variants").map { it.asJsonObject }
             val webTargets = webVariants.associateBy { it.getAsJsonObject("attributes").get("com.github.xpenatan.jparser.target").asString }
             check("js" !in webTargets && web.resolve("manual-web-0.1.0-browser-wasm.jar").isFile)
-            check(webTargets.getValue("wasm").getAsJsonArray("files").single().asJsonObject.get("name").asString == "manual-web-0.1.0-browser-wasm.jar")
+            check(webTargets.getValue("wasm-standalone").getAsJsonArray("files").single().asJsonObject.get("name").asString == "manual-web-0.1.0-browser-wasm.jar")
             val published = customRepository.resolve("example/manual/manual-jni/0.1.0")
             check(Files.mismatch(importedJni.toPath(), published.resolve(importedJni.name).toPath()) == -1L)
             val metadata = JsonParser.parseString(published.resolve("manual-jni-0.1.0.module").readText()).asJsonObject

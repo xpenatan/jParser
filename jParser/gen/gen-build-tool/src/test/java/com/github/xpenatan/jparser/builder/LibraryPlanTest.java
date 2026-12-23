@@ -432,7 +432,7 @@ class LibraryPlanTest {
         for (var request : plan.requests()) {
             assertEquals("", request.build().getConfiguration(), request::label);
         }
-        assertEquals("wasm", plan.request(plan.require(LibraryBackend.WEB, "local", "web", WEB), null).classifier(LibraryBackend.WEB));
+        assertEquals("wasm-standalone", plan.request(plan.require(LibraryBackend.WEB, "local", "web", WEB), null).classifier(LibraryBackend.WEB));
         var tasks = plan.requests().stream().map(LibraryPlan.Request::producerTask).toList();
         assertEquals(tasks.size(), Set.copyOf(tasks).size());
         assertTrue(tasks.stream().noneMatch(name -> name.startsWith("shared_")));
@@ -647,7 +647,7 @@ class LibraryPlanTest {
         var web = library.plan();
         assertEquals(List.of(WEB), web.requests().stream().map(LibraryPlan.Request::variant).toList());
         assertTrue(web.payloads(CPP).isEmpty());
-        assertEquals(List.of("wasm"), web.payloads(LibraryBackend.WEB).stream().map(LibraryPlan.Payload::classifier).toList());
+        assertEquals(List.of("wasm-standalone"), web.payloads(LibraryBackend.WEB).stream().map(LibraryPlan.Payload::classifier).toList());
 
         var cpp = library().cpp("local", c -> c.web(o -> o.cmake("-DBUILD_SHARED_LIBS=OFF"))).plan();
         assertEquals(List.of(WEB_STATIC), cpp.requests().stream().map(LibraryPlan.Request::variant).toList());
@@ -792,13 +792,108 @@ class LibraryPlanTest {
         var error = assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(jsOnly), output.toFile()));
         assertTrue(error.getMessage().contains("counter.wasm"));
 
-        Files.writeString(install.resolve("counter.wasm"), "binary");
+        byte[] module = {0, 97, 115, 109, 1, 0, 0, 0};
+        Files.write(install.resolve("counter.wasm"), module);
         var runtime = plan.nativeArchive(plan.require(LibraryBackend.WEB, "local", "web", WEB), install.getParent().toFile())
-                .write(root.resolve("counter-web-wasm.jar").toFile());
+                .write(root.resolve("counter-web-wasm-standalone.jar").toFile());
         game.prepareWeb(List.of(runtime), output.toFile());
-        assertEquals("binary", Files.readString(output.resolve("counter.wasm")));
+        assertArrayEquals(module, Files.readAllBytes(output.resolve("counter.wasm")));
         assertEquals("glue", Files.readString(output.resolve("counter.js")));
         assertFalse(Files.readString(output.resolve("jparser.js")).contains("jpFormat"));
+    }
+
+    @Test
+    void builderSelectsTheSharedLauncherOnlyForTheMainRuntime() throws Exception {
+        var builder = library().web("release", w -> w.primaryArtifact())
+                .web("shared", w -> w.linkerFlags("-sMAIN_MODULE=1"));
+        var plan = builder.plan();
+        var generated = plan.generateBindings();
+        var main = plan.require(LibraryBackend.WEB, "shared", "web", WEB);
+        var request = plan.request(main, null);
+        request.build().generateCMake(builder.getDirectory(), generated, List.of(), request.project());
+        Path cmake = request.project().toPath();
+        assertTrue(Files.isRegularFile(cmake.resolve("web-heap.cpp")));
+        assertTrue(Files.readString(cmake.resolve("web-pie.cmake")).contains("--pie"));
+        assertTrue(Files.readString(cmake.resolve("web-pie.js")).contains("dylink.0"));
+        String build = Files.readString(cmake.resolve("CMakeLists.txt"));
+        assertTrue(build.contains("-sIMPORTED_MEMORY=1"));
+        assertFalse(build.contains("GLOBAL_BASE"));
+
+        var adapter = plan.artifacts().adapter(LibraryBackend.WEB, List.of()).write(root.resolve("counter.jar").toFile());
+        try (var jar = new java.util.jar.JarFile(adapter)) {
+            assertNotNull(jar.getEntry("META-INF/gdx-teavm.properties"));
+            assertNotNull(jar.getEntry("META-INF/services/com.github.xpenatan.jparser.loader.web.WebLibrary"));
+        }
+        var game = Builder.game(List.of(adapter));
+        var files = Files.createDirectories(root.resolve("runtime/lib"));
+        Files.writeString(files.resolve("counter.js"), "factory");
+        var wasm = files.resolve("counter.wasm");
+        Files.write(wasm, new byte[] {0,97,115,109,1,0,0,0,0,15,8,'d','y','l','i','n','k','.','0',1,4,0,0,0,0});
+        var shared = plan.nativeArchive(main, files.getParent().toFile()).write(root.resolve("shared.jar").toFile());
+        var output = root.resolve("app");
+        var startup = Files.writeString(root.resolve("start.js"), "launch();");
+        game.prepareWeb(List.of(shared), output.toFile(), startup.toFile());
+        assertTrue(Files.readString(output.resolve("start.js")).contains("globalThis.jpLoadWasmGC ="));
+        assertFalse(Files.exists(output.resolve("jparser.js")));
+
+        Files.write(wasm, new byte[] {0,97,115,109,1,0,0,0});
+        var single = plan.require(LibraryBackend.WEB, "release", "web", WEB);
+        var isolated = plan.nativeArchive(single, files.getParent().toFile()).write(root.resolve("isolated.jar").toFile());
+        game.prepareWeb(List.of(isolated), output.toFile(), startup.toFile());
+        assertFalse(Files.readString(output.resolve("start.js")).contains("globalThis.jpLoadWasmGC ="));
+    }
+
+    @Test
+    void webRolesShareOneBindingAndRejectConflictingRuntimes() throws Exception {
+        var plan = library().web("release", w -> w.primaryArtifact())
+                .web("shared", w -> w.linkerFlags("-sSIDE_MODULE=2")).plan();
+        plan.generateBindings();
+        var payloads = plan.payloads(LibraryBackend.WEB);
+        assertEquals(List.of("wasm-standalone", "wasm-shared"), payloads.stream().map(LibraryPlan.Payload::classifier).toList());
+        assertEquals(2, payloads.get(0).archive().getInputs().size());
+        assertEquals(1, payloads.get(1).archive().getInputs().size());
+        var adapter = plan.artifacts().adapter(LibraryBackend.WEB, List.of()).write(root.resolve("counter.jar").toFile());
+        var game = Builder.game(List.of(adapter));
+        var output = root.resolve("app").toFile();
+        var files = Files.createDirectories(root.resolve("runtime/lib"));
+        Files.writeString(files.resolve("counter.js"), "factory");
+        var wasm = files.resolve("counter.wasm");
+        byte[] standalone = {0, 97, 115, 109, 1, 0, 0, 0};
+        byte[] side = {0, 97, 115, 109, 1, 0, 0, 0, 0, 15, 8, 'd','y','l','i','n','k','.','0', 1,4,0,0,0,0};
+        var single = plan.require(LibraryBackend.WEB, "release", "web", WEB);
+        var shared = plan.require(LibraryBackend.WEB, "shared", "web", WEB);
+        var sdk = plan.artifacts().nativePackage(LibraryBackend.WEB, WEB, plan.request(shared, null).install());
+        assertEquals("counter-web:wasm-shared", sdk.getManifestAttributes().get("JParser-Classifier"));
+        assertEquals(1, sdk.getInputs().size());
+        assertThrows(IllegalArgumentException.class, () -> plan.artifacts().nativePackage(LibraryBackend.WEB, WEB, root.toFile()));
+        Files.write(wasm, standalone);
+        var isolated = plan.nativeArchive(single, files.getParent().toFile()).write(root.resolve("isolated.jar").toFile());
+        var bad = plan.nativeArchive(shared, files.getParent().toFile()).write(root.resolve("bad.jar").toFile());
+        assertTrue(assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(bad), output))
+                .getMessage().contains("dylink.0"));
+        Files.write(wasm, side);
+        var linked = plan.nativeArchive(shared, files.getParent().toFile()).write(root.resolve("linked.jar").toFile());
+        assertTrue(assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(linked), output))
+                .getMessage().contains("Missing Wasm host"));
+        assertTrue(assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(isolated, linked), output))
+                .getMessage().contains("Multiple Wasm providers"));
+        Files.write(wasm, java.util.Arrays.copyOf(side, side.length - 1));
+        var broken = plan.nativeArchive(shared, files.getParent().toFile()).write(root.resolve("broken.jar").toFile());
+        assertTrue(assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(broken), output))
+                .getMessage().contains("Truncated"));
+
+        byte[] duplicate = java.util.Arrays.copyOf(side, side.length * 2 - 8);
+        System.arraycopy(side, 8, duplicate, side.length, side.length - 8);
+        Files.write(wasm, duplicate);
+        var repeated = plan.nativeArchive(shared, files.getParent().toFile()).write(root.resolve("repeat.jar").toFile());
+        assertTrue(assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(repeated), output))
+                .getMessage().contains("misplaced"));
+
+        side[20] = 5;
+        Files.write(wasm, side);
+        var invalid = plan.nativeArchive(shared, files.getParent().toFile()).write(root.resolve("invalid.jar").toFile());
+        assertTrue(assertThrows(UncheckedIOException.class, () -> game.prepareWeb(List.of(invalid), output))
+                .getMessage().contains("Truncated"));
     }
 
     @Test

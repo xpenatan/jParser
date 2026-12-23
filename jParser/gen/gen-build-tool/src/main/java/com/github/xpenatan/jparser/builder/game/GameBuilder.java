@@ -40,7 +40,12 @@ public final class GameBuilder {
 
     /** Stage Emscripten files and the matching web loaders for a browser application. */
     public File prepareWeb(Collection<? extends File> runtimes, File destination) {
-        return WebAssets.prepare(apiClasspath, runtimes, destination);
+        return WebAssets.prepare(apiClasspath, runtimes, destination, null);
+    }
+
+    /** Prepend the registrations and jpLoad to the game's existing script instead of emitting jparser.js. */
+    public File prepareWeb(Collection<? extends File> runtimes, File destination, File startup) {
+        return WebAssets.prepare(apiClasspath, runtimes, destination, startup);
     }
 
     public File generateBindings(Collection<? extends File> recipes, File destination) {

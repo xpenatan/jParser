@@ -5,7 +5,7 @@ easyPublishing = "0.1.2"
 gson = "2.13.2"
 javaparser = "3.26.1"
 teavm = "0.17.1"
-jnative = "0.1.0"
+jnative = "bc0115e-SNAPSHOT"
 junit = "5.13.4"
 
 playwright = "1.58.0"
@@ -13,6 +13,7 @@ playwright = "1.58.0"
 [libraries]
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 javaparser = { module = "com.github.javaparser:javaparser-core", version.ref = "javaparser" }
+teavm-core = { module = "org.teavm:teavm-core", version.ref = "teavm" }
 teavm-jso = { module = "org.teavm:teavm-jso", version.ref = "teavm" }
 teavm-jso-apis = { module = "org.teavm:teavm-jso-apis", version.ref = "teavm" }
 jnative-interop = { module = "com.github.xpenatan.jNative:jnative-interop", version.ref = "jnative" }

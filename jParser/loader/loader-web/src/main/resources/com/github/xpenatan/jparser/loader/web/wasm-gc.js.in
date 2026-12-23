@@ -1,0 +1,4 @@
+globalThis.jpLoadWasmGC = async function(file, base = "") {
+    await globalThis.jpLoad(base);
+    return TeaVM.wasmGC.load(file);
+};

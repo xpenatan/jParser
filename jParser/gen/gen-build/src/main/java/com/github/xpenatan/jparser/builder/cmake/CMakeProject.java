@@ -33,6 +33,15 @@ public final class CMakeProject {
 
     public static void write(File directory, Map<String, String> settings, String options,
                              String configuration, String variant, String generator, Map<String, String> cache, String declarations) throws IOException {
+        if ("ON".equals(settings.get("JP_WEB_MAIN"))) {
+            for (String file : List.of("web-heap.cpp", "web-pie.cmake", "web-pie.js")) {
+                String resource = file.endsWith(".js") ? "loader/web/" + file : file;
+                try (var source = CMakeProject.class.getResourceAsStream("/com/github/xpenatan/jparser/" + resource)) {
+                    if (source == null) throw new IOException("Missing " + resource);
+                    Files.copy(source, directory.toPath().resolve(file));
+                }
+            }
+        }
         var preamble = new StringBuilder();
         settings.forEach((name, value) -> preamble.append("set(").append(name).append(' ').append(literal(value)).append(")\n"));
         cache.forEach((name, value) -> preamble.append(cacheEntry(name, value)));

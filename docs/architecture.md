@@ -300,7 +300,7 @@ These module roles apply to TestLib, ManualLib and each library in SharedLib. Fo
 | `builder` | The library author configures the native source or prebuilt inputs, Java package and prerequisites here. Its tasks generate sources, configure Java compilation, build native libraries and publish the API, adapters, recipe, headers and native SDKs. |
 | `core` | Publishes compile-only declarations for the `TestLib` facade and types such as `MethodTest`. The marker in this JAR and in each platform JAR lets the Java Builder discover the binding recipe. |
 | `bindings/jni`, `bindings/ffm` | Generated JNI and FFM implementations and their host classifiers. [ManualLib example](#manuallib-jni-modules) |
-| `bindings/web` | Java browser adapter and Emscripten `wasm` classifier. |
+| `bindings/web` | Java browser adapter and Emscripten `wasm-standalone` or `wasm-shared` classifier. |
 | `bindings/cpp` | jNative imports, C++ header and the configured native library classifiers. |
 
 ### Customizing the default layout

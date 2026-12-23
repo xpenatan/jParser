@@ -119,7 +119,7 @@ public final class LibraryPlan {
                     };
             result.add(new Payload(name, classifier, bindings.definition().library() + "-" + backend.getDirectory(),
                     request.producerTask(), nativeArchive(request, backend, request.install()), extra, request.platform(),
-                    request.blockName(), backend.nativeClassifier(request.variant(), request.platform())));
+                    request.blockName(), request.baseClassifier(backend)));
         }
         return List.copyOf(result);
     }
@@ -154,8 +154,15 @@ public final class LibraryPlan {
         }
 
         public String producerTask() { return taskName("compile"); }
+        String baseClassifier(LibraryBackend backend) {
+            if (backend == LibraryBackend.WEB && (build.webSide() || build.webMain())) return "wasm-shared";
+            return backend.nativeClassifier(variant(), platform());
+        }
+
         public String classifier(LibraryBackend backend) {
-            return backend.nativeClassifier(variant(), platform()) + (primary ? "" : "-" + blockName);
+            String base = baseClassifier(backend);
+            if (primary || backend == LibraryBackend.WEB && base.equals("wasm-" + blockName)) return base;
+            return base + "-" + blockName;
         }
     }
 
@@ -176,6 +183,11 @@ public final class LibraryPlan {
         generated = new File(output, "generated/jparser");
         headers = builder.publicHeaders();
         projects = resolve(builder, output, host, selection);
+        var webClassifiers = new java.util.HashSet<String>();
+        for (var project : projects) {
+            if (project.variant() == NativeVariant.WEB && !webClassifiers.add(project.classifier(LibraryBackend.WEB)))
+                throw new IllegalArgumentException("Duplicate web classifier " + project.classifier(LibraryBackend.WEB));
+        }
         tasks = LibraryTask.resolve(projects, selection);
         // Foreign desktop projects are exportable but must never produce local classifiers.
         requests = projects.stream().filter(request -> !request.foreignDesktop()).toList();
@@ -278,7 +290,7 @@ public final class LibraryPlan {
 
     public LibraryArtifacts artifacts(File directory) {
         return new LibraryArtifacts(bindings.definition().library(), directory, headers, bindings.core(),
-                bindings.sources(), bindings.definition().webHost());
+                bindings.sources(), this);
     }
 
     public Target require(LibraryBackend backend, String name, String platform, NativeVariant variant) {
@@ -320,6 +332,14 @@ public final class LibraryPlan {
     public LibraryArchive nativeArchive(Request request, LibraryBackend backend, File installed) {
         if (!requests.contains(request) || !request.backends().contains(backend))
             throw new IllegalArgumentException("Unselected native archive " + backend + "/" + request.label());
+        if (backend == LibraryBackend.WEB) {
+            var web = artifacts().webResources(installed, !request.build().webSide());
+            String artifact = bindings.definition().library() + "-web";
+            var attributes = new TreeMap<String, String>();
+            attributes.put("JParser-Web-Provider", bindings.publication().coordinate(artifact));
+            if (request.build().webMain()) attributes.put("JParser-Web-Main", "true");
+            return new LibraryArchive(web.getInputs(), attributes).classified(artifact, request.classifier(backend));
+        }
         return artifacts().nativePackage(backend, request.variant(), installed, request.platform(), request.classifier(backend));
     }
 
@@ -342,6 +362,13 @@ public final class LibraryPlan {
         for (var target : targets) {
             for (var platform : platforms(target, selection)) {
                 var build = builder.compileRequest(target, platform, target.variant());
+                if (target.backend() == LibraryBackend.WEB) {
+                    var definition = bindings.definition();
+                    if (build.webSide() && build.webMain() || definition.webMain() && !build.webMain()
+                            || !definition.webHost().isEmpty() && !build.webSide()) {
+                        throw new IllegalArgumentException("Incompatible MAIN_MODULE or SIDE_MODULE flags for " + target);
+                    }
+                }
                 groups.add(new Group(build, target.backend(), target.blockName(), selection.primary(target)));
             }
         }

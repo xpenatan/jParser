@@ -25,8 +25,12 @@ public final class EmscriptenToolchain {
     }
 
     public static Map<String, String> settings(Recipe model) {
+        return settings(model, !model.webHost().isEmpty());
+    }
+
+    public static Map<String, String> settings(Recipe model, boolean side) {
         var settings = new LinkedHashMap<String, String>();
-        settings.put("JP_WEB_SIDE", model.webHost().isEmpty() ? "OFF" : "ON");
+        settings.put("JP_WEB_SIDE", side ? "ON" : "OFF");
         settings.put("JP_WEB_EXPORTS", new Gson().toJson(exports(model)));
         return settings;
     }

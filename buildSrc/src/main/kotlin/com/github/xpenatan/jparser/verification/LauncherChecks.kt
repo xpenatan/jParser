@@ -197,6 +197,9 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
         for (target in listOf("js", "wasm", "cpp")) {
             val web = platform.project("web:$target")
             browserCheck(web, "checkGame", "assembleWeb", target, web.layout.buildDirectory.dir("dist/run").get().asFile)
+            if (sample.name == "SharedLib" && target != "cpp") {
+                browserCheck(web, "checkSharedGame", "assembleSharedWeb", target, web.layout.buildDirectory.dir("dist/shared").get().asFile)
+            }
         }
     }
 
@@ -220,7 +223,10 @@ internal fun Project.registerLauncherChecks(builds: VerificationBuilds): Unit = 
                     val distribution = web.layout.buildDirectory.dir("dist/run").get().asFile
                     for (name in listOf("index.html", "main.js")) {
                         check(!web.file("src/main/resources/$name").exists() &&
-                                sources.resolve(name).readText().replace("\${app}", target) == distribution.resolve(name).readText()) {
+                                distribution.resolve(name).readText().let { text ->
+                                    val source = sources.resolve(name).readText().replace("\${app}", target)
+                                    if (sample.name == "SharedLib" && name == "main.js") text.endsWith(source) else text == source
+                                }) {
                             "Expected ${web.path} to use the shared $name from $sources"
                         }
                     }

@@ -72,9 +72,9 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
                     check(generated.resolve("web/loaders/wasm/manual.loader.js").isFile)
                     check(!generated.resolve("web/loaders/js").exists())
                     check(!bindings.resolve("web/build/libs/manual-web-0.1.0-js.jar").exists())
-                    val archive = bindings.resolve("web/build/libs/manual-web-0.1.0-wasm.jar")
+                    val archive = bindings.resolve("web/build/libs/manual-web-0.1.0-wasm-standalone.jar")
                     JarFile(archive).use { jar ->
-                        check(jar.manifest.mainAttributes.getValue("JParser-Classifier") == "manual-web:wasm")
+                        check(jar.manifest.mainAttributes.getValue("JParser-Classifier") == "manual-web:wasm-standalone")
                         check(jar.getEntry("manual.wasm") != null && jar.getEntry("manual.js") != null)
                     }
                 } else {
@@ -104,7 +104,7 @@ internal fun Project.registerTargetSelectionChecks(builds: VerificationBuilds): 
                     check(jar.getEntry(entry) != null) { "$cpp is missing $entry" }
             }
             check(bindings.resolve("web/build/libs").listFiles().orEmpty().none {
-                it.name == "manual-web-0.1.0-js.jar" || it.name == "manual-web-0.1.0-wasm.jar"
+                it.name == "manual-web-0.1.0-js.jar" || it.name == "manual-web-0.1.0-wasm-standalone.jar"
             })
 
             // The task name alone never chooses a CMake configuration.

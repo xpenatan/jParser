@@ -17,14 +17,17 @@ function script(file) {
 }
 
 async function main() {
-    await jpLoad();
-    if (location.search === "?smoke") return smokeTest();
+    if (location.search === "?smoke") {
+        await jpLoad();
+        return smokeTest();
+    }
     if (document.documentElement.dataset.app === "js") {
+        await jpLoad();
         await script("application.js");
         launchApp([]);
     } else {
         await script("application.wasm-runtime.js");
-        const app = await TeaVM.wasmGC.load("application.wasm");
+        const app = await jpLoadWasmGC("application.wasm");
         await app.exports.main([]);
     }
 }

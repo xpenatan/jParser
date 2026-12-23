@@ -26,7 +26,7 @@ Use short module names and generate Java sources in each module’s `src/main/ja
 | `lib/builder` | `testlib-native-<platform>-static` | Native implementation and C ABI archives, generated JNI bridge source and export list, and link metadata for a desktop final link. |
 | `lib/builder` | `testlib-native-web-static` | The same Emscripten static install used by the `web-static` classifier. |
 | `lib/builder` | `testlib-runtime-<platform>` | Class-free runtime JAR containing the library’s loadable desktop binary, any required upstream shared binaries and loader metadata. |
-| `lib/bindings/web` | `testlib-web`, classifier `wasm` | Emscripten JS glue and Wasm binary. |
+| `lib/bindings/web` | `testlib-web`, classifier `wasm-standalone` | Emscripten JS glue and Wasm binary. |
 
 For TestLib on Windows x64, the builder reads these files relative to `examples/TestLib/lib/`.
 
@@ -44,7 +44,24 @@ The builder looks up the binding’s task by name, such as `jni_desktop_jar`, `j
 
 A [named build](architecture.md#native-build-settings) appends its snake_case name to the classifier. For example, `jni("fastMath")` produces `windows-x86_64-fast_math` on Windows x64. Use `primaryArtifact()` on one configuration per binding and target to publish the base classifier. The examples select release. The Java binding JAR stays the same.
 
-The `web` binding packages the native Wasm file and required JavaScript glue at the root of its `wasm` classifier JAR. The Maven artifact ID stays `testlib-web`. Both TeaVM application formats use the same classifier. Gradle Module Metadata selects the Wasm variant for upstream libraries too. Plain Maven consumers must request the classifier on each native dependency.
+The `web` binding keeps one Java adapter. Request `wasm-standalone` for an isolated runtime containing the JS factory and Wasm, or `wasm-shared` for an Emscripten host or side. A host contains its factory and Wasm. Sides contain only Wasm. Each logical library keeps its filename. Select one runtime per binding and one host for all sides. A plain Maven dependency must name its classifier explicitly.
+
+A Gradle composite can use the same web dependencies as a published module. Map the module to its web binding project in `includeBuild` and keep the classifier selector. The binding's runtime variant exposes each native JAR as a secondary artifact set. A plain binding dependency brings in Java classes without scheduling either native build.
+
+```kotlin
+dependencies {
+    implementation("example.shared:label-web:0.1.0")
+    runtimeOnly("example.shared:label-web:0.1.0:wasm-standalone")
+}
+```
+
+Use `wasm-shared` for Label when the application also supplies a shared host. Run `:gradle-plugin:verifySharedWebClassifiers` to check the three classpaths in SharedLib.
+
+Use `web("release")` with `primaryArtifact()` for the normal standalone build. The [label builder](../examples/SharedLib/libD/builder/build.gradle.kts) adds `web("shared")` with `-sSIDE_MODULE=2` for an independent participant. A host exports `loadDynamicLibrary` and links with `-sMAIN_MODULE=1`. The package records that role in the JAR manifest because both roles have `dylink.0`. A library requiring a particular host also declares `webHost` and its native dependency. The packaging step checks section placement, classifier, factories and host requirements before replacing the application output.
+
+Application tooling can pass the existing startup script as the third argument to `Builder.game(bindings).prepareWeb(runtimes, output, startup)`. The output contains that script with registrations prepended. The two-argument overload preserves the separate `jparser.js` entry point for older applications. Call `jpLoad()` from the application bootstrap, or pass the directory prefix to `jpLoad("scripts/")` for a subdirectory. Games using a framework can leave assembly and startup to its backend.
+
+The main and its sides share one Emscripten heap. A standalone library has its own allocator. A Wasm GC application can use [the same linear memory](#wasm-gc-direct-buffers) as the shared main. A direct Java buffer can be passed as a typed view to browser APIs that accept one. Its numeric byte offset is meaningful only in the memory that owns the view. Never send that offset to an unrelated Wasm instance. For native-to-native calls, borrow a range from the owning library and keep it live through the call.
 
 `<platform>` includes OS and architecture, for example `windows-x86_64`. The desktop JNI, FFM and shared C++ classifier JARs each contain the library once at the JAR root. The shared classifier records its target in the standard JAR manifest so the loader can select the correct architecture. For TestLib the file is `testlib.dll` on Windows, `libtestlib.so` on Linux and `libtestlib.dylib` on macOS. The JVM loader reads prerequisites from the Java binding and loads the shared binary by its platform filename. The builder’s `jni_stage` and `ffm_stage` tasks publish the JARs from the owning modules. Desktop debug runtime and SDK coordinates end in `-debug`.
 
@@ -179,9 +196,21 @@ The game core calls `JParserLibraryLoader.load("writer")` or `JParserLibraryLoad
 
 TeaVM loads the Java adapters and registration scripts under `META-INF/jparser/web/loaders/wasm/`. Both SharedLib launchers attach the writer and reader side modules to the core’s Wasm memory. The browser checks run the Java app and exercise the Emscripten factories separately with `?smoke`. The C++ launcher links its static Emscripten SDK with jNative and runs with cross-origin isolation. [SharedLib browser entry point](../examples/SharedLib/app/core/src/main/resources/main.js) · [Java adapter loader](../jParser/loader/loader-web/src/main/resources/com/github/xpenatan/jparser/loader/web/module-loader.js.in)
 
+### Wasm GC direct buffers
+
+The binding brings in `loader-web`. With stock gdx-teavm, use the same Java binding and select the native runtime with the `wasm-shared` or `wasm-standalone` classifier. The binding JAR includes a Java service registration and `META-INF/gdx-teavm.properties` so gdx-teavm stages the sibling classifier's assets in `scripts/`. Open the library through its usual asynchronous API. No jParser compiler plugin, direct game dependency or custom launcher is required.
+
+The [module loader](../jParser/loader/loader-web/src/main/resources/com/github/xpenatan/jparser/loader/web/module-loader.js.in) uses the selected Wasm binary to distinguish standalone, side and host modules. A side needs a host. An optional side with no explicit host uses the active or declared web main. If it opens first without a declared main, the loader inspects candidate binaries and requires exactly one shared host. A standalone library keeps its own memory. For games assembled with `Builder.game(...).prepareWeb(...)`, the Builder selects the providers at packaging time. The [SharedLib launcher](../examples/SharedLib/app/core/src/main/resources/main.js) shows how to load the prepared scripts.
+
+TeaVM Wasm GC starts first and owns the linear memory. The Builder links the shared main as a position-independent executable using wasm-ld and appends the [relocation code](../jParser/loader/loader-web/src/main/resources/com/github/xpenatan/jparser/loader/web/web-pie.js) to its existing Emscripten glue. The loader uses `dylink.0` to reserve aligned storage and table slots, provides the native stack and applies data relocations before constructors. Existing direct buffers stay in place. JavaScript targets have a separate native linear memory shared by the main and its sides.
+
+The [heap bridge](../jParser/gen/gen-build/src/main/resources/com/github/xpenatan/jparser/web-heap.cpp) uses emmalloc with regions retained by the loader for the lifetime of the application. Freeing a block returns it to emmalloc for reuse. The loader refreshes Emscripten's typed arrays after growth. Rebuild shared runtimes and bindings together when upgrading. The linker response format, Emscripten runtime hooks and TeaVM's `env.memory` import are toolchain dependencies.
+
+For a synchronous native call, [WebBuffers.address](../jParser/loader/loader-web/src/main/java/com/github/xpenatan/jparser/loader/web/WebBuffers.java) checks the actual library memory and returns the slice's byte offset plus its position. Zero means the buffer belongs to another heap. Keep the owner alive, pass the checked length, set the write flag for output and reacquire views after growth. Never retain or free this borrowed address.
+
 ## Publishing and verification
 
-Desktop consumers can depend directly on the host’s desktop JNI or FFM coordinate. Consumers using Java-only adapters can continue to supply a separate native runtime. Web consumers use the `wasm` runtime artifact.
+Desktop consumers can depend directly on the host’s desktop JNI or FFM coordinate. Consumers using Java-only adapters can continue to supply a separate native runtime. Web consumers choose a standalone or shared runtime per binding.
 
 ```powershell
 .\gradlew.bat :examples:TestLib:lib:builder:jni_stage

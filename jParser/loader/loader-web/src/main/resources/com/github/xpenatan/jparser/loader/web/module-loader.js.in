@@ -1,42 +1,116 @@
-(function(global) {
-    const definitions = global.jpDefinitions || (global.jpDefinitions = Object.create(null));
-    const modules = global.jpModules || (global.jpModules = Object.create(null));
+function installJParser(global) {
+    const definitions = global.jpDefinitions = Object.create(null);
+    const modules = global.jpModules = Object.create(null);
     const readyModules = global.jpReadyModules || (global.jpReadyModules = Object.create(null));
-    const factories = global.jpFactories || (global.jpFactories = Object.create(null));
+    let main;
+    global.jpRegister = function(name, definition) {
+        if (definitions[name]) throw new Error("Conflicting jParser web providers for " + name);
+        definitions[name] = definition;
+    };
     function validate(name, path) {
         if (path.includes(name)) throw new Error("Native dependency cycle " + path.concat(name).join(" -> "));
         const def = definitions[name];
         if (!def) throw new Error("Missing jParser web library " + name);
-        for (const [dep, abi] of def.dependencies) {
-            validate(dep,path.concat(name));
+        if (def.host) validate(def.host, path.concat(name));
+        def.dependencies.forEach(function(pair) {
+            const dep = pair[0], abi = pair[1];
+            validate(dep, path.concat(name));
             const actual = definitions[dep];
             if (abi !== String(actual.major) && abi !== actual.abi) throw new Error(name + " requires " + dep + " ABI " + abi);
+        });
+    }
+    // A stock gdx-teavm page stages the selected JARs under scripts/. No launcher
+    // has selected the optional side modules, so inspect the actual binary.
+    function inspect(name) {
+        const entry = definitions[name];
+        if (entry.binary) return entry.binary;
+        const file = "scripts/" + name + ".wasm";
+        entry.binary = fetch(file).then(response => {
+            if (!response.ok) throw new Error("Cannot load " + file + " (" + response.status + ")");
+            return response.arrayBuffer();
+        }).then(bytes => WebAssembly.compile(bytes)).then(wasm => {
+            const dynamic = WebAssembly.Module.customSections(wasm, "dylink.0").length !== 0;
+            const host = dynamic && WebAssembly.Module.imports(wasm).some(i => i.module === "env" && i.name === "jp_claim_region");
+            if (entry.main && !host) throw new Error("Expected a relocatable Wasm host for " + name);
+            return {wasm:wasm, host:host, side:dynamic && !host};
+        }).catch(error => { delete entry.binary; throw error; });
+        return entry.binary;
+    }
+    function findHost(name) {
+        if (main) return Promise.resolve(main);
+        const names = Object.keys(definitions);
+        const declared = names.filter(key => definitions[key].main);
+        if (declared.length === 1) return Promise.resolve(declared[0]);
+        // Some libraries (e.g. jWebGPU) can be either a main or standalone.
+        // Only inspect those candidates if a side opens before any known host.
+        const candidates = names.filter(key => key !== name && !definitions[key].host);
+        return Promise.all(candidates.map(inspect)).then(files => {
+            const hosts = candidates.filter((key, index) => files[index].host);
+            if (hosts.length !== 1) throw new Error("Missing or ambiguous Wasm host for " + name);
+            return hosts[0];
+        });
+    }
+    function discover(name, entry) {
+        return inspect(name).then(file => {
+            if (file.side) {
+                return findHost(name).then(host => {
+                    entry.host = host;
+                    validate(name, []);
+                    return file.wasm;
+                });
+            }
+            return new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.src = "scripts/" + name + ".js";
+                script.onload = () => resolve(file.wasm);
+                script.onerror = () => reject(new Error("Cannot load " + script.src));
+                document.head.appendChild(script);
+            });
+        });
+    }
+    function start(name, entry, wasm) {
+        if (entry.host) return open(entry.host).then(runtime => link(runtime, name, entry, wasm));
+        const factory = global[entry.factory];
+        if (typeof factory !== "function") throw new Error("Missing native factory " + entry.factory);
+        if (factory.jpStart) {
+            if (main && main !== name) throw new Error("Conflicting Wasm hosts " + main + " and " + name);
+            main = name;
+            return factory.jpStart(global.jpTeaVM, wasm);
         }
+        if (!wasm) return factory();
+        return factory({
+            instantiateWasm: function(imports, receive) {
+                const instance = new WebAssembly.Instance(wasm, imports);
+                receive(instance, wasm);
+                return instance.exports;
+            }
+        });
+    }
+    function link(runtime, name, entry, wasm) {
+        if (typeof runtime.loadDynamicLibrary !== "function") throw new Error(entry.host + " cannot load " + name);
+        const symbols = {};
+        const file = name + ".wasm";
+        const flags = {global:false, nodelete:true, loadAsync:true};
+        const loaded = wasm ? runtime.loadWebAssemblyModule(wasm, flags, file, symbols)
+            : runtime.loadDynamicLibrary(file, flags, symbols);
+        return loaded.then(exports => {
+            if (wasm) Object.assign(symbols, exports);
+            const side = Object.create(runtime);
+            Object.keys(symbols).forEach(key => { side["_" + key] = symbols[key]; });
+            if (!Object.hasOwn(side, entry.check) || side.UTF8ToString(side[entry.check]()) !== entry.abi)
+                throw new Error(name + " web ABI mismatch");
+            if (wasm) runtime.preloadedWasm[file] = exports;
+            return runtime.loadDynamicLibrary(file,{global:true,nodelete:true,loadAsync:true}).then(() => side);
+        });
     }
     function open(name) {
         if (modules[name]) return modules[name];
         const entry = definitions[name];
         modules[name] = Promise.all(entry.dependencies.map(dep => open(dep[0])))
-            .then(async () => {
-                if (!entry.host) {
-                    if (!factories[entry.factory]) {
-                        factories[entry.factory] = Promise.resolve().then(() => global[entry.factory]())
-                            .catch(error => { delete factories[entry.factory]; throw error; });
-                    }
-                    return factories[entry.factory];
-                }
-                const runtime = await open(entry.host);
-                const symbols = {};
-                const file = name + ".wasm";
-                await runtime.loadDynamicLibrary(file,{global:false,nodelete:true,loadAsync:true},symbols);
-                await runtime.loadDynamicLibrary(file,{global:true,nodelete:true,loadAsync:true});
-                const side = Object.create(runtime);
-                for (const [key, value] of Object.entries(symbols)) side["_" + key] = value;
-                return side;
-            })
+            .then(() => !global.jpLoad && !entry.host ? discover(name, entry) : null)
+            .then(wasm => start(name, entry, wasm))
             .then(instance => {
-                if (instance.UTF8ToString(instance[entry.check]()) !== entry.abi) throw new Error(name + " web ABI mismatch");
-                // Side modules inherit their host's identity, even after the memory grows.
+                if (!entry.host && instance.UTF8ToString(instance[entry.check]()) !== entry.abi) throw new Error(name + " web ABI mismatch");
                 if (!instance.jpMemoryId) {
                     global.jpNextMemoryId = (global.jpNextMemoryId || 0) + 1;
                     instance.jpMemoryId = global.jpNextMemoryId;
@@ -44,13 +118,15 @@
                 readyModules[name] = instance;
                 return instance;
             })
-            .catch(error => { delete modules[name]; throw error; });
+            .catch(error => {
+                // Side module constructors may already have modified the host.
+                if (!entry.host) delete modules[name];
+                throw error;
+            });
         return modules[name];
     }
     global.jpOpen = function(name) {
-        try { validate(name,[]); return open(name); } catch (error) { return Promise.reject(error); }
+        try { validate(name, []); return open(name); } catch (error) { return Promise.reject(error); }
     };
-    const name = %s;
-    if (definitions[name]) throw new Error("Conflicting jParser web providers for " + name);
-    definitions[name] = {factory: %s, dependencies: [%s], host: %s, major: %d, check: %s, abi: %s};
-})(globalThis);
+}
+installJParser(globalThis);

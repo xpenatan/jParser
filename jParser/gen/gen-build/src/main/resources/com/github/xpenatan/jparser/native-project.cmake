@@ -99,6 +99,20 @@ if(JP_LIBRARIES)
 endif()
 if(JP_WEB)
     add_executable(jp_binding "${facade}")
+    if(JP_WEB_MAIN)
+        target_sources(jp_binding PRIVATE web-heap.cpp)
+        # Keep Emscripten's glue and relink its exact native inputs as a PIE.
+        get_filename_component(jp_compiler_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+        find_program(jp_wasm_ld wasm-ld HINTS "${jp_compiler_dir}/../bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+        target_link_options(jp_binding PRIVATE -sMALLOC=emmalloc -Wl,--wrap=_sbrk64 -Wl,--wrap=sbrk
+            -sIMPORTED_MEMORY=1 -Wl,--reproduce=jp-link.tar)
+        set_property(TARGET jp_binding APPEND PROPERTY LINK_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/web-pie.cmake" "${CMAKE_CURRENT_SOURCE_DIR}/web-pie.js")
+        add_custom_command(TARGET jp_binding POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" "-DLD=${jp_wasm_ld}" "-DOUT=$<TARGET_FILE_DIR:jp_binding>/${JP_NAME}.wasm"
+                "-DJS=$<TARGET_FILE:jp_binding>" "-DJP_NAME=${JP_NAME}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/web-pie.cmake" VERBATIM)
+    endif()
     if(JP_WEB_SIDE)
         set_target_properties(jp_binding PROPERTIES OUTPUT_NAME "${JP_NAME}" SUFFIX ".wasm")
         install(FILES "$<TARGET_FILE:jp_binding>" DESTINATION lib)

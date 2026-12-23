@@ -106,4 +106,11 @@ jParser {
         linkerFlags("-sALLOW_MEMORY_GROWTH=1", "-sALLOW_TABLE_GROWTH=1")
         linkerFlags("-sEXPORTED_RUNTIME_METHODS=HEAP8,UTF8ToString,addFunction,removeFunction")
     }
+    web("shared") {
+        cmake("-DCMAKE_BUILD_TYPE=Release")
+        cppFlags("-fexceptions")
+        linkerFlags("-fexceptions", "--no-entry")
+        linkerFlags("-sEXPORTED_FUNCTIONS=@JP_WEB_EXPORTS@")
+        linkerFlags("-sSIDE_MODULE=2")
+    }
 }

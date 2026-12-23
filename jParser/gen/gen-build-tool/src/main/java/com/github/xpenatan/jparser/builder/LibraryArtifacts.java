@@ -22,19 +22,19 @@ public final class LibraryArtifacts {
     private final File publicHeaders;
     private final File coreSources;
     private final Map<LibraryBackend, File> adapterSources;
-    private final String webHost;
+    private final LibraryPlan plan;
 
     public LibraryArtifacts(String library, File generated, File publicHeaders, File coreSources, Map<LibraryBackend, ? extends File> adapterSources) {
         this(library, generated, publicHeaders, coreSources, adapterSources, null);
     }
 
-    LibraryArtifacts(String library, File generated, File publicHeaders, File coreSources, Map<LibraryBackend, ? extends File> adapterSources, String webHost) {
+    LibraryArtifacts(String library, File generated, File publicHeaders, File coreSources, Map<LibraryBackend, ? extends File> adapterSources, LibraryPlan plan) {
         this.library = library;
         this.generated = generated;
         this.publicHeaders = publicHeaders;
         this.coreSources = coreSources;
         this.adapterSources = Map.copyOf(adapterSources);
-        this.webHost = webHost;
+        this.plan = plan;
     }
 
     /** The shared binding API lives in the SDK dependency, never in an individual library JAR. */
@@ -130,12 +130,29 @@ public final class LibraryArtifacts {
 
     public LibraryArchive webResources(NativeVariant variant, File installed) {
         var js = new File(installed, "lib/" + library + ".js");
-        var javascript = new ArchiveInput(js);
         if (variant != NativeVariant.WEB) throw new IllegalArgumentException("Expected a web runtime variant, got " + variant);
+        var request = webRequest(installed);
+        if (request != null) return webResources(installed, !request.build().webSide());
+        return webResources(installed, plan == null ? js.isFile() : plan.bindings().definition().webHost().isEmpty());
+    }
+
+    // The standalone Java SDK may pass an installation directly instead of a named target.
+    private LibraryPlan.Request webRequest(File installed) {
+        if (plan == null) return null;
+        var builds = plan.requests().stream().filter(r -> r.variant() == NativeVariant.WEB).toList();
+        if (builds.isEmpty()) return null;
+        if (builds.size() == 1) return builds.get(0);
+        for (var request : builds) {
+            if (request.install().toPath().toAbsolutePath().normalize().equals(installed.toPath().toAbsolutePath().normalize()))
+                return request;
+        }
+        throw new IllegalArgumentException("Ambiguous web install " + installed + ". Select a target with LibraryPlan.nativeArchive");
+    }
+
+    LibraryArchive webResources(File installed, boolean hasGlue) {
         var wasm = new ArchiveInput(new File(installed, "lib/" + library + ".wasm"));
-        // Wasm side modules use their host's JavaScript glue.
-        boolean hasGlue = webHost == null ? js.isFile() : webHost.isEmpty();
-        return new LibraryArchive(hasGlue ? List.of(javascript, wasm) : List.of(wasm));
+        var js = new ArchiveInput(new File(installed, "lib/" + library + ".js"));
+        return new LibraryArchive(hasGlue ? List.of(js, wasm) : List.of(wasm));
     }
 
     public LibraryArchive adapter(LibraryBackend target, Collection<? extends File> classes) {
@@ -148,7 +165,10 @@ public final class LibraryArtifacts {
     public LibraryArchive adapterResources(LibraryBackend target) {
         var inputs = new ArrayList<ArchiveInput>();
         if (target == LibraryBackend.CPP) inputs.add(new ArchiveInput(new File(generated, "cpp/native"), "native"));
-        if (target == LibraryBackend.WEB) inputs.add(new ArchiveInput(new File(generated, "web/loaders"), WEB_ASSETS + "/loaders"));
+        if (target == LibraryBackend.WEB) {
+            inputs.add(new ArchiveInput(new File(generated, "web/loaders"), WEB_ASSETS + "/loaders"));
+            inputs.add(new ArchiveInput(new File(generated, "web/resources")));
+        }
         return new LibraryArchive(inputs);
     }
 
@@ -165,6 +185,10 @@ public final class LibraryArtifacts {
 
     /** Packages a variant-specific install for the named target, including a prebuilt from another OS or ABI. */
     public LibraryArchive nativePackage(LibraryBackend backend, NativeVariant variant, File installed, String platform) {
+        if (backend == LibraryBackend.WEB && variant == NativeVariant.WEB) {
+            var request = webRequest(installed);
+            if (request != null) return plan.nativeArchive(request, backend, installed);
+        }
         return nativePackage(backend, variant, installed, platform, backend.nativeClassifier(variant, platform));
     }
 
